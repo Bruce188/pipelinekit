@@ -106,10 +106,12 @@ from shellrun import (  # noqa: E402
     IndexPaths,
     add_words,
     aliases_set,
+    fed_code,
     inner_command,
     keyword_mode,
     run_by_git,
     runs,
+    via_xargs,
     with_args,
 )
 from shellwords import (  # noqa: E402
@@ -132,7 +134,6 @@ from shellwords import (  # noqa: E402
     ParseError,
     bulk_spec,
     expand,
-    fed_code,
     globbed_option,
     name_of,
     names_changed,
@@ -144,7 +145,6 @@ from shellwords import (  # noqa: E402
     skips_hooks,
     strip_wrappers,
     var_name,
-    via_xargs,
 )
 
 HOME = os.path.expanduser("~")

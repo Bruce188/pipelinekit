@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -361,3 +362,87 @@ def test_letters_that_draw_as_nothing_are_not_logged(state):
     (e,) = events(state)
     assert (e["reason"], e["session"], e["tool_use_id"]) == ("a b", "s 1", "t")
     assert (e["cwd"], e["prog"]) == ("/ w", "g")
+
+
+def test_literal_state_paths_are_listed():
+    # Also catch new writers outside the paths exercised below.
+    pattern = re.compile(r"""join\((?:kitlog\.)?state_dir\(\),\s*['"]([^'"]+)['"]""")
+    for root in (HOOKS.parent, HOOKS.parents[1] / "scripts"):
+        for path in root.rglob("*.py"):
+            if "tests" not in path.parts:
+                for name in pattern.findall(path.read_text(encoding="utf-8")):
+                    assert name in kitlog.OWN_FILES, (path, name)
+
+
+def test_state_writers_use_private_known_files(state):
+    state.mkdir()
+    state.chmod(0o755)
+    tmp = state / "update.json.tmp"
+    tmp.touch()
+    tmp.chmod(0o644)
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "import runpy; "
+            "runpy.run_path('session-check.py')['reminded_recently']('.', 100); "
+            "runpy.run_path('../skills/kit/check.py')['store_answer']('.', 'feat', "
+            "dict(checked_at=100, state='gone', commit=''))",
+        ],
+        cwd=HOOKS,
+        check=True,
+    )
+    assert kitlog.log("bash-guard", "ask", "sql.destructive")
+    assert {"update.json", "garden-reminders.json"} <= {p.name for p in state.iterdir()}
+    assert {p.name for p in state.iterdir()} <= kitlog.OWN_FILES
+    assert mode(state) == 0o700
+    for p in state.iterdir():
+        assert mode(p) == 0o600, p
+
+
+def test_rotation_closes_an_existing_public_log(state, monkeypatch):
+    state.mkdir()
+    log = state / "events.jsonl"
+    log.write_text("old")
+    log.chmod(0o644)
+    monkeypatch.setattr(kitlog, "MAX_BYTES", 3)
+    assert kitlog.log("bash-guard", "ask", "sql.destructive")
+    assert mode(state / "events.jsonl.1") == mode(log) == 0o600
+
+
+def test_remote_secrets_in_log_and_manifest(state):
+    spec = importlib.util.spec_from_file_location(
+        "check_base", HOOKS.parent / "skills/kit/check_base.py"
+    )
+    manifest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(manifest)
+    cases = [
+        ("git@example.com:r.git;tok=X", "git@example.com:r.git"),
+        ("u:pa/S@host:path", "host:path"),
+        ("https://u:pa/ss word@host/r.git", "https://host/r.git"),
+        ("https://u:" + "a" * 4100 + "@h/r", "https://h/r"),
+        ("https://h/r.git&token=X", "https://h/r.git"),
+        ("https://h/r.git%253Ftoken=X", "https://h/r.git"),
+    ]
+    for user in ("", "user:"):
+        for sep in ("", "/"):
+            secret = user + "a" * 250 + sep + "b" * 250
+            cases.append((f"https://{secret}@host/o/r.git", "https://host/o/r.git"))
+    for url, kept in cases:
+        assert manifest.without_credentials(url) == kept
+        assert (
+            kitlog.event("bash-guard", "block", "git.push-remote", url)["reason"]
+            == kept
+        )
+    plain = "push to https://h:8443/x failed; ask bob@example.com"
+    assert kitlog.without_credentials(plain) == plain
+
+
+def test_hostile_reason_finishes_promptly():
+    import time
+
+    start = time.monotonic()
+    for reason in ("a" * 4000, "a:" * 2000, "//" * 2000, "a/" * 2000):
+        assert kitlog.without_credentials(reason) == reason
+    assert time.monotonic() - start < 2

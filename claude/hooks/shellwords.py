@@ -1127,6 +1127,8 @@ COMMIT_LONG = [
     "status",
     "template",
     "trailer",
+    "unified",
+    "inter-hunk-context",
     "untracked-files",
     "verbose",
     "verify",
@@ -1144,10 +1146,12 @@ COMMIT_VALUE = set(
         "squash",
         "trailer",
         "cleanup",
+        "unified",
+        "inter-hunk-context",
         "pathspec-from-file",
     ]
 )
-COMMIT_WITH_ARG = set("mFcCt")
+COMMIT_WITH_ARG = set("mFcCtU")
 
 # Long options of git update-index, "add" first.
 UI_LONG = [
@@ -1306,24 +1310,64 @@ PUSH_LONG = [
 ]
 PUSH_VALUE = {"repo", "push-option", "receive-pack", "exec", "recurse-submodules"}
 
-# The git commands that run hooks or push, and the options of each that must
-# have a value (short letters, long names written out in full). A word known
-# only at run time may be such a value; anywhere else it could be --no-verify
-# or a refspec. The value of push --repo is the remote, and that of rebase
-# --exec is a command: neither is listed.
+# Required values, optional (attached only) values, and required values
+# the guard must see. Single letters are short options. Include competing
+# flags in the last column to rule out ambiguous long prefixes.
 RUNTIME_VALUES = {
     "commit": (
-        "mFcCt",
-        "message file reuse-message reedit-message template author date fixup "
-        "squash trailer cleanup",
+        "m F c C t U message file reuse-message reedit-message template author date "
+        "fixup squash trailer cleanup unified inter-hunk-context",
+        "S u gpg-sign untracked-files",
+        "pathspec-from-file",
+        " ".join(COMMIT_LONG),
     ),
-    "merge": ("mFsX", "message file strategy strategy-option into-name cleanup"),
-    "pull": ("sX", "strategy strategy-option depth upload-pack"),
-    "rebase": ("sX", "onto strategy strategy-option whitespace"),
-    "am": ("", "patch-format directory exclude include whitespace resolvemsg"),
-    "cherry-pick": ("mX", "mainline strategy strategy-option cleanup"),
-    "revert": ("mX", "mainline strategy strategy-option cleanup"),
-    "push": ("o", "push-option receive-pack exec recurse-submodules"),
+    "push": (
+        "o push-option recurse-submodules",
+        "signed force-with-lease",
+        "repo receive-pack exec",
+        " ".join(PUSH_LONG),
+    ),
+    "merge": (
+        "m F s X message file strategy strategy-option into-name cleanup",
+        "S gpg-sign log",
+        "",
+        "stat summary squash signoff compact-summary commit continue ff",
+    ),
+    "pull": (
+        "s X o strategy strategy-option cleanup depth deepen shallow-since "
+        "shallow-exclude "
+        "refmap server-option negotiation-tip negotiation-restrict negotiation-include",
+        "S r j gpg-sign rebase jobs recurse-submodules log signoff",
+        "upload-pack",
+        "stat squash show-forced-updates set-upstream compact-summary commit dry-run",
+    ),
+    "rebase": (
+        "s X C strategy strategy-option onto trailer whitespace empty",
+        "S r gpg-sign rebase-merges",
+        "x exec",
+        "stat signoff skip show-current-patch edit-todo reset-author-date "
+        "rerere-autoupdate root reschedule-failed-exec reapply-cherry-picks",
+    ),
+    "am": (
+        "C p patch-format directory exclude include whitespace resolvemsg "
+        "quoted-cr empty",
+        "S gpg-sign show-current-patch",
+        "",
+        "interactive ignore-date quiet quit resolved reject retry signoff "
+        "scissors skip",
+    ),
+    "cherry-pick": (
+        "m X mainline strategy strategy-option cleanup empty",
+        "S gpg-sign",
+        "",
+        "commit continue edit signoff skip",
+    ),
+    "revert": (
+        "m X mainline strategy strategy-option cleanup",
+        "S gpg-sign",
+        "",
+        "commit continue signoff skip",
+    ),
 }
 
 
@@ -1332,47 +1376,45 @@ GIT_RULED = {"add", "bisect", "commit-tree", "config", "difftool", "fast-import"
 GIT_RULED |= {"remote", "stage", "submodule", "update-index", *RUNTIME_VALUES}
 
 
-def value_letter(word: str, short: str) -> int:
-    """Where in a cluster of short options such as -sm the first one that
-    takes a value (one of `short`) stands, or 0. After a letter whose value is
-    optional (-S[key], -u[mode], ...) the rest of the word is that value."""
-    if word[:1] != "-" or word[1:2] == "-":
-        return 0
-    for k, ch in enumerate(word[1:], 1):
-        if ch in short:
-            return k
-        if ch in "SurjC":
-            break
-    return 0
-
-
 def runtime_arg(sub: str, args: list[str]) -> str | None:
-    """The first argument of git `sub` known only at run time that is not
-    the value of an option listed in RUNTIME_VALUES, or None."""
-    short, names = RUNTIME_VALUES[sub]
-    long = names.split()
+    """The first run-time argument outside a safe option value, if any."""
+    required, optional, checked, flags = RUNTIME_VALUES[sub]
+    required, optional, checked = required.split(), optional.split(), checked.split()
+    values = required + optional + checked
+    long = {n for n in values + flags.split() if len(n) > 1}
     i = 0
     while i < len(args):
         a = args[i]
         i += 1
         at = runtime(a)
-        if at < 0:
-            if a == "--":
-                return next((w for w in args[i:] if runtime(w) >= 0), None)
-            at_end = 0 < value_letter(a, short) == len(a) - 1
-            if at_end or (a[:2] == "--" and a[2:] in long):
-                i += 1  # the option's value, whatever it is
-            continue
-        if a[:2] == "--" and "=" in a[:at] and a[2:].partition("=")[0] in long:
-            continue
-        if value_letter(a[:at], short):
-            continue
-        return a
+        prefix = a if at < 0 else a[:at]
+        if a == "--":
+            return next((w for w in args[i:] if runtime(w) >= 0), None)
+        name = ""
+        attached = False
+        if prefix.startswith("--"):
+            key, eq, _ = prefix[2:].partition("=")
+            attached = bool(eq)
+            matches = [n for n in long if n.startswith(key)]
+            if key in long or len(matches) == 1:
+                name = key if key in long else matches[0]
+        elif prefix.startswith("-"):
+            for k, ch in enumerate(prefix[1:], 2):
+                if ch in values:
+                    name, attached = ch, k < len(a)
+                    break
+        if at >= 0:
+            if not attached or name not in required + optional:
+                return a
+        elif not attached and name in required + checked and i < len(args):
+            # A literal value may itself look like an option.
+            if name in checked and runtime(args[i]) >= 0:
+                return args[i]
+            i += 1
     return None
 
 
 INTERP = re.compile(r"^(python3?(\.\d+)?|perl|ruby|node)$")
-STDIN_PATH = re.compile(r"^/(dev/stdin|dev/fd/\d+|proc/self/fd/\d+)$")
 
 
 def reads_stdin_code(argv: list[str]) -> bool:
@@ -1397,37 +1439,3 @@ def reads_stdin_code(argv: list[str]) -> bool:
                 return False
         return True
     return name == "source" or name == "."
-
-
-def info_only(argv: list[str]) -> bool:
-    """Does a shell or interpreter only print its version or help? Only
-    fed_code() reads it: the fetch group still counts `| bash --version`."""
-    name = name_of(argv)
-    info = {"--version", "--help"}
-    if INTERP.match(name):
-        info |= {"-V", "-h"} | ({"-v"} if name in ("node", "perl") else set())
-    for a in argv[1:]:
-        if a in info:
-            return True
-        if a in ("-c", "-e", "-m", "-E", "--eval", "-p", "-s", "--", "-"):
-            return False
-        if not a.startswith("-"):
-            return False
-    return False
-
-
-def fed_code(argv: list[str]) -> bool:
-    """Does the command run code it reads from stdin or /dev/fd/N?"""
-    name = name_of(argv)
-    if name in ("source", "."):
-        return len(argv) < 2 or bool(STDIN_PATH.match(str(argv[1])))
-    if (name in SHELLS or INTERP.match(name)) and any(
-        STDIN_PATH.match(str(a)) for a in argv[1:]
-    ):
-        return True
-    return reads_stdin_code(argv) and not info_only(argv)
-
-
-def via_xargs(seg: list[str], argv: list[str]) -> bool:
-    """Does xargs run the command, giving it file names, not code?"""
-    return any(os.path.basename(str(w)) == "xargs" for w in seg[: len(seg) - len(argv)])

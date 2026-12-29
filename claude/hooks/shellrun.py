@@ -25,6 +25,7 @@ from shellwords import (  # noqa: E402
     ADDED,
     ASSIGN,
     BRACES,
+    INTERP,
     SHELLS,
     SU,
     UI_LONG,
@@ -38,6 +39,7 @@ from shellwords import (  # noqa: E402
     name_of,
     pick,
     pipelines,
+    reads_stdin_code,
     rejoin,
     runtime,
     shown_by,
@@ -485,3 +487,40 @@ class IndexPaths:
         """The first path to stage that is known only at run time, or ""."""
         paths = self.named + (self.paths if self.add else [])
         return next((p for p in paths if runtime(p) >= 0 or re.search("[$`]", p)), "")
+
+
+STDIN_PATH = re.compile(r"^/(dev/stdin|dev/fd/\d+|proc/self/fd/\d+)$")
+
+
+def info_only(argv: list[str]) -> bool:
+    """Does a shell or interpreter only print its version or help? Only
+    fed_code() reads it: the fetch group still counts `| bash --version`."""
+    name = name_of(argv)
+    info = {"--version", "--help"}
+    if INTERP.match(name):
+        info |= {"-V", "-h"} | ({"-v"} if name in ("node", "perl") else set())
+    for a in argv[1:]:
+        if a in info:
+            return True
+        if a in ("-c", "-e", "-m", "-E", "--eval", "-p", "-s", "--", "-"):
+            return False
+        if not a.startswith("-"):
+            return False
+    return False
+
+
+def fed_code(argv: list[str]) -> bool:
+    """Does the command run code it reads from stdin or /dev/fd/N?"""
+    name = name_of(argv)
+    if name in ("source", "."):
+        return len(argv) < 2 or bool(STDIN_PATH.match(str(argv[1])))
+    if (name in SHELLS or INTERP.match(name)) and any(
+        STDIN_PATH.match(str(a)) for a in argv[1:]
+    ):
+        return True
+    return reads_stdin_code(argv) and not info_only(argv)
+
+
+def via_xargs(seg: list[str], argv: list[str]) -> bool:
+    """Does xargs run the command, giving it file names, not code?"""
+    return any(os.path.basename(str(w)) == "xargs" for w in seg[: len(seg) - len(argv)])

@@ -441,21 +441,16 @@ def as_list(value: object) -> list:
 # uses for the event log (a test holds that): user:password@, also with a
 # slash in the password, a user in front of the host, a query string or a
 # fragment, also written as %3F or %23, and path parameters after a ;.
-URL_SECRETS = (
-    (re.compile(r"[^\s/@:'\"]+:[^/]{0,400}@"), ""),
-    (re.compile(r"//[^\s/@:'\"]*:.{0,400}@"), "//"),
-    (re.compile(r"//[^/]{0,400}@"), "//"),
-    (re.compile(r"(?<=[^\s'\"])(?:[?#]|%3[Ff]|%23)[^\s'\"]*"), ""),
-    (re.compile(r"(/[^\s'\";]*);[^\s'\"]+"), r"\1"),
-)
-
-
 def without_credentials(url: str) -> str:
-    """A remote URL without what it can carry as a secret; scheme, host and
-    path stay."""
-    for pattern, replacement in URL_SECRETS:
-        url = pattern.sub(replacement, url)
-    return url
+    """The manifest holds one remote, so the last @ ends any credentials."""
+    before, at, host = url.rpartition("@")
+    if at:
+        scheme = re.match(r"(?:[a-zA-Z][\w+.-]*://?|//)", before)
+        if scheme:
+            url = scheme[0] + host
+        elif ":" in before:
+            url = host
+    return re.split(r"[?#&;]|%(?:25)?(?:3[BbFf]|23|26)", url, maxsplit=1)[0]
 
 
 def shown_path(value: object) -> str:
