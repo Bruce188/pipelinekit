@@ -50,7 +50,7 @@ after it, UTF-8 without a byte order mark, at most {size_text(MAX_RESULT)}:
   is worth), each not empty and at most 2000 characters.
 Low risk means the exact diff can ship as it is; green CI alone is never a
 reason for low risk.
-A 10 is refused for a read that is not full, a blocking item or an
+A 10 is refused for a blocking item or an
 improvement that is not marked "needed_for_10": false. A score below
 10 needs a blocking item or an improvement that is not marked "needed_for_10":
 false. The Fix list cuts each field at 300 characters and marks the cut with
@@ -195,11 +195,16 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
     closed = bool(st.get("closed"))
     if mode == "changes":
         lines.append(f"The delta since round {m}: {rel}/judge/r{n}_{role}.delta.diff")
-        lines += [CLOSED_CHANGES] if closed else [START_FROM_LAST, READ_CHANGES]
+        if delta_ten_allowed(mode, closed):
+            lines += [CLOSED_CHANGES, 'A 10 counts with any read except "part".']
+        else:
+            lines += [START_FROM_LAST, READ_CHANGES]
     elif loop.kind == "plan" or final:
         lines.append(READ_FULL)
     else:
         lines += [READ_HUNKS, TEN_READ_WHOLE]
+    if mode == "full":
+        lines.append('A 10 requires "read": "full".')
     if final:
         lines.append(READ_TOUCHED)
     elif loop.kind == "build":
@@ -498,8 +503,10 @@ def cmd_brief(args):
         if modes[role] == "skipped":
             say(skip_line(loop, role, work))
     if combines(st):
-        marker = ", final round" if st.get("final") else ""
-        say(f"Panel of round {n}: {kind}{marker} ({', '.join(judges)})")
+        final = st.get("final")
+        marker = ", final round" if final else ""
+        panel = briefed if final else judges
+        say(f"Panel of round {n}: {kind}{marker} ({', '.join(panel)})")
     if usage:
         say(usage)
     for role in briefed:
@@ -536,16 +543,17 @@ def cmd_brief(args):
         say(prompt)
         say("----- end -----")
     j = len(briefed)
+    number = round_number_text(st, n)
     if not kept:
         raise Exit(
             0,
-            f"Open: round {n} of {st['budget']} briefed for {count(j, 'judge')}. "
+            f"Open: round {number} briefed for {count(j, 'judge')}. "
             "Next: start each judge, write its answer to its answer file, "
             "loop.py save <role>.",
         )
     missing = [role for role in briefed if role not in saved]
     head = (
-        f"Open: round {n} of {st['budget']} is briefed already, {len(saved)} of {j} "
+        f"Open: round {number} is briefed already, {len(saved)} of {j} "
         f"results kept (missing: {', '.join(missing) or 'none'})."
     )
     if not missing:

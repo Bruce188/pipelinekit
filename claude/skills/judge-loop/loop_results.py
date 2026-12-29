@@ -80,6 +80,11 @@ def names_a_place(text):
     return any(LETTER.search(m.group(1)) for m in FILE_LINE.finditer(text))
 
 
+def delta_ten_allowed(mode, closed):
+    """Only a closed changes brief accepts a 10 without a full read."""
+    return closed and mode == "changes"
+
+
 def check_result(
     raw: bytes,
     role: str,
@@ -259,8 +264,7 @@ def check_result(
             raise NoScore("overall", TEN_WITH_BLOCKING)
         if any(e.get("needed_for_10") is not False for e in items["improvements"]):
             raise NoScore("overall", TEN_WITH_OPEN)
-        part = read == "part" or (mode == "full" and read != "full")
-        if read != "full" and (part or not closed):
+        if read != "full" and (read == "part" or not delta_ten_allowed(mode, closed)):
             raise NoScore("overall", TEN_NOT_FULL)
 
     out = {
@@ -539,7 +543,8 @@ def in_order(st, scores):
 
 def progress_line(st):
     r = st["rounds"][-1]
-    text = f"Round {r['n']} of {st['budget']}: average {average_text(r['average'])}"
+    number = round_number_text(st, r["n"])
+    text = f"Round {number}: average {average_text(r['average'])}"
     if len(st["rounds"]) > 1 and panel_of(st, st["rounds"][-2]) == panel_of(st, r):
         text += f" (round before: {average_text(st['rounds'][-2]['average'])})"
     scores = ", ".join(
@@ -644,8 +649,9 @@ def budget_line(st):
 
 def accepted_line(st):
     k, b = open_counts(st)
+    number = round_number_text(st, len(st["rounds"]))
     return (
-        f"Accepted: by the user in round {len(st['rounds'])} of {st['budget']} with "
+        f"Accepted: by the user in round {number} with "
         f"{count(k, 'item')} left ({b} blocking). Next: {leftovers_next(st)}"
     )
 

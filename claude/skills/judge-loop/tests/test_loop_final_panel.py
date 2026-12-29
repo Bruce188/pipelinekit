@@ -99,8 +99,13 @@ def test_a_combined_final_round_reads_every_touched_file_whole(sb):
     status = json.loads(sb.run("status", "--json").out)
     assert status["next_panel"] == "combined"
     assert status["next"] == loop.FINAL_NEXT
+    assert (status["round"], status["budget"]) == (4, 3)
+    extra = "round 4 (extra, budget 3)"
+    assert f"Outcome: open, {extra}" in sb.run("status").lines
+    assert f"(open, {extra})" in sb.run("start", "build").last
     run = sb.run("brief")
     assert run.code == 0, run
+    assert run.last.startswith(f"Open: {extra} briefed for 3 judges."), run
     pending = sb.state()["pending"]
     assert pending["panel"] == "combined"
     assert pending["modes"] == dict.fromkeys(COMBINED, "full")
@@ -109,10 +114,15 @@ def test_a_combined_final_round_reads_every_touched_file_whole(sb):
     assert loop.READ_TOUCHED in prompt
     assert starts(run) == ["Start: kit-judge, effort high"] * 3
     assert models(run) == ["Model: opus (T2 judge)"] * 3
-    for judge in COMBINED:
+    assert sb.save(COMBINED[0], 10).code == 0
+    assert sb.run("status").last.startswith(f"Open: {extra}, 1 of 3 results saved")
+    assert sb.run("brief").last.startswith(f"Open: {extra} is briefed already")
+    for judge in COMBINED[1:]:
         assert sb.save(judge, 10).code == 0
     run = sb.run("round")
     assert run.code == 0, run
+    assert run.lines[0].startswith("Round 4 (extra, budget 3): average 10.0"), run
+    assert f"Outcome: done, {extra}" in sb.run("status").lines
     st = sb.state()
     assert st["outcome"] == "done"
     assert [r["panel"] for r in st["rounds"]] == ["full", *["combined"] * 3]
@@ -130,10 +140,24 @@ def test_a_combined_judge_at_ten_on_a_full_read_of_this_work_is_skipped(sb):
     modes = dict.fromkeys(COMBINED, "full")
     modes["correctness+tests"] = "skipped"
     assert sb.state()["pending"]["modes"] == modes
+    active = ", ".join(COMBINED[1:])
+    assert f"Panel of round 4: combined, final round ({active})" in run.lines, run
+    assert run.last.startswith("Open: round 4 of 4 briefed for 2 judges."), run
     for judge in COMBINED[1:]:
         assert sb.save(judge, 10).code == 0
     assert sb.run("round").code == 0
     assert sb.state()["outcome"] == "done"
+
+
+def test_accept_after_a_blocked_extra_round(sb):
+    sb.on_base("CLAUDE.md", "Judge rounds: 3\n")
+    to_final(sb)
+    assert sb.judge(combined(9, x="I2", blocking=True)).code == 3
+    run = sb.run("accept", "--note", "take the remaining items separately")
+    assert run.code == 0, run
+    assert run.last.startswith(
+        "Accepted: by the user in round 4 (extra, budget 3) with "
+    )
 
 
 def test_a_combined_final_round_below_ten_starts_another_combined_round(sb):
@@ -192,6 +216,19 @@ def test_a_plan_loop_reads_in_full_in_its_combined_final_round(sb):
 
 
 # Final round: full ------------------------------------------------------------
+
+
+def test_full_final_panel_omits_the_skipped_strongest_judge(sb):
+    sb.start_build("--panel", "full", "--full-final")
+    assert sb.judge({**full(10), "tests": result(9, blocking=["T1"])}).code == 1
+    sb.change("app.py", 5, tag="r2")
+    run = sb.judge({**combined(10), "strongest": result(10)})
+    assert run.last == loop.COMBINED_FINAL, run
+    run = sb.run("brief")
+    assert run.code == 0, run
+    assert sb.state()["pending"]["modes"]["strongest"] == "skipped"
+    assert f"Panel of round 3: full, final round ({FULL})" in run.lines, run
+    assert len(starts(run)) == 6
 
 
 def test_a_final_round_full_line_brings_back_the_six_roles(sb):

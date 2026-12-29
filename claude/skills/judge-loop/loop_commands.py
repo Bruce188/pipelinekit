@@ -136,13 +136,14 @@ def cmd_status(args):
         say(f"Branch: {show_branch(st['branch'])}, base {show_branch(st['base'])}")
     if st.get("stack"):
         say(f"Stack: {stack_list(st['stack'])}")
+    number = round_number_text(st, data["round"])
     if st["outcome"] == "skip":
         skip = st.get("skip") if isinstance(st.get("skip"), dict) else {}
         asked = "yes" if skip.get("user_ok") else "no"
         say("Outcome: skip")
         say(f"Reason: {clean(skip.get('reason', ''))} (user asked: {asked})")
     else:
-        say(f"Outcome: {st['outcome']}, round {data['round']} of {st['budget']}")
+        say(f"Outcome: {st['outcome']}, round {number}")
         say(f"Panel: {', '.join(st['panel'])} ({clean(st['panel_reason'])})")
         say(f"Agents: {st['agents']}")
         if st.get("token_budget"):
@@ -183,7 +184,7 @@ def cmd_status(args):
     missing = ", ".join(data["missing"]) if st["pending"] else ", ".join(judges)
     raise Exit(
         0,
-        f"Open: round {data['round']} of {st['budget']}, {len(data['saved'])} of {j} "
+        f"Open: round {number}, {len(data['saved'])} of {j} "
         f"results saved (missing: {missing or 'none'}). Next: {next_text(loop)}",
     )
 

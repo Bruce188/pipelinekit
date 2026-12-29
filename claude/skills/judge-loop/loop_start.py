@@ -995,7 +995,7 @@ def cmd_start(args):
         raise Exit(
             2,
             f"Refused: this loop is not finished ({outcome_text(old)}, "
-            f"round {current_round(old)} of {old['budget']}). "
+            f"round {round_number_text(old, current_round(old))}). "
             "Next: loop.py status; loop.py accept or abandon ends it.",
         )
     rejudge, earlier = rejudge_check(args, old, kind, ctx)
@@ -1263,3 +1263,10 @@ COMMANDS["start"] = (configure_start, cmd_start)
 def current_round(st):
     n = len(st["rounds"])
     return n + 1 if st["outcome"] == "open" else n
+
+
+def round_number_text(st, n):
+    budget = st["budget"]
+    if n > budget:
+        return f"{n} (extra, budget {budget})"
+    return f"{n} of {budget}"
