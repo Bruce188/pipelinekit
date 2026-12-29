@@ -22,14 +22,59 @@
 #     size check warns and lets the commit through.
 set -u
 
+committed() {
+  local file=$1 mode type sha rest actual next parent
+  [[ "${file}" == "${dir}/"* ]] || return 1
+  read -r mode type sha rest < <(git --literal-pathspecs ls-tree --full-tree HEAD -- "${file#"${top}/"}" 2>/dev/null) || return 1
+  [ "${type}" = blob ] || return 1
+  if [ -L "${file}" ]; then
+    [ "${mode}" = 120000 ] || return 1
+    # Keep trailing newlines in the link text through command substitution.
+    next=$(readlink -n "${file}" && printf .) || return 1
+    next=${next%.}
+    actual=$(printf %s "${next}" | git hash-object --stdin) || return 1
+    [ "${sha}" = "${actual}" ] || return 1
+    [[ "${next}" = /* ]] || next="${file%/*}/${next}"
+    parent=$(realpath "${next%/*}") || return 1
+    next="${parent}/${next##*/}"
+    [ "${file}" -ef "${next}" ] && committed "${next}"
+    return $?
+  else
+    [ "${mode}" = 100755 ] && [ -f "${file}" ] || return 1
+    actual=$(git hash-object --no-filters -- "${file}") || return 1
+  fi
+  [ "${sha}" = "${actual}" ]
+}
+
+# Both commit hooks check the link and the file that would run.
 chain() {
-  local name=$1 self h; shift
+  local name top dir self h local_dir
+  name=$1
+  shift
+  top=$(git rev-parse --show-toplevel) || return 1
+  dir="${top}/.githooks"
   self=$(realpath "$0")
-  for h in "$(git rev-parse --git-common-dir)/hooks/$name" "$(git rev-parse --show-toplevel 2>/dev/null)/.githooks/$name"; do
-    [ -x "$h" ] && [ "$(realpath "$h")" != "$self" ] || continue
-    printf '%s' "${HOOK_STDIN:-}" | "$h" "$@" || return $?
+  for h in "$(git rev-parse --git-common-dir)/hooks/${name}" "${dir}/${name}"; do
+    [ -x "${h}" ] && [ ! "${h}" -ef "${self}" ] || continue
+    if [ "${h}" = "${dir}/${name}" ]; then
+      if [ -L "${dir}" ] || ! committed "${h}"; then
+        if [ -L "${h}" ] || [ -L "${dir}" ]; then
+          echo "${name}: warning: .githooks/${name} is not run: check that the link stays inside .githooks. Commit the link and its executable target, or restore both from HEAD." >&2
+        else
+          echo "${name}: warning: .githooks/${name} is not run: it is not the executable file the current commit has. To run it, check it and commit it as executable (\`git add --chmod=+x .githooks/${name}\`, then \`git commit\`)." >&2
+        fi
+        continue
+      fi
+    elif [ -L "${h}" ]; then
+      local_dir=$(realpath "$(dirname "${h}")") || continue
+      [[ "$(realpath "${h}")" == "${local_dir}/"* ]] || continue
+    fi
+    "${h}" "$@" </dev/null || return $?
   done
 }
+
+# pre-merge-commit sources just the shared checks above.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 kitlog() { # kitlog <kind> <rule> <reason>: one line in the kit's event log; never fails
   python3 "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" pre-commit "$@" </dev/null >/dev/null 2>&1 || true
