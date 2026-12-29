@@ -103,6 +103,7 @@ from astra_git import (  # noqa: E402
     active_hooks,
     advise,
     baseline,
+    brief_warning,
     dirty,
     disarm,
     display,
@@ -371,7 +372,7 @@ def leftover(start: str) -> str | None:
         line, rest, lines, _ = secure(path, m, "a stopped run", pin)
         scan_notes(pin)
         if pin.get("incomplete"):
-            warnings = show_paths(sorted(pin["incomplete"]), "; ")
+            warnings = show_paths(map(brief_warning, sorted(pin["incomplete"])), "; ")
             lines.append(warnings)
             line = line or (
                 "astra: incomplete worktree scan after a stopped run: " + warnings
@@ -677,7 +678,7 @@ def cmd_run(a: argparse.Namespace) -> int:
             "shows; read them before the project's checks run them: " + show_paths(odd)
         )
     if pin.get("incomplete"):
-        warning = show_paths(sorted(pin["incomplete"]), "; ")
+        warning = show_paths(map(brief_warning, sorted(pin["incomplete"])), "; ")
         lines.append(f"astra: incomplete worktree scan: {warning}")
     for ln in lines:
         emit(ln)
