@@ -578,7 +578,7 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
 
 # ---------------------------------------------------------------- commands
 
-SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+SHELLS = {"sh", "bash", "rbash", "zsh", "dash", "ksh", "fish"}
 SU = {"su", "runuser"}
 WRAPPERS = {
     "sudo",
@@ -701,6 +701,9 @@ class Command:
             elif w == "function":
                 i += 2
             elif w == "coproc":
+                if words[i + 1 : i + 2] and words[i + 1] in COMPOUND:
+                    i += 1
+                    continue
                 group = words[i + 2 : i + 3]  # a NAME stands only before one
                 if not group or group[0] in COMPOUND:
                     self.sets += tuple(words[i + 1 : i + 2])
@@ -1396,7 +1399,7 @@ RUNTIME_VALUES = {
 
 # The git commands with a rule, for as_git().
 GIT_RULED = {"add", "bisect", "commit-tree", "config", "difftool", "fast-import"}
-GIT_RULED |= {"clone", "init", "init-db"}
+GIT_RULED |= {"clone", "init", "init-db", "grep", "fetch", "ls-remote", "filter-branch"}
 GIT_RULED |= {"remote", "stage", "submodule", "update-index", *RUNTIME_VALUES}
 
 
