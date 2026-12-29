@@ -598,6 +598,35 @@ def stack_fields_ok(st):
     )
 
 
+def held_texts_ok(item):
+    if "held_texts" not in item:
+        return True
+    held = item["held_texts"]
+    if not isinstance(held, dict) or not held or held.keys() - {"primary", "others"}:
+        return False
+
+    def valid(text, primary=False):
+        return (
+            isinstance(text, dict)
+            and all(
+                is_type(text.get(k, "" if primary else None), str) for k in LATER_TEXT
+            )
+            and is_type(text.get("text_round"), int)
+            and item["first"] <= text["text_round"] <= item["last"]
+            and is_type(text.get("refused"), int)
+            and text["refused"] > 0
+            and text.get("judge") in ALL_ROLES + COMBINED
+            and is_type(text.get("pr", 0), int)
+        )
+
+    others = held.get("others", [])
+    return (
+        isinstance(others, list)
+        and all(valid(text) for text in others)
+        and ("primary" not in held or valid(held["primary"], True))
+    )
+
+
 def held_ok(held):
     """One serious item that a refused answer named."""
     return (
@@ -895,6 +924,8 @@ def state_ok(st, kind, name, git):
         if not is_type(item.get("needed", True), bool):
             return False
         if not all(is_type(item.get(k), int) for k in ("first", "last")):
+            return False
+        if not held_texts_ok(item):
             return False
         if "text_round" in item and not (
             is_type(item["text_round"], int)

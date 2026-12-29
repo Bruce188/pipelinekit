@@ -478,6 +478,15 @@ def problem_key(items, role, entry, shown, claimed, *, correcting=False, still=F
     name = entry["id"].rpartition(":")[-1]
     preferred = f"{role}:{name}"
     identity = problem_identity(role, entry)
+    matches = []
+    for key, item in items.items():
+        if key in claimed or key.partition(":")[0] != role:
+            continue
+        if any(problem_identity(role, text) == identity for text in item_texts(item)):
+            matches.append(key)
+    live = [key for key in matches if effective_open(items[key])]
+    if live:
+        return preferred if preferred in live else live[0]
     if preferred in items and preferred not in claimed:
         old = items[preferred]
         prior = problem_identity(role, old)
@@ -489,37 +498,57 @@ def problem_key(items, role, entry, shown, claimed, *, correcting=False, still=F
             and prior[2] != identity[2]
         )
         different = prior[3] and identity[3] and prior[3].isdisjoint(identity[3])
-        if not separate and (still or (preferred in shown and not different)):
+        named = preferred in shown or old.get("settled")
+        if not separate and (still or (named and not different)):
             return preferred
-        if prior == identity:
-            return preferred
-        # A retry may supply the missing place whether or not a command
-        # already gathered the refusal before the counted answer.
-        missing = prior if "refused" in old else identity
-        counted_retry = ("refused" in old) != ("role" in entry)
         if (
             correcting
-            and counted_retry
-            and not missing[3]
+            and "refused" in old
+            and not prior[3]
             and prior[:3] == identity[:3]
         ):
             return preferred
-    for key, item in items.items():
-        if key in claimed:
-            continue
-        prior = problem_identity(key.partition(":")[0], item)
-        if prior == identity:
-            return key
+    if matches:
+        return matches[0]
     return f"{role}:{free_id(items, role, name)}"
+
+
+def remember(item, text):
+    """Keep distinct refused wording with the answer that contains it."""
+    identity = problem_identity("", text)[:3]
+    if identity == problem_identity("", item)[:3]:
+        # A counted primary can itself be a held text. Store only its
+        # provenance and fields that differ, so a later partial read can
+        # replace the primary without losing the refusal.
+        if "refused" not in item:
+            details = {
+                k: v for k, v in text.items() if k not in LATER_TEXT or item.get(k) != v
+            }
+            item.setdefault("held_texts", {}).setdefault("primary", details)
+        return
+    held = item.setdefault("held_texts", {})
+    others = held.setdefault("others", [])
+    if not any(problem_identity("", t)[:3] == identity for t in others):
+        others.append(text)
+
+
+def refused_text(item, n, answer, judge):
+    text = {
+        k: item[k] for k in ("problem", "evidence", "fix", "check", "pr") if k in item
+    }
+    return dict(text, text_round=n, refused=answer, judge=judge)
 
 
 def move_item(st, key, dest):
     """Move the history and every reference to it together."""
     items = st["items"]
     if key in items:
-        source = items.pop(key)
-        target = items.setdefault(dest, source)
-        if source is not target:
+        # Keep the matched item as the source of wording and strength.
+        source = items.get(dest)
+        target = items[dest] = items.pop(key)
+        if source:
+            for text in source.get("held_texts", {}).get("others", ()):
+                remember(target, text)
             target["first"] = min(target["first"], source["first"])
             if not target["settled"]:
                 target["settled"] = source["settled"]
@@ -565,12 +594,27 @@ def hold(st, entry, held, key):
             item["judge"] = entry["judge"]
     elif item["settled"] and "key" not in held:
         item["settled"]["raised_again"] = item["settled"]["raised_again"] or n
+    remember(item, refused_text(held, n, entry["answer"], entry["judge"]))
     # A repeat advances last without replacing the original text.
     if item.get("last", n) != n:
         item.setdefault("text_round", item["last"])
     strengthen(item, held)
     item.update(last=n, open=True)
     held["key"] = key
+
+
+def retained_texts(key, item):
+    held = item.get("held_texts", {})
+    if "refused" in item:
+        yield refused_text(
+            item,
+            item.get("text_round", item["last"]),
+            item["refused"],
+            item.get("judge", key.partition(":")[0]),
+        )
+    elif "primary" in held:
+        yield {**{k: item.get(k, "") for k in LATER_TEXT}, **held["primary"]}
+    yield from held.get("others", ())
 
 
 def record_counted(st, role, key, entry, n):
@@ -616,129 +660,153 @@ def update_items(st, role, result, n):
         for v in (result["blocking"] + result["improvements"] if result else ())
     }
     partial = result and new_loop(st) and result["read"] == "part"
-    keep = set(serious_items(st)) if partial else set()
-    # Legacy pending rounds have no record of the brief.
     named = st.get("pending", {}).get("named")
-    if named is not None:
-        keep.update(
-            key
-            for key, item in items.items()
-            if effective_open(item) and key not in named.get(role, ())
-        )
-    shown = {
-        k for k, v in items.items() if v["first"] < n and (v["open"] or v["settled"])
-    }
-    # Group against the brief, before any counted text can replace it.
-    index = {k: v.copy() for k, v in items.items()}
+    shown = (
+        set(named.get(role, ()))
+        if named is not None
+        else {
+            k
+            for k, v in items.items()
+            if v["first"] < n and (v["open"] or v["settled"])
+        }
+    )
+    # Install each refusal before matching the next answer. Previously gathered
+    # findings already have a key, possibly settled since their arrival.
     groups = {}
-    aliases = {}
     for refusal in st.get("refused", []):
         if refusal["round"] != n or refusal["judge"] != role:
             continue
         claimed = set()
         for held in refusal["items"]:
             owner = held["role"]
-            key = problem_key(index, owner, held, shown, claimed)
-            identity = problem_identity(owner, held)
-            if key not in index and aliases.get(identity) not in claimed:
-                key = aliases.get(identity, key)
-            # Allocate new holds around counted ids in report order.
-            if (
-                key not in index
-                and key in entries
-                and problem_key(entries, owner, held, set(), claimed, correcting=True)
-                != key
-            ):
-                key = f"{owner}:{free_id(index, owner, held['id'], entries)}"
-            aliases.setdefault(identity, key)
+            key = problem_key(items, owner, held, shown, claimed)
+            # New holds take suffixes in report order around counted ids.
+            if key not in items and key in entries:
+                candidate = dict(held, open=True, settled={}, refused=refusal["answer"])
+                if (
+                    problem_key(
+                        {key: candidate},
+                        owner,
+                        entries[key],
+                        shown,
+                        set(),
+                        correcting=True,
+                    )
+                    != key
+                ):
+                    key = f"{owner}:{free_id(items, owner, held['id'], entries)}"
             claimed.add(key)
             groups.setdefault(key, []).append((refusal, held))
-            index.setdefault(key, dict(held, refused=refusal["answer"]))
+            hold(st, refusal, held, key)
+    if not result:
+        return {}
+
+    keep = set(serious_items(st)) if partial else set()
+    keep.update(groups)
+    for key, item in items.items():
+        if effective_open(item) and (
+            (named is not None and key not in shown)
+            or (
+                result["read"] != "full"
+                and ("refused" in item or item.get("held_texts"))
+            )
+        ):
+            keep.add(key)
+
+    # Resolve against one snapshot, before reserving counted ids (including swaps).
+    matches = {}
+    claimed = set()
+    for key, entry in entries.items():
+        owner = key.partition(":")[0]
+        source = problem_key(
+            items,
+            owner,
+            entry,
+            shown,
+            claimed,
+            correcting=True,
+            still=entry["id"] in result.get("still_open", ()),
+        )
+        if source in items:
+            matches[key] = source
+            claimed.add(source)
 
     moves = {}
     origins = {}
-    seen = set(entries) | keep
-    # Reserve the judge's exact ids, even when two of them swap problems.
-    for key, entry in entries.items():
-        old = index.get(key)
-        if not old:
+    survivors = keep | {
+        k for k, v in items.items() if "refused" in v or v.get("held_texts")
+    }
+    for key in entries:
+        if key not in survivors or matches.get(key) == key:
             continue
         owner, _, name = key.partition(":")
-        still = entry["id"] in result.get("still_open", ())
-        if "refused" in old or key in groups:
-            split = (
-                problem_key(
-                    index,
-                    owner,
-                    entry,
-                    shown,
-                    set(),
-                    correcting=True,
-                    still=still,
-                )
-                != key
-            )
-        elif key in keep and not still:
-            files = problem_identity(owner, old)[3]
-            new = problem_identity(owner, entry)[3]
-            split = files and new and files.isdisjoint(new)
-        else:
-            split = False
-        if split:
-            dest = f"{owner}:{free_id(index, owner, name, entries)}"
-            index[dest] = index.pop(key)
-            moves[key] = dest
-            origins[dest] = key
-            move_item(st, key, dest)
-            if key in groups:
-                groups[dest] = groups.pop(key)
-            seen.add(dest)
+        # Without a brief record, reserve counted suffixes before assigning
+        # provisional holds. Recorded ids always occupy their slots.
+        occupied = items
+        if named is None and "refused" not in items[key]:
+            occupied = {k for k, v in items.items() if "refused" not in v}
+        dest = f"{owner}:{free_id(occupied, owner, name, entries)}"
+        if dest in items:
+            spare = f"{owner}:{free_id(items, owner, name, entries)}"
+            move_item(st, dest, spare)
+            moves[dest] = spare
+            if dest in groups:
+                groups[spare] = groups.pop(dest)
+            if dest in keep:
+                keep.add(spare)
 
-    # Count first, then place each group once, preserving counted wording.
+        move_item(st, key, dest)
+        moves[key] = dest
+        origins[dest] = key
+        if key in groups:
+            groups[dest] = groups.pop(key)
+        keep.add(dest)
+
+    for dest in entries:
+        source = matches.get(dest)
+        key = moves.get(source, source)
+        if source not in survivors or key == dest:
+            continue
+        if any(
+            {key, dest} <= {h.get("key") for h in r["items"]}
+            for r in st.get("refused", [])
+        ):
+            continue
+        move_item(st, key, dest)
+        if key in groups:
+            groups.setdefault(dest, []).extend(groups.pop(key))
+        moves[source] = dest
+        origins[dest] = source
+
     for key, entry in entries.items():
+        old = items.get(key, {}).copy()
+        origin = origins.get(key, key)
+        retained = ()
+        if old and (result["read"] != "full" or origin not in shown):
+            retained = retained_texts(key, old)
+        if old:
+            items[key].pop("held_texts", None)
         record_counted(st, role, key, entry, n)
-        if key in index and ("refused" in index[key] or key in groups):
-            strengthen(items[key], index[key])
-    # Every survivor can repeat a counted entry, including an omitted or
-    # displaced item on a partial read. Keep distinct ids in the answer apart.
-    for key, old in index.items():
-        if key in entries:
-            continue
-        if key not in seen and key not in groups and "refused" not in old:
-            continue
-        owner = key.partition(":")[0]
-        identities = {problem_identity(owner, old)}
-        identities.update(problem_identity(owner, h) for _, h in groups.get(key, ()))
-        for dest, entry in entries.items():
-            if problem_identity(dest.partition(":")[0], entry) not in identities:
-                continue
-            if any(
-                {key, dest} <= {h.get("key") for h in r["items"]}
-                for r in st.get("refused", [])
-            ):
-                continue
-            if dest in groups and {id(r) for r, _ in groups[dest]} & {
-                id(r) for r, _ in groups.get(key, ())
-            }:
-                continue
-            move_item(st, key, dest)
-            strengthen(items[dest], old)
-            settled = items[dest]["settled"]
-            if settled and not settled["raised_again"]:
-                settled["raised_again"] = n
-            if key in groups:
-                groups.setdefault(dest, []).extend(groups.pop(key))
-            moves[origins.get(key, key)] = dest
-            break
-    for key, group in groups.items():
-        for refusal, held in group:
+        for text in retained:
+            remember(items[key], text)
+        if (
+            "refused" in old
+            or key in groups
+            or origin != key
+            or items[key].get("held_texts")
+        ):
+            strengthen(items[key], old)
+        for refusal, held in groups.get(key, ()):
             hold(st, refusal, held, key)
-        seen.add(key)
-    if result:
-        for key, item in items.items():
-            if key.partition(":")[0] in covers(role) and key not in seen:
-                item["open"] = False
-                (st.get("accepted_open") or {}).pop(key, None)
+
+    for key, item in items.items():
+        if (
+            key.partition(":")[0] in covers(role)
+            and key not in keep
+            and key not in entries
+        ):
+            item["open"] = False
+            (st.get("accepted_open") or {}).pop(key, None)
     return moves
 
 
