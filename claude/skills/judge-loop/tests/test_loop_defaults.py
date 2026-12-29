@@ -470,3 +470,13 @@ def test_undecided_phrases():
 def test_empty_plain_choice(choice):
     text = f"Q: Which?\nA: default: {choice}, because cheap"
     assert loop.question_entries(text)[0]["no_choice"] == 2
+
+
+@pytest.mark.parametrize("sep", ["-", "=", "—"])
+def test_default_separator(sep):
+    for word in ("unknown", "tbd"):
+        text = f"Q: Which?\nA: default {sep} {word}"
+        assert loop.question_entries(text)[0]["no_choice"] == 2
+    assert loop.defaults_of(f"Q: Which?\nA: default {sep} x, because cheap") == [
+        "Which? x, because cheap"
+    ]
