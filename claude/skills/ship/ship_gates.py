@@ -41,7 +41,8 @@ from ship_judged import (
 )
 from ship_links import linked_gate
 from ship_open_work import criteria_gate, owner_hold
-from ship_records import same_items
+from ship_private import Hider
+from ship_records import STAMP
 
 # ---------------------------------------------------------------- gates
 
@@ -961,8 +962,22 @@ def tested_gate(repo, head, pr=None, base=""):
     if error:
         return gate("tested", "fail", error)
     record = load_record(repo.record_file)
-    wanted = same_items(record, criteria)
-    missing = missing_criteria(last.get("criteria"), wanted)
+    if record.get(STAMP):
+        saved = last.get("criteria_sha256")
+        if saved != criteria_digest(criteria):
+            why = "criteria changed" if saved else "import has no criteria digest"
+            detail = f"{why}; repeat the acceptance test"
+            # Display likely additions only after the digest has failed.
+            visible = Hider().walk(criteria)
+            missing = missing_criteria(last.get("criteria"), visible)
+            if missing:
+                detail += "; no passing acceptance result for: " + show_criteria(
+                    missing
+                )
+            return gate("tested", "fail", detail)
+        missing = []
+    else:
+        missing = missing_criteria(last.get("criteria"), criteria)
     if missing:
         detail = f"no passing acceptance result for: {show_criteria(missing)}"
         return gate("tested", "fail", detail)

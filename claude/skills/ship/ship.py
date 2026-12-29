@@ -534,7 +534,13 @@ def finish(args, repo, pr, head_due=False, checked=""):
     if rest_only():
         try:
             between = ship_cloud.merge(
-                repo, pr, method, subject, checked, lambda: check_again(args, repo)
+                repo,
+                pr,
+                method,
+                subject,
+                checked,
+                lambda: check_again(args, repo),
+                args.allow_no_checks,
             )
         except ship_cloud.Stopped as exc:
             print(ship_cloud.last_line(repo, number, exc, draft))

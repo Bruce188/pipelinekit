@@ -11,7 +11,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from loop_import import imported_line
+from loop_import import imported_line, issue_create
 from loop_rounds import *
 
 # status -----------------------------------------------------------------------
@@ -62,7 +62,7 @@ def next_text(loop):
         return "loop.py round."
     if st.get("held"):
         return (
-            f"open an issue for each left-out line named above (gh issue create) "
+            f"open an issue for each left-out line named above ({issue_create()}) "
             f"and add (#N) to it in {loop.rel}/plan.md, changing nothing else; "
             "then loop.py round."
         )

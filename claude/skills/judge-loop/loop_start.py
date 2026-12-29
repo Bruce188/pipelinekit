@@ -14,7 +14,7 @@ from pathlib import Path
 
 import loop_state
 from loop_budget import *
-from loop_import import over_rest
+from loop_import import cloud_advice, over_rest
 from loop_state import *
 
 # Switch lines -----------------------------------------------------------------
@@ -340,7 +340,8 @@ def gh_base(ctx):
 
 
 def gh_note(why):
-    say(f"note: gh pr view {why}, so the pull request does not set the base")
+    view = "gh api repos/{owner}/{repo}/pulls" if cloud_advice() else "gh pr view"
+    say(f"note: {view} {why}, so the pull request does not set the base")
     return None
 
 

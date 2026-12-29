@@ -451,8 +451,6 @@ def rollup(rest, sha):
     """The check runs and the commit statuses of a commit, as gh lists them."""
     runs = rest.pages(f"repos/{rest.repo}/commits/{sha}/check-runs", "check_runs")
     states = rest.pages(f"repos/{rest.repo}/commits/{sha}/status", "statuses", head=sha)
-    if not runs and not states:
-        raise Failed("no check results on the commit")
     for run in runs:
         if (
             not isinstance(run.get("name"), str)

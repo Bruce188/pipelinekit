@@ -32,7 +32,6 @@ from ship_judged import (
     show_branch,
 )
 from ship_judged import clean as show
-from ship_private import Hider
 
 RECORDS = 1  # the schema of the manifest
 MANIFEST = "manifest.json"
@@ -229,18 +228,6 @@ def local_combined(repo, commit):
 # ---------------------------------------------------------------- pack
 
 
-def public_item(text):
-    """A criterion as an export holds it: the same on every machine, so that the
-    tested gate can compare it with the issue."""
-    return Hider(names=()).hide(text)
-
-
-def same_items(record, items):
-    """The issue's criteria as this record would hold them: an imported one has
-    the home folders and addresses in them hidden."""
-    return [public_item(c) for c in items] if record.get(STAMP) else items
-
-
 def fixed_texts(repo, st, combined=None):
     """What a record names that is public on GitHub and must stay letter by letter."""
     found = {repo.branch, slug(repo.branch)}
@@ -277,14 +264,19 @@ def pack(repo, hider, identity, base, account, now, cloud):
     if tests is not None:
         check_rounds(tests, repo.branch)
         kept = {k: v for k, v in tests.items() if k in ("schema", "branch", "rounds")}
+        # Never upgrade an old import by hashing its already hidden criteria.
+        if not tests.get(STAMP):
+            kept["rounds"] = [
+                {**r, "criteria_sha256": criteria_digest(r["criteria"])}
+                if "criteria" in r
+                else r
+                for r in tests["rounds"]
+            ]
         hidden = hider.walk(kept, {repo.branch})
         for n, own in enumerate(tests["rounds"]):
             # check_rounds limits this role to agent or session, even on a
             # machine whose login happens to be the same word.
             hidden["rounds"][n]["tester"] = own["tester"]
-            if "criteria" in own:  # the tested gate compares these: see same_items
-                items = [public_item(c) for c in own["criteria"]]
-                hidden["rounds"][n]["criteria"] = items
         files[TESTED] = dump(hidden)
         check_rounds(parse(files[TESTED], "the test record"), repo.branch)
     combined = local_combined(repo, repo.head)
@@ -446,9 +438,11 @@ def newer_loop(old, new, hider, before):
 
 def plain_round(rnd, hider):
     """A round without its number, which changes when two records are joined."""
-    kept = {k: v for k, v in rnd.items() if k not in ("round", "criteria")}
-    items = [public_item(c) for c in rnd.get("criteria") or [] if isinstance(c, str)]
-    return {**hider.walk(kept), "criteria": items}
+    kept = {k: v for k, v in rnd.items() if k != "round"}
+    if "criteria" in kept:
+        items = kept.pop("criteria")
+        kept.setdefault("criteria_sha256", criteria_digest(items))
+    return hider.walk(kept)
 
 
 def join_rounds(old, new, hider, before):

@@ -13,7 +13,8 @@
    either, read their `SKILL.md` under `~/.claude/skills/` and follow it.
 3. `gh pr` and `gh issue` do not work there. The helpers read the same facts
    with `gh api` by themselves; `loop.py leftovers --file` opens its issues that
-   way too. Do it yourself with `gh api` where a step names `gh issue edit`.
+   way too. Hints for creating issues and reading pull requests use `gh api`.
+   Use `gh api` yourself where a step names `gh issue edit`.
 
 ## The loop
 

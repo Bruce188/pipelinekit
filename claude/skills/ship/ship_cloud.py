@@ -30,6 +30,8 @@ from ship_rules import unmet
 
 READY = ("clean", "unstable", "has_hooks")
 HTTP = re.compile(r"\(HTTP (\d{3})\)")
+LEASE = 600
+MERGE_TIMEOUT = 120
 TRIES = 3  # how often a base that moves is checked again
 HAND_OVER = (
     "Run ship.py export here, then ship.py import and ship.py merge on a machine "
@@ -218,7 +220,9 @@ def confirmed(repo, number, base, checked, answer=None):
 
 def ask(repo, number, method, subject, base, checked):
     """Ask GitHub for the merge: its commit, or None when the base just moved."""
-    rc, out, err = repo.gh(*command(number, repo.head, method, subject), timeout=120)
+    rc, out, err = repo.gh(
+        *command(number, repo.head, method, subject), timeout=MERGE_TIMEOUT
+    )
     try:
         answer = json.loads(out)
         if not rc and answer["merged"] is True:
@@ -326,13 +330,14 @@ class MergeLock:
         self.tree = commit_id(previous["tree"]["sha"])
         if not create:
             match = re.fullmatch(
-                r"ship (idle|checking|merging) (\d+) (\d+) [0-9a-f]{32}",
+                r"ship (idle|checking|merging) (\d+) (\d+) [0-9a-f]{32}"
+                r"(?: ([0-9a-f]{40}))?",
                 previous["message"],
             )
             if not match:
                 raise Failed("unrecognized merge lock")
-            phase, owner, since = match.groups()
-            left = int(since) + 600 - now()
+            phase, owner, since, head = match.groups()
+            left = int(since) + LEASE - now()
             if phase == "checking" and left > 0:
                 raise Failed(
                     f"another session is checking #{owner}. Wait {left} seconds "
@@ -341,23 +346,30 @@ class MergeLock:
             if phase == "merging":
                 pr = self.rest.one(f"repos/{self.rest.repo}/pulls/{owner}")
                 if (
-                    pr.get("merged") is not True
-                    or pr.get("number") != int(owner)
-                    or pr.get("state") != "closed"
+                    pr.get("number") != int(owner)
                     or (pr.get("base") or {}).get("ref") != self.base
                 ):
-                    raise Failed(
-                        f"confirm the merge of #{owner} has stopped before "
-                        f"clearing refs/{self.ref} at {self.tip}"
-                    )
-                made = commit_id(pr.get("merge_commit_sha"))
+                    raise Failed("wrong pull request for merge lock")
+                actual = commit_id((pr.get("head") or {}).get("sha"))
                 tip = base_now(self.repo, self.base)
-                if not on_base(self.repo, self.base, made, tip):
-                    raise Failed(f"cannot confirm #{owner} on {self.base}")
+                if pr.get("merged") is True and pr.get("state") == "closed":
+                    made = commit_id(pr.get("merge_commit_sha"))
+                    if actual != head or not on_base(self.repo, self.base, made, tip):
+                        raise Failed(f"cannot confirm #{owner} on {self.base}")
+                elif not (
+                    left <= 0
+                    and pr.get("state") == "open"
+                    and pr.get("merged") is False
+                    and "merged_at" in pr
+                    and pr["merged_at"] is None
+                ):
+                    raise Failed(f"cannot confirm the merge of #{owner} has stopped")
         self.move("checking", create)
 
     def move(self, phase, create=False):
         message = f"ship {phase} {self.number} {now()} {uuid.uuid4().hex}"
+        if phase == "merging":
+            message += " " + commit_id(self.repo.head)
         made = self.rest.send(
             "POST",
             f"{self.git}/commits",
@@ -378,7 +390,7 @@ class MergeLock:
         self.tip = sha
 
 
-def final_checks(rest, head, earlier, required):
+def final_checks(rest, head, earlier, required, expected=True):
     checks = rollup(rest, head)
 
     def key(item):
@@ -391,7 +403,7 @@ def final_checks(rest, head, earlier, required):
         if key(item) not in remaining:
             raise Failed("a check disappeared")
         remaining.remove(key(item))
-    if not checks:
+    if not checks and expected:
         raise Failed("no check results")
     _, failed, pending = sort_checks(checks)
     if pending:
@@ -400,7 +412,7 @@ def final_checks(rest, head, earlier, required):
         raise Failed(f"check {key(failed[0])[1]} did not pass")
 
 
-def attempt(repo, pr, method, subject, checked):
+def attempt(repo, pr, method, subject, checked, allow_no_checks):
     number, base = pr["number"], pr["baseRefName"]
     lock = MergeLock(repo, base, number, checked)
     lock.acquire()
@@ -412,10 +424,15 @@ def attempt(repo, pr, method, subject, checked):
             raise stopped(found)
         if base_now(repo, base) != checked:
             return None
+        deadline = now() + LEASE - MERGE_TIMEOUT
         lock.move("merging")
-        final_checks(lock.rest, repo.head, pr["statusCheckRollup"], required)
+        expected = repo.expects_checks(base) and not allow_no_checks
+        final_checks(lock.rest, repo.head, pr["statusCheckRollup"], required, expected)
         if base_now(repo, base) != checked:
             return None
+        # A session paused during the final reads may have lost its lease.
+        if lock.read() != lock.tip or now() >= deadline:
+            raise Failed("merge lock expired or changed")
         release = False
         try:
             made = ask(repo, number, method, subject, base, checked)
@@ -432,7 +449,7 @@ def attempt(repo, pr, method, subject, checked):
                 print(f"Could not release the merge lock for {clean(base)}: {exc}")
 
 
-def merge(repo, pr, method, subject, checked, again):
+def merge(repo, pr, method, subject, checked, again, allow_no_checks=False):
     """Merge the pull request at the checked commit; '' or a warning about it.
 
     `checked`: the commit of the base the gates were read against. `again`
@@ -441,8 +458,10 @@ def merge(repo, pr, method, subject, checked, again):
     base = pr.get("baseRefName") or ""
     for _ in range(TRIES):
         try:
-            made = attempt(repo, pr, method, subject, checked)
+            made = attempt(repo, pr, method, subject, checked, allow_no_checks)
         except (Failed, OSError, *ODD) as exc:
+            if "(HTTP 403)" in str(exc) and forbidden(str(exc)):
+                raise may_not(pr["number"], str(exc)) from None
             why = f"merge lock or final checks for {clean(base)}: {clean(str(exc))}"
             raise Stopped(f"Not merged: {why}. Run ship.py merge again.") from None
         if made:

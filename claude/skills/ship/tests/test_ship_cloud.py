@@ -858,9 +858,16 @@ def test_stale_checker_loses_the_right_to_merge(cloud, monkeypatch):
     with pytest.raises(ship_rest.Failed):
         old.move("merging")
     new.move("merging")
-    monkeypatch.setattr(ship_cloud, "now", lambda: 10**12)
     with pytest.raises(ship_rest.Failed):
         old.acquire()
+    monkeypatch.setattr(ship_cloud, "now", lambda: 10**12)
+    cloud.add(answers=[{"at": "GET pulls/7", "code": 500, "message": "offline"}])
+    with pytest.raises(ship_rest.Failed):
+        old.acquire()
+    cloud.add(answers=[])
+    old.acquire()
+    with pytest.raises(ship_rest.Failed):
+        new.move("idle")
 
 
 @pytest.mark.parametrize(
@@ -914,6 +921,13 @@ def test_stale_merge_needs_proof_that_its_owner_finished(cloud, monkeypatch):
     cloud.add(answers=[])
     repo.gh = lambda *a, timeout: ship_rest.run_gh(a, repo.root, timeout)
     ship_cloud.ask(repo, 7, "squash", "", "main", cloud.remote())
+    pulls = cloud.now()["pulls"]
+    pulls["7"]["merged_head"] = "b" * 40
+    cloud.add(pulls=pulls)
+    with pytest.raises(ship_rest.Failed):
+        new.acquire()
+    pulls["7"]["merged_head"] = repo.head
+    cloud.add(pulls=pulls)
     new.acquire()
     with pytest.raises(ship_rest.Failed):
         old.move("idle")
@@ -972,7 +986,7 @@ def test_cloud_lock_wait(monkeypatch):
 
 def test_cloud_lock_docs():
     doc = (SHIP.parents[3] / "docs-source/cloud.md").read_text()
-    assert "refs/ship-locks/" in doc and "600" in doc
+    assert "refs/ship-locks/release%2Fx" in doc and "600" in doc
 
 
 @pytest.mark.parametrize(
@@ -1001,6 +1015,10 @@ def test_cloud_late_check(monkeypatch, status, conclusion):
 
 
 def test_cloud_empty_results(cloud):
+    cloud.workflow()
+    cloud.git("add", ".github")
+    cloud.commit("ci: expect checks")
+    cloud.git("push", "origin", "HEAD")
     cloud.ready(checks=[])
     assert cloud.ship("merge", "--stay", "--timeout", "1", "--grace", "0").returncode
     assert not cloud.merges()
@@ -1009,7 +1027,7 @@ def test_cloud_empty_results(cloud):
 @pytest.mark.parametrize(
     "answer",
     [
-        {"check_runs": [], "total_count": 0},
+        {"check_runs": []},
         {"check_runs": [], "total_count": 1},
         {"check_runs": [{"name": "lint", "conclusion": "success"}], "total_count": 1},
         {
@@ -1060,3 +1078,21 @@ def test_reply_needs_the_merge_commit_on_the_base(monkeypatch):
     monkeypatch.setattr(ship_cloud, "base_now", lambda *_: "d" * 40)
     with pytest.raises(ship_cloud.Stopped, match="uncertain"):
         ship_cloud.confirmed(repo, 7, "main", "b" * 40, {"sha": made})
+
+
+def test_lock_forbidden_restores_draft(cloud):
+    cloud.ready(
+        pulls={"7": cloud.pull(draft=True)},
+        answers=[{"at": "POST git/refs", "code": 403, "message": "denied"}],
+    )
+    line = last_line(cloud.merge(code=1))
+    assert cloud.now()["pulls"]["7"]["draft"]
+    assert "may not merge" in line and "export" in line and "import" in line
+    assert "again." not in line.replace("a draft again.", "")
+
+
+@pytest.mark.parametrize("flags", [(), ("--allow-no-checks",)])
+def test_cloud_without_ci(cloud, flags):
+    cloud.ready(checks=[])
+    cloud.merge(*flags)
+    assert len(cloud.merges()) == 1

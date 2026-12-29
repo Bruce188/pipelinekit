@@ -409,14 +409,9 @@ def export(args, repo):
     # The same reading the other machine does: what it would refuse stays here.
     m, st, tests, combined = unpack(files, hub.identity, repo.branch)
     fits(repo, m, st, tests, base)
-    # Criteria must compare identically on another machine. Refuse any
-    # machine-specific name left by their portable normalization.
-    for rnd in (tests or {}).get("rounds", []):
-        if any(hider.hide(c) != c for c in rnd.get("criteria", [])):
-            raise Refused(f"{TESTED} would still hold private text: nothing was sent")
     public = fixed_texts(repo, st, combined) | {base}
     for name, data in files.items():
-        what = left(name, data, public)
+        what = left(name, data, public, hider)
         if what:
             raise Refused(f"{name} would still hold {what}: nothing was sent")
     ref, old = fetch(repo, repo.branch)

@@ -36,7 +36,7 @@ It checks [every gate](shipping.html#the-merge-gates) it checks on your computer
 
 **Two sessions, one base.** The base is read once more right before the merge. When it moved since the gates were read, every gate is checked again; mostly the branch is then behind, and the merge stops until the base is merged in and the test ran again. GitHub's REST API cannot tie a merge to a commit of the base, so a gap of about a second is left between that read and the merge. The helper reads afterwards what the merge was made on. When something came in between, the last line says that the two were not tested together, and the exit code is 1: the merge stands, so read CI on the base before anything else merges. Only GitHub can close the gap: with the branch rule "Require branches to be up to date before merging" it refuses the second merge.
 
-**A session that may not merge** ends on one line, `Not merged: this session may not merge #N: <reason>`, and changes nothing else: no label, no comment, no switch of branch. A draft it had marked ready is a draft again. [Send the records](#send-the-records-and-merge) and merge on a machine that may.
+**A session that may not merge** ends on one line, `Not merged: this session may not merge #N: <reason>`, and changes nothing else: no label, no comment, no switch of branch. If GitHub refuses permission to take the lock or merge, the helper restores a draft it marked ready and reports if that failed. [Send the records](#send-the-records-and-merge) and merge on a machine that may.
 
 **What stays with you** is the same as on your computer: releases, `Release files:` and `Release branches:`, `Merges: ask first`, required reviews, protected branches and pull requests somebody else opened. Three things are stricter here:
 
@@ -46,20 +46,23 @@ It checks [every gate](shipping.html#the-merge-gates) it checks on your computer
 
 One thing the cloud cannot see: a `Merges: ask first` that is only in the `~/.claude/CLAUDE.md` or `CLAUDE.local.md` on your computer. Put the line in the project's `CLAUDE.md`, or set `PIPELINEKIT_MERGE=ask` in the variables of the cloud environment.
 
+In cloud mode the final CI check accepts an empty result when no workflow applies or you passed `--allow-no-checks`. A missing required check, a check that disappeared, or an incomplete GitHub response still stops the merge.
+
 ## Merge locks
 
 Cloud sessions take turns merging into each base branch. The remote ref
 `refs/ship-locks/<base>` records the phase and pull request number in its
-latest commit. **Never delete a lock by hand during a merge.** An old ref
+latest commit. Percent-encode the base as one component. For example,
+`release/x` uses `refs/ship-locks/release%2Fx`. **Never delete a lock by hand during a merge.** An old ref
 can be normal. Check its latest commit message.
 
 - `idle` stays in place so a delayed session cannot reuse an earlier lock.
 - `checking` expires after 600 seconds. Wait for the remaining time shown by
   the helper and run `ship.py merge` again. It can take over an expired check.
-- `merging` has no timeout. The request may still be in flight. Check the
-  pull request and base on GitHub. The helper can proceed once it confirms
-  the merge. If the result stays uncertain, have a maintainer verify that
-  the previous session and request have stopped before clearing the lock.
+- `merging` records the tested head. The next session checks the pull request
+  and base on GitHub. It can take over once that head was merged onto the base,
+  or after 600 seconds if the pull request is still open and unmerged.
+  An unreadable or uncertain result keeps the lock in place.
 
 ## Send the records and merge
 
@@ -110,7 +113,11 @@ An imported record proves as much as a local one: for this commit, the judge loo
 
 ## What stays private
 
-Before a record leaves, home folders, temporary and mounted folders, e-mail addresses, tokens and the login and host name of the machine are replaced by short marks, and the export stops if one is left. The judges' answers, the diffs and the tester's report are not sent, so more rounds of an imported loop run in the session that made it; your computer can accept it, settle its items and file them. The items of the loop are, with the judges' own words about the change: on a public repository those are public.
+The export stores one SHA-256 digest of the entire ordered acceptance checklist before hiding private text. After import the tested gate compares that digest with the current issue criteria. If any text changed or an older import has no digest, repeat the acceptance test and record its result.
+
+The export hides local home folders and machine names, including dashed project folders, percent encoding and Unicode escapes. It preserves ordinary words and API routes such as `GET /users/42`. Other people's home folders are hidden when the text identifies a file path. Temporary and mounted folders, e-mail addresses and tokens are hidden too. A final scan stops the export and names the file and field if private text remains.
+
+The judges' answers, the diffs and the tester's report are not sent, so more rounds of an imported loop run in the session that made it; your computer can accept it, settle its items and file them. The items of the loop are, with the judges' own words about the change: on a public repository those are public.
 
 ## The full test run
 

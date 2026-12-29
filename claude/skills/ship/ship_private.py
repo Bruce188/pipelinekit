@@ -15,20 +15,22 @@ import json
 import os
 import re
 import socket
+from urllib.parse import unquote
 
 PART = r"[^\\/\s\"'`<>|:*?,;()\[\]{}]+"
 REST = rf"(?:[\\/]+{PART})*"
 # file:///x is the path /x.
 FILE_URL = re.compile(r"\bfile:(?://)?(?=[\\/])", re.I)
-# A home folder on Linux, macOS, WSL or Windows, whatever stands before it.
+# Unknown names require a filesystem signal. In particular, lowercase
+# /users/ is common in API routes, and prose after a path is not a name.
 HOME = re.compile(
     rf"(?:[\\/]+(?:wsl\$|wsl\.localhost)[\\/]+{PART})?"
-    r"(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])?[\\/]+"
-    r"(?:home|Users|Documents(?:\\* +)and(?:\\* +)Settings)[\\/]+"
-    # Punctuation and spaces are legal in names. Only a path separator
-    # (not a shell escape) or the end of the line is a safe boundary.
-    r"(?:\\+[^\w/\\\r\n]|[^\\/\r\n])+",
-    re.I,
+    r"(?:(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])[\\/]+(?i:Users|Documents and Settings)"
+    r"|[\\/]+(?:home|Users))[\\/]+"
+    r"(?:\\+[^\w/\\\r\n]|[^\\/\r\n,;]|,(?!\s))+?"
+    r"(?<!\s)(?=/|\\+\w)"
+    r"|(?<=HOME=)/home/[\w.-]+"
+    r"|[A-Za-z]:\\+Users\\+[^\\\r\n,;]+"
 )
 ROOT_HOME = re.compile(r"(?<![A-Za-z0-9_.])[\\/]+root(?=[\\/])")
 # Folders that name a machine or a session, with all that is below them.
@@ -37,8 +39,6 @@ PLACE = re.compile(
     rf"(?:tmp|var[\\/]+folders|mnt|media|Volumes|workspaces?|run[\\/]+user)"
     rf"[\\/]+{PART}{REST}"
 )
-# A home folder written with dashes, as Claude Code names its project folders.
-DASHED = re.compile(r"-(?:home|Users)-[A-Za-z0-9_.]+(?=-|\b)")
 EMAIL = re.compile(r"[A-Za-z0-9_.+%-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
 SECRET = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
@@ -50,11 +50,12 @@ CREDENTIALS = (
     ("a token", SECRET, "[token]"),
     ("an e-mail address", EMAIL, "[mail]"),
 )
-HOMES = (("a home folder", HOME, "~"),)
+WEB = re.compile(
+    r"\b(?:https?://|(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\s+/)\S*", re.I
+)
 FOLDERS = (
     ("a home folder", ROOT_HOME, "~"),
     ("a local folder", PLACE, "[path]"),
-    ("a home folder", DASHED, "-~"),
 )
 # Names every machine has: they say nothing about whose it is.
 COMMON = frozenset(
@@ -105,12 +106,58 @@ def spelling(value):
     return "".join(parts)
 
 
+ESCAPE = re.compile(r"(?:%[a-f0-9]{2})+|\\+u([a-f0-9]{4})", re.I)
+
+
+def decoded(text):
+    """Match escaped spellings without rewriting unrelated escapes."""
+    if not ESCAPE.search(text):
+        return text, None
+    parts, offsets, end = [], [], 0
+    for hit in ESCAPE.finditer(text):
+        parts.append(text[end : hit.start()])
+        offsets.extend(range(end, hit.start()))
+        pos, end = hit.span()
+        if hit[1]:
+            parts.append(chr(int(hit[1], 16)))
+            offsets.append(pos)
+        else:
+            word = unquote(hit[0], errors="surrogateescape")
+            parts.append(word)
+            for char in word:
+                offsets.append(pos)
+                pos += 3 * len(char.encode("utf8", "surrogateescape"))
+    offsets.extend(range(end, len(text) + 1))
+    return "".join(parts) + text[end:], offsets
+
+
+def dashed(name):
+    return re.sub("[^A-Za-z0-9]", "-", name)
+
+
+def other_homes(text):
+    """Infer a foreign home only outside URLs and HTTP request targets."""
+    start = 0
+    for route in WEB.finditer(text):
+        yield from HOME.finditer(text, start, route.start())
+        start = route.end()
+    yield from HOME.finditer(text, start)
+
+
+def homes():
+    paths = {os.path.expanduser("~"), os.getenv("HOME"), os.getenv("USERPROFILE")}
+    if os.getenv("HOMEPATH"):
+        paths.add(os.getenv("HOMEDRIVE", "") + os.environ["HOMEPATH"])
+    return {p.rstrip("/\\") for p in paths if p and len(p.rstrip("/\\")) > 1}
+
+
 def machine_names():
     """The login and the host name of this machine, where they say something."""
     found = set()
     with contextlib.suppress(OSError, KeyError, ImportError):
         found.add(getpass.getuser())
-    found.add(re.split(r"[\\/]", os.path.expanduser("~").rstrip("/\\"))[-1])
+    found.update(re.split(r"[\\/]", path)[-1] for path in homes())
+    found.update(os.getenv(key) for key in ("LOGNAME", "USER", "USERNAME"))
     host = socket.gethostname()
     found |= {host, host.split(".")[0]}
     return sorted(
@@ -127,25 +174,25 @@ class Hider:
         """`keep`: names that are public already, such as the GitHub login."""
         roots = {str(root), os.path.realpath(root)} if root else set()
         self.roots = sorted((r for r in roots if len(r) > 1), key=len, reverse=True)
-        home = os.path.expanduser("~").rstrip("/\\")
-        self.home = None
-        if len(home) > 1:
-            # Do not mistake a prefix of another home for our own.
-            end = r"(?=/|\\+\w|$)" if HOME.match(home) else r"(?![\w.-])"
-            parts = re.split(r"[\\/]", home)
+        known = COMMON | {k.lower() for k in keep}
+        names = machine_names() if names is None else names
+        logins = {n for n in names if n and n.lower() not in known}
+        paths = homes()
+        for login in logins:
+            paths.update(("/home/" + login, "/Users/" + login))
+        forms = []
+        for path in sorted(paths, key=len, reverse=True):
+            parts = re.split(r"[\\/]", path)
             leaf = spelling(parts[-1])
             quoted = rf"""(?:'{leaf}'|"{leaf}"|{leaf})"""
-            path = spelling("/".join(parts[:-1]) + "/") + quoted
-            self.home = re.compile(path + end, re.I | re.M)
-        known = {k.lower() for k in keep}
-        names = machine_names() if names is None else names
-        private = "|".join(spelling(n) for n in names if n and n.lower() not in known)
-        # Match from left to right. A login like "Users" must never erase
-        # the prefix that identifies somebody else's home.
-        self.personal = HOME
-        if private:
-            login = rf"(?<![A-Za-z0-9])(?:{private})(?![A-Za-z0-9])"
-            self.personal = re.compile(rf"{HOME.pattern}|(?P<login>{login})", re.I)
+            forms.append(spelling("/".join(parts[:-1]) + "/") + quoted)
+            drive = r"(?:[a-z]-)?" if path.startswith("/Users/") else ""
+            forms.append(drive + re.escape(dashed(path)))
+        home = "|".join(forms) or "(?!)"
+        self.home = re.compile(rf"(?:{home})(?!\w|\\+ )", re.I)
+        variants = logins | {dashed(n) for n in logins if dashed(n).strip("-")}
+        private = "|".join(spelling(n) for n in sorted(variants, key=len, reverse=True))
+        self.login = re.compile(rf"(?<![^\W_])(?:{private or '(?!)'})(?![^\W_])", re.I)
 
     def hide(self, text, names=True):
         """Until nothing changes: hiding a hidden text again gives the same."""
@@ -160,16 +207,24 @@ class Hider:
         for root in self.roots:
             # a path in the repository is the same on every machine
             text = re.sub(rf"{re.escape(root)}(?:/(?=\S)|(?![\w.-]))", "./", text)
-        if self.home:
-            text = self.home.sub("~", text)
-        # Protect whole tokens and addresses before replacing a login
-        # that could also be part of either.
+        view, offsets = decoded(text)
+        # Work on the decoded view, copying unmatched spans verbatim.
+        matches = []
         for _, pattern, mark in CREDENTIALS:
-            text = pattern.sub(mark, text)
-        personal = self.personal if names else HOME
-        text = personal.sub(
-            lambda m: "***"[: len(m[0])] if m.lastgroup == "login" else "~", text
-        )
+            matches.extend((m.start(), m.end(), mark) for m in pattern.finditer(view))
+        matches.extend((m.start(), m.end(), "~") for m in self.home.finditer(view))
+        matches.extend((m.start(), m.end(), "~") for m in other_homes(view))
+        if names:
+            for m in self.login.finditer(view):
+                matches.append((m.start(), m.end(), "***"[: len(m[0])]))
+        out, end = [], 0
+        for start, stop, mark in sorted(matches, key=lambda x: (x[0], -x[1])):
+            if offsets:
+                start, stop = offsets[start], offsets[stop]
+            if start >= end:
+                out.extend((text[end:start], mark))
+                end = stop
+        text = "".join(out) + text[end:]
         for _, pattern, mark in FOLDERS:
             text = pattern.sub(mark, text)
         return text
@@ -189,29 +244,50 @@ class Hider:
         return value
 
 
-def texts_of(value):
+def fields(value, path="text"):
     if isinstance(value, str):
-        yield value
+        yield path, value
     elif isinstance(value, list):
-        for v in value:
-            yield from texts_of(v)
+        for i, item in enumerate(value):
+            yield from fields(item, f"{path}[{i}]")
     elif isinstance(value, dict):
-        for k, v in value.items():
-            yield from texts_of(k)
-            yield from texts_of(v)
+        for i, (key, item) in enumerate(value.items()):
+            yield f"{path}.key[{i}]", key
+            # Only schema fields belong in a diagnostic, never arbitrary keys.
+            safe = {
+                "rounds",
+                "criteria",
+                "notes",
+                "items",
+                "problem",
+                "text",
+                "extra",
+                "open",
+                "title",
+                "detail",
+                "tester",
+                "summary",
+            }
+            field = key if key in safe else f"value[{i}]"
+            yield from fields(item, f"{path}.{field}")
 
 
-def left(name, data, public=()):
-    """What an export must not hold and this file still does, or ''. A text in
-    `public` is a branch name, which GitHub shows anyway."""
+def left(name, data, public=(), hider=None):
+    """Report only the file-relative field and category of any remaining match."""
+    hider = hider or Hider()
     text = data.decode("utf-8", "replace")
-    texts = [text]
-    if name.endswith(".json"):
-        texts = list(texts_of(json.loads(text)))
-    for one in texts:
+    for path, one in fields(json.loads(text) if name.endswith(".json") else text):
+        # check_rounds validates these literal roles before the scan.
+        if name == "uat.json" and re.fullmatch(r"text\.rounds\[\d+\]\.tester", path):
+            continue
         if one in public:
             continue
-        for what, pattern, _ in CREDENTIALS + HOMES + FOLDERS:
-            if pattern.search(one):
-                return what
+        view, _ = decoded(one)
+        if hider.home.search(view) or hider.login.search(view):
+            return f"a private name in {path}"
+        if any(other_homes(view)):
+            return f"a home folder in {path}"
+        for what, pattern, _ in CREDENTIALS + FOLDERS:
+            if pattern.search(view):
+                return f"{what} in {path}"
     return ""

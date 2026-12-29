@@ -476,7 +476,7 @@ def test_login_matching_the_tester_role_only_hides_private_text(two):
         "/Users/Jan O'Brien/x",
         r"/home/jan\ peters/x",
         r"C:\Documents and Settings\Jan Peters\x",
-        "/home/jan peters for it",
+        "/home/fixture login/x",
         r"C:\Users\Zoë Müller there",
     ],
 )
@@ -519,12 +519,104 @@ def test_private_export(two):
     assert all(word not in data.lower() for word in ("peters", "brien", "müller"))
 
 
-def test_private_login_in_a_criterion_stops_export(two):
+def test_private_login_in_a_criterion_is_hidden(two):
     two.cloud.env["LOGNAME"] = "Jan O'Brien"
     two.cloud.tested(criteria=[r"#1 Jan\ O\'Brien checked"])
-    out = two.export(code=1).stdout
-    assert "uat.json" in out and "Brien" not in out
+    two.export()
+    record = json.loads(two.files()["uat.json"])
+    assert record["rounds"][0]["criteria"] == ["#1 *** checked"]
 
 
 def test_private_login_cannot_break_a_home_prefix():
     assert ship_private.Hider(names=["Users"]).hide("/Users/Jan Peters/x") == "~/x"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_exact_imported_criteria(two, legacy):
+    text = "write /home/fixture.one/out"
+    two.cloud.judged()
+    two.cloud.tested(criteria=[f"#1 {text}"])
+    two.refresh(two.cloud, bodies={"1": f"- [x] {text}"})
+    two.export()
+    two.bring()
+    if legacy:
+        data = two.home.tests()
+        data["rounds"][-1].pop("criteria_sha256", None)
+        two.home.test_file.write_text(json.dumps(data))
+    else:
+        two.refresh(two.cloud, bodies={"1": "- [x] write /home/fixture.two/out"})
+    found = gates(two.home.ship("status", "--json"))["tested"]
+    assert found["state"] == "fail"
+    assert "repeat the acceptance test" in found["detail"]
+    assert (
+        two.home.ship("record", "--result", "pass", "--release", "no").returncode == 0
+    )
+    assert gates(two.home.ship("status", "--json"))["tested"]["state"] == "pass"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "-home-fixture-login-repo",
+        "C--Users-fixture-login-repo",
+        "%2Fhome%2Ffixture%2Elogin",
+        r"\u002Fhome\u002Ffixture\u002elogin",
+        "fixture%2elogin",
+        r"fixture\u002elogin",
+    ],
+)
+def test_private_spelling(text):
+    hider = ship_private.Hider(names=["fixture", "fixture.login"])
+    hidden = hider.hide(text)
+    assert "login" not in hidden and "fixture" not in hidden
+
+
+def test_route_and_common_login():
+    text = "test root user GET /users/42 returns 404"
+    assert ship_private.Hider(names=text.split()[:3]).hide(text) == text
+
+
+def test_export_scans_fields(two):
+    two.cloud.env["LOGNAME"] = "fixture.login"
+    two.cloud.tested(extra={"fixture.login": 1})
+    out = two.export(code=1).stdout
+    assert "uat.json" in out and "extra" in out and "fixture" not in out
+
+
+def test_export_preserves_routes_and_hides_encoded_names(two):
+    two.cloud.env["LOGNAME"] = "fixture.login"
+    route = "GET /users/42 returns 404"
+    notes = (
+        "-home-fixture-login-repo C--Users-fixture-login-repo "
+        r"%2Fhome%2Ffixture%2Elogin \u002Fhome\u002Ffixture\u002elogin"
+    )
+    two.cloud.tested(criteria=[f"#1 {route}"], notes=notes)
+    two.export()
+    record = json.loads(two.files()["uat.json"])["rounds"][0]
+    assert record["criteria"] == [f"#1 {route}"]
+    assert record["notes"] == "~-repo ~-repo ~ ~"
+
+
+def test_home_aliases_and_name_boundaries(monkeypatch):
+    monkeypatch.setenv("HOME", "/custom/fixture.login")
+    monkeypatch.setenv("USERPROFILE", r"D:\Users\other.profile")
+    hide = ship_private.Hider().hide
+    assert (
+        hide("-custom-fixture-login-repo D--Users-other-profile-repo")
+        == "~-repo ~-repo"
+    )
+    text = "prefixture.login fixture.login2 GET %2Fusers%2F42 returns 404"
+    assert hide(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "GET /home/42/posts returns 404",
+        "https://example.test/home/42/profile",
+        "GET /home/42 returns 404 and docs/readme",
+    ],
+)
+def test_keep_routes_with_more_segments(text):
+    assert ship_private.Hider(names=[]).hide(text) == text
+    assert not ship_private.left("changes.md", text.encode())

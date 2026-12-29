@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -691,6 +692,11 @@ def stop_reason(rounds):
     return ""
 
 
+def criteria_digest(items):
+    """Bind the entire ordered checklist, including issue numbers, before hiding."""
+    return hashlib.sha256(json.dumps(items, separators=(",", ":")).encode()).hexdigest()
+
+
 def cmd_record(args, repo, behind=None, green=None, criteria=None):
     """Store one round. `behind`: returns why a pass cannot be recorded (the
     branch is not up to date with its base, or that could not be checked), or
@@ -737,6 +743,8 @@ def cmd_record(args, repo, behind=None, green=None, criteria=None):
     )
     if covered:
         rounds[-1]["criteria"] = covered
+        if data.get("imported"):
+            rounds[-1]["criteria_sha256"] = criteria_digest(covered)
     data.update(schema=SCHEMA, branch=repo.branch)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
