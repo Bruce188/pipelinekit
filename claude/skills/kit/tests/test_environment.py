@@ -362,3 +362,15 @@ def test_check_py_runs_without_check_tools(tmp_path):
     )
     assert p.returncode == 0, p.stdout + p.stderr
     assert json.loads(p.stdout)["mode"] == "quick"
+
+
+def test_gh_killed_by_signal(tmp_path, gh):
+    stub(gh / "bin", "gh", "kill -TERM $$\n")
+    done = subprocess.run(
+        [sys.executable, str(KIT / "check.py"), "--no-remote", "--exit-zero"],
+        cwd=tmp_path,
+        env=isolated(tmp_path),
+        capture_output=True,
+        text=True,
+    )
+    assert "[warn] gh --version killed by signal 15 (SIGTERM)" in done.stdout

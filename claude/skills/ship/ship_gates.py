@@ -712,23 +712,31 @@ def file_listed(patterns, path):
 
 
 def unmatched_files(repo, files):
-    """Hints for `Release files:` values that match no tracked file."""
+    """Explain unmatched patterns and single stars that stop at a slash."""
     if not files:
         return []
     rc, out, _ = repo.try_git("ls-files", "-z")
-    if rc:
-        return []
     tracked = [path for path in out.split("\0") if path]
-    return [
-        f"Release files: {value} matches no tracked file"
-        for value in files
-        if not any(file_listed([value], path) for path in tracked)
-    ]
+    hints = []
+    for value, original in files.items():
+        if not rc and not any(file_listed([value], path) for path in tracked):
+            hints.append(f"Release files: {original} matches no tracked file")
+        if "/" in value and "**" not in value and "*" in value.rstrip("/")[:-1]:
+            hints.append(
+                f"Release files: {original} uses * within one path segment. "
+                "Use **/ for nested folders."
+            )
+    return hints
 
 
 def project_lines(texts):
+    files, branches = project_patterns(texts)
+    return list(files), branches
+
+
+def project_patterns(texts):
     """(files, branches) that a `Release files:` or `Release branches:` line names."""
-    found = {"file": [], "branch": []}
+    found = {"file": {}, "branch": {}}
     for text in texts:
         for raw in text.lstrip("\ufeff").splitlines():
             line = LINE_LEAD.sub("", raw.strip(), count=1).replace("`", "")
@@ -736,12 +744,11 @@ def project_lines(texts):
             if not m:
                 continue
             # A value may end the sentence: `deploy/.` is `deploy/`.
-            values = [v.rstrip(".") for v in re.split(r"[,\s]+", m.group(2).lower())]
-            found[m.group(1).lower()] += [
-                v for v in values if v and "<" not in v and v != "-->"
-            ]
-    # The checkout and the base branch often hold the same line: name it once.
-    return list(dict.fromkeys(found["file"])), list(dict.fromkeys(found["branch"]))
+            for raw_value in re.split(r"[,\s]+", m.group(2)):
+                value = raw_value.lower().rstrip(".")
+                if value and "<" not in value and value != "-->":
+                    found[m.group(1).lower()].setdefault(value, raw_value)
+    return found["file"], list(found["branch"])
 
 
 def version_change(repo, base, own=(), release_files=()):
@@ -844,7 +851,7 @@ def release_gate(repo, pr):
     default = (info.get("defaultBranchRef") or {}).get("name") or ""
     own = own_words(info)
     texts = (text for _, text, _ in policy_texts(repo, base) if text is not None)
-    files, branches = project_lines(texts)
+    files, branches = project_patterns(texts)
     hints = unmatched_files(repo, files)
 
     def stop(why):
@@ -969,7 +976,7 @@ def record_problem(repo, head):
                 "tested",
                 "fail",
                 f"no test record ({where}): "
-                "run the acceptance test, then ship.py record",
+                "run ship.py prepare, the acceptance test, then ship.py record",
             ),
             {},
             0,
