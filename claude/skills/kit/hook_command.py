@@ -198,3 +198,48 @@ def render_settings(data: dict, preserved: dict) -> str:
             parts.extend([rendered[last:start], preserved[id(obj)]])
             last = end
     return "".join([*parts, rendered[last:]])
+
+
+def malformed_kit_hooks(data: dict, folder: str, names) -> set[int]:
+    """Only replace malformed arguments when the executable is unambiguous."""
+    hooks = data.get("hooks") if isinstance(data, dict) else None
+    scripts = {os.path.normpath(os.path.join(folder, n)) for n in names}
+    replace = set()
+    for event, groups in hooks.items() if isinstance(hooks, dict) else ():
+        for group, g in enumerate(groups if isinstance(groups, list) else (), 1):
+            entries = g.get("hooks") if isinstance(g, dict) else None
+            for index, h in enumerate(entries if isinstance(entries, list) else (), 1):
+                if not isinstance(h, dict) or not re.search(
+                    r"[\ud800-\udfff]", json.dumps(h, ensure_ascii=False)
+                ):
+                    continue
+
+                # Never drop a character to make a script path match. Keep a
+                # marker in the parsed word and never execute the result.
+                def marked(value):
+                    if isinstance(value, str):
+                        return re.sub(r"[\ud800-\udfff]", "\ufffd", value)
+                    return value
+
+                probe = dict(h, command=marked(h.get("command")))
+                if isinstance(h.get("args"), list):
+                    probe["args"] = [marked(a) for a in h["args"]]
+                call = check_runs.invocation(probe)
+                if (
+                    call
+                    and call.runs
+                    and not call.around
+                    and call.script in scripts
+                    and (
+                        not check_runs.invalid_unicode(h)
+                        or any("\ufffd" in arg for arg in call.args)
+                    )
+                ):
+                    replace.add(id(h))
+                    continue
+                raise SystemExit(
+                    f"[install][error] settings.json: {ascii(event)} group {group}, "
+                    f"entry {index} contains invalid Unicode. Replace the lone "
+                    "surrogate to fix it, then rerun the installer."
+                )
+    return replace

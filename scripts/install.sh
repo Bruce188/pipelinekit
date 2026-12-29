@@ -79,6 +79,28 @@ if [[ "$CLAUDE_HOME" != "$HOME/.claude" && ! "$CLAUDE_HOME" =~ ^/[A-Za-z0-9._/@+
 fi
 log "pipelinekit v$VERSION -> $CLAUDE_HOME"
 
+# Check ownership before backups, copies or git configuration changes.
+SETTINGS="$CLAUDE_HOME/settings.json"
+if [[ -f "$SETTINGS" ]]; then
+  CLAUDE_HOME="$CLAUDE_HOME" python3 -IB - "$SETTINGS" "$REPO_ROOT/claude" <<'PY'
+import json, os, sys
+
+path, root = sys.argv[1:]
+sys.path.insert(0, os.path.join(root, "skills", "kit"))
+from check_base import HOOKS
+from hook_command import malformed_kit_hooks
+
+try:
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+except (OSError, ValueError):
+    # The settings merge reports unreadable JSON.
+    sys.exit(0)
+folder = os.path.join(os.environ["CLAUDE_HOME"], "hooks")
+malformed_kit_hooks(data, folder, HOOKS)
+PY
+fi
+
 # kit_file <installed file> <repo path>: true if the installed file is
 # byte-identical to a committed version of <repo path>, i.e. this kit put it
 # there and nobody edited it. Needs git history; without it nothing is removed.
@@ -572,7 +594,6 @@ mv "$RENDERED" "$CLAUDE_HOME/CLAUDE.md"
 chmod 644 "$CLAUDE_HOME/CLAUDE.md"
 
 # ---------- settings.json ----------
-SETTINGS="$CLAUDE_HOME/settings.json"
 [[ -f "$SETTINGS" ]] && cp -p "$SETTINGS" "$SETTINGS.bak-$TS"
 CLAUDE_HOME="$CLAUDE_HOME" python3 -I - "$SETTINGS" "$REPO_ROOT/claude/config/settings.template.json" \
   "$REPO_ROOT/claude/skills/kit" <<'PY'
@@ -582,7 +603,7 @@ sys.dont_write_bytecode = True  # no __pycache__ left in the checkout
 sys.path.insert(0, sys.argv[3])
 from check import home_rules  # as the self-check reads rules
 from check_runs import invocation
-from hook_command import read_settings, render_settings
+from hook_command import malformed_kit_hooks, read_settings, render_settings
 
 path = sys.argv[1]
 home = os.environ["CLAUDE_HOME"]
@@ -610,6 +631,7 @@ REMOVED = {"block-dangerous-commands.sh", "block-push-main.sh", "block-stage-sen
 # Only an identified invocation can be replaced. Keep the original JSON of
 # entries we leave in place, including the spelling of escapes and whitespace.
 preserved = {}
+malformed = malformed_kit_hooks(data, hooks_dir, KIT_SCRIPTS)
 
 hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
 removed = []
@@ -618,6 +640,8 @@ for event in list(hooks):
     for g in hooks[event] if isinstance(hooks[event], list) else []:
         kept = []
         for h in g.get("hooks", []) if isinstance(g, dict) else []:
+            if id(h) in malformed:
+                continue
             call = invocation(h, event, g.get("matcher"))
             if call and os.path.dirname(call.script) == os.path.normpath(hooks_dir):
                 name = os.path.basename(call.script)

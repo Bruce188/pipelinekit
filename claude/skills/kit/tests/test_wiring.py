@@ -5,6 +5,7 @@ check_wiring.py; the install comes from conftest.py.
 
 import importlib.util
 import json
+import shlex
 import subprocess
 import sys
 
@@ -211,8 +212,6 @@ def guard_group(data):
 
 
 def wrapped(h, form):
-    import shlex
-
     copy = h.copy()
     copy["command"] = form.format(shlex.join([h["command"], *copy.pop("args", [])]))
     return copy
@@ -427,3 +426,58 @@ def test_session_wrapper_budget(kit):
     rc, out = check(kit, "--quick", "--json")
     assert rc == 0 and "Traceback" not in out, out
     assert "0.001" in str(json.loads(out)), out
+
+
+@pytest.mark.parametrize("argv", [True, False])
+def test_repair_surrogate_in_kit_argument(kit, argv):
+    path = kit["home"] / "settings.json"
+    original = json.loads(path.read_text())["hooks"]
+
+    def edit(data):
+        hooks = guard_group(data)
+        h = next(h for h in hooks if h["command"].endswith("/bash-guard.py"))
+        if argv:
+            h["args"] = ["git", "git\ud800"]
+        else:
+            hooks[hooks.index(h)] = wrapped(h, "{} git git\ud800")
+
+    edit_json(kit, "settings.json", edit)
+    before = path.read_bytes()
+    rc, out = check(kit, "--json", "--quick")
+    assert rc == 1 and "invalid Unicode" in str(json.loads(out)), out
+    assert path.read_bytes() == before
+    subprocess.run(
+        shlex.split(json.loads(out)["repair"]),
+        env=kit["env"],
+        capture_output=True,
+        check=True,
+    )
+    assert json.loads(path.read_text())["hooks"] == original
+
+
+@pytest.mark.parametrize("kind", ["command", "args", "prompt"])
+def test_repair_stops_before_changing_user_surrogate(kit, kind):
+    home = kit["home"]
+    path = home / "settings.json"
+    data = json.loads(path.read_text())
+    own = {
+        "type": "command",
+        "command": f"echo {home}/hooks/bash-guard.py git git\ud800",
+    }
+    if kind == "args":
+        own = {"type": "command", "command": "/bin/echo", "args": ["bad\ud800"]}
+    if kind == "prompt":
+        own = {"type": "prompt", "prompt": "bad\ud800"}
+    data["hooks"]["Custom"] = [{"hooks": [own]}]
+    path.write_text(json.dumps(data))
+    before = {p: p.stat().st_mtime_ns for p in home.rglob("*")}
+    result = subprocess.run(
+        ["bash", str(REPO / "scripts/install.sh"), "--no-serena"],
+        env=kit["env"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0 and "Traceback" not in result.stderr
+    for word in ("Custom", "entry 1", "invalid Unicode", "settings.json", "fix"):
+        assert word in result.stderr, result.stderr
+    assert before == {p: p.stat().st_mtime_ns for p in home.rglob("*")}
