@@ -252,16 +252,17 @@ def merge_step(repo, pr, trees):
             )
         return new
     finally:
-        git("worktree", "remove", tmp, cwd=repo.cwd)
-        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            rc, _, _ = git("worktree", "remove", tmp, cwd=repo.cwd)
+            if rc and os.path.isfile(os.path.join(tmp, ".git")):
+                git("worktree", "remove", "--force", tmp, cwd=repo.cwd)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def step(repo, pr, trees):
     n, head, base = pr["number"], pr["head"], pr["base"]
-    try:
-        again = pr_by_number(n, repo)
-    except Stop as stop:
-        raise Failed(stop.text) from None
+    again = pr_by_number(n, repo)
     if (again["state"], again["head"], again["base"], again["cross"]) != (
         "OPEN",
         head,
