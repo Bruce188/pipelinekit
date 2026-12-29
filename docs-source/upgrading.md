@@ -250,9 +250,18 @@ The global `pre-commit` hook now refuses a commit that adds or changes a path
 on `config/never-stage.txt` (env files, credentials, keys, the local `docs/`
 workflow notes), with `[pre-commit.never-stage]`. Before, only `bash-guard.py`
 held the list, and only for commands Claude ran. A commit from a terminal, or
-of a path that was already in the index, now gets the same refusal. If a
-repository tracks a listed file on purpose, a commit that changes it is
-refused as well; a commit that removes it goes through.
+of a path that was already in the index, now gets the same refusal. A commit
+that removes a listed file goes through, and so does a merge that brings one in
+exactly as it is on a base branch of `origin` (its default branch, `main`,
+`master` or `release/*`), with a warning.
+
+If a repository tracks a listed file on purpose, a commit that changes it is
+refused as well. To allow it, put the path with a `!` in front at the end of
+`~/.claude/config/never-stage.txt`, such as `!docs/plans/roadmap.md`, or
+`!/.npmrc` for a file at the top of a repository. The list holds for every
+repository on the machine. Add the same line to
+`claude/config/never-stage.txt` in your pipelinekit checkout: the installer
+copies that file over the installed one.
 
 ## Judge rounds
 

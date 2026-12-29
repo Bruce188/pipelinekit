@@ -766,7 +766,7 @@ old kit. For example, 0.0.1 set <code>env.CLAUDE_CODE_DISABLE_1M_CONTEXT</code> 
 by default. A backup from step 3 is at <code>settings.json.bak-&lt;timestamp&gt;</code>.</p>
 <p><strong>5. Remove the old MCP servers.</strong> At user scope:</p>
 <div class="codehilite"><pre><span></span><code><span class="k">for</span><span class="w"> </span>s<span class="w"> </span><span class="k">in</span><span class="w"> </span>agentmemory<span class="w"> </span>codegraph<span class="w"> </span>graphify<span class="w"> </span>local-rag<span class="w"> </span>sequential-thinking<span class="p">;</span><span class="w"> </span><span class="k">do</span>
-<span class="w">  </span>claude<span class="w"> </span>mcp<span class="w"> </span>remove<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$s</span><span class="s2">&quot;</span><span class="w"> </span>-s<span class="w"> </span>user<span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<span class="w">  </span>claude<span class="w"> </span>mcp<span class="w"> </span>remove<span class="w"> </span><span class="s2">"</span><span class="nv">$s</span><span class="s2">"</span><span class="w"> </span>-s<span class="w"> </span>user<span class="w"> </span><span class="m">2</span>&gt;/dev/null
 <span class="k">done</span>
 </code></pre></div>
 
@@ -885,9 +885,17 @@ no longer crosses <code>/</code>, so <code>deploy/*.yml</code> covers <code>depl
 on <code>config/never-stage.txt</code> (env files, credentials, keys, the local <code>docs/</code>
 workflow notes), with <code>[pre-commit.never-stage]</code>. Before, only <code>bash-guard.py</code>
 held the list, and only for commands Claude ran. A commit from a terminal, or
-of a path that was already in the index, now gets the same refusal. If a
-repository tracks a listed file on purpose, a commit that changes it is
-refused as well; a commit that removes it goes through.</p>
+of a path that was already in the index, now gets the same refusal. A commit
+that removes a listed file goes through, and so does a merge that brings one in
+exactly as it is on a base branch of <code>origin</code> (its default branch, <code>main</code>,
+<code>master</code> or <code>release/*</code>), with a warning.</p>
+<p>If a repository tracks a listed file on purpose, a commit that changes it is
+refused as well. To allow it, put the path with a <code>!</code> in front at the end of
+<code>~/.claude/config/never-stage.txt</code>, such as <code>!docs/plans/roadmap.md</code>, or
+<code>!/.npmrc</code> for a file at the top of a repository. The list holds for every
+repository on the machine. Add the same line to
+<code>claude/config/never-stage.txt</code> in your pipelinekit checkout: the installer
+copies that file over the installed one.</p>
 <h2 id="judge-rounds">Judge rounds</h2>
 <p>A new judge loop has a budget of four rounds, on a high-risk path too. The
 default was three, or five with <code>loop.py start --high-risk</code>, so a loop can now
