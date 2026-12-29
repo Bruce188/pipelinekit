@@ -26,6 +26,7 @@ import tempfile
 import time
 
 from ship_base import *
+from ship_blocks import block_lines
 from ship_judged import clean
 
 KEYWORDS = (
@@ -57,18 +58,9 @@ WORD_ISSUE = re.compile(r"(?<![\w-])(?P<word>[A-Za-z]{3,12})(?:[ \t]*:)?[ \t]+" 
 BRANCH_ISSUE = re.compile(r"[A-Za-z]+/(\d{1,9})(?:[-_]|$)")
 # `Part of #4`: the pull request does part of the issue's work.
 PART = re.compile(r"(?<![\w-])part[ \t]+of(?:[ \t]*:)?[ \t]+" + ISSUE, re.I)
-LIST_MARKER = re.compile(r"(?:[-+*]|\d{1,9}[.)])( +)")
-# A list marker can open a fenced block on the same line. Its closing
-# fence is indented with the item and must not hide the prose after it.
-FENCE_LEAD = r"^ {0,3}(?P<item>" + LIST_MARKER.pattern + r")*"
-# Text where GitHub acts on no keyword, whichever starts first: a fenced code
-# block (to its closing fence, or to the end when it has none), an HTML
-# comment, an inline code span (within one paragraph and one list item; an
-# escaped backtick, `\``, opens none).
+# Inline comments and code spans within visible blocks.
 HIDDEN = re.compile(
-    FENCE_LEAD + r"(?:(?P<ticks>```+)[^`\n]*|(?P<tildes>~~~+)[^\n]*)$"
-    r"(?:.*?^(?(item) *| {0,3})(?:(?P=ticks)`*|(?P=tildes)~*)[ \t]*$|.*)"
-    r"|<!--.*?(?:-->|\Z)"
+    r"<!--.*?(?:-->|\Z)"
     r"|(?<!`)(?<!(?<!\\)\\)(?P<span>`+)(?!`)"
     r"(?:(?!\n[ \t]*\n|\n[ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]).)*?(?<!`)(?P=span)(?!`)",
     re.M | re.S,
@@ -112,6 +104,10 @@ def prose(body, *, keep_inline=False):
     """Drop code and HTML comments, keeping inline code for checklist text."""
     text = body if isinstance(body, str) else ""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = "\n".join(
+        raw if not reason or reason == "lazy continuation" else ""
+        for _, raw, _, reason in block_lines(text.split("\n"))
+    )
     if keep_inline:
         # A code span can cross lines without starting a new list item.
         return HIDDEN.sub(lambda m: m[0].replace("\n", " ") if m["span"] else " ", text)
