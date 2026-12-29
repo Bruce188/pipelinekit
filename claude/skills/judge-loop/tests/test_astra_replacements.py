@@ -305,3 +305,29 @@ for i in range({count}):
         assert run(box, "status")[0] == 0
         assert build(box, FAKE_SCRIPT='write("next.txt", "next")')[0] == 0
         assert set(record.read_text().splitlines()) == expected
+
+
+@pytest.mark.parametrize("name", ["a:b", 'a"b', "a\\b", "a\nb", '"start', "plain"])
+def test_hold_object_path(box, name):  # noqa: F811
+    wt = box["wt"]
+    git(box["main"], "worktree", "remove", str(wt))
+    main = box["main"].rename(box["tmp"] / name)
+    git(main, "worktree", "add", "-q", str(wt), "feat/1-x")
+    code, out = build(box, FAKE_SCRIPT='write(".claude/a", "held")')
+    assert code == 0, out
+    (patch,) = (wt / ".astra").glob("held-*.patch")
+    assert b"+held" in patch.read_bytes()
+    code, out = run(box, "status")
+    assert code == 0, out
+
+
+def test_isolate_non_utf8_object_path(box):  # noqa: F811
+    from astra_hold import isolate
+
+    main = box["main"].rename(box["tmp"] / os.fsdecode(b"a:\xff"))
+    env = dict(os.environ, GIT_INDEX_FILE=str(box["tmp"] / "index"))
+    isolate(main, {"env": env, "flags": []})
+    data = subprocess.check_output(
+        ["git", "cat-file", "blob", "HEAD:README.md"], cwd=main, env=env
+    )
+    assert data == b"readme\n"
