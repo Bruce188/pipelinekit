@@ -541,7 +541,13 @@ def normalized_answer(value):
     text = "".join(
         " " if unicodedata.category(c) == "No" and not c.isdigit() else c for c in value
     )
-    text = TAG.sub("", unicodedata.normalize("NFKC", text))
+    text = unicodedata.normalize("NFKC", text)
+    # A single element name can itself be the value. The template's
+    # <choice> still denotes a blank.
+    if not re.fullmatch(
+        r"`*<(?!choice>)[a-z][\w:-]*>`*(?:[, ]+because\b.*)?", text, re.I
+    ):
+        text = TAG.sub("", text)
     return clean(text, len(text), marks=True)
 
 
