@@ -608,6 +608,27 @@ def question_answer(value):
 
 def answer_choice(value):
     """Does a plain answer or default name a choice, and give a reason?"""
+    # Read a literal before removing tags or looking for "because" inside it.
+    raw = html.unescape(value).strip()
+    literal = re.fullmatch(r"""(["']|`+)(.*?)\1,?\s+because\s+(.+)""", raw, re.I)
+    if literal and word_line(normalized_answer(literal[3])).strip():
+        content = clean(literal[2], len(literal[2]), marks=True)
+        return bool(
+            content and not (literal[1].startswith("`") and not content.strip("`"))
+        ), True
+    # Match the entire value before stripping markup. A stray emphasis
+    # marker after an empty template is not an operator.
+    token = re.fullmatch(r"(.+?),?\s+because\s+(.+)", raw, re.I)
+    if token and word_line(normalized_answer(token[2])).strip():
+        name = token[1]
+        if name in {"~", "$", "*", "&"} or (name == "-" and raw.startswith("-,")):
+            return True, True
+        if (
+            TAG.fullmatch(name)
+            and not name.startswith("</")
+            and name.casefold() != "<choice>"
+        ):
+            return True, True
     text = normalized_answer(value)
     words = word_line(text)
     # A filename such as because.py is a choice.
@@ -624,10 +645,6 @@ def answer_choice(value):
     choice = " ".join(words[:end].casefold().split())
     if not choice:
         return symbol_choice(text[:end]), reason
-    # Straight quotes and code spans name a literal word when the writer
-    # explains the choice. Typographic emphasis alone is ambiguous.
-    if reason and re.fullmatch(r"""(["']|`+)\w+\1,?""", text[:end].strip()):
-        return True, reason
     choice = re.sub(r"^(?:default(?: |$))+", "", choice)
     answered = bool(choice) and not (
         UNDECIDED_WORDS.fullmatch(choice) or PENDING_ANSWER.fullmatch(choice)

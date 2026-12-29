@@ -216,7 +216,7 @@ def test_a_default_without_a_choice_is_refused(sb, answer):
         "default.",
         "**default**",
         "__default__",
-        'default: "<choice>", because cheap',
+        'default: " ", because cheap',
         "default: pending!",
         "default: **<choice>**, because cheap",
         "**default:**",
@@ -656,3 +656,30 @@ def test_undecided_plain_answer_stops_brief(sb):
     ):
         ask(sb, f"Q: Which?\nA: {answer}\n")
         assert sb.run("brief").code == 3, answer
+
+
+@pytest.mark.parametrize("prefix", ["default: ", ""])
+def test_explicit_choices_with_reasons(prefix):
+    choices = [
+        '"not decided"',
+        "`none yet`",
+        "-",
+        "~",
+        "$",
+        "*",
+        "&",
+        '"default"',
+        '<input type="text">',
+        '"because"',
+        '"not because of this"',
+        "'???'",
+        '"<choice>"',
+    ]
+    wrong = [
+        c
+        for c in choices
+        if not loop.question_entries(f"Q: Which?\nA: {prefix}{c}, because cheap")[0][
+            "answered"
+        ]
+    ]
+    assert not wrong, wrong
