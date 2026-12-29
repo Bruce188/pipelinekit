@@ -126,6 +126,23 @@ ARITHMETIC = [
     ("echo $((1<<4)) $(( (2+3)*4 )); git status", "allow"),
 ]
 
+PROGRAMS = [
+    (f"{CORE}/git-commit-tree abc -m x", "git.hookless-commit"),
+    (f"{CORE}/git-commit --no-verify -m x", NO_VERIFY),
+    (f"{CORE}/git-push origin main", PROTECTED),
+    ("git-push origin main", PROTECTED),
+    ("./x/git-push origin main", PROTECTED),
+    ("bash -c 'git-push origin main'", PROTECTED),
+    ("find . -exec git-push origin main \\;", PROTECTED),
+    (f"{CORE}/git-config --global a.b c", "git.config-global"),
+    (f"{CORE}/git-add .env", "git.never-stage"),
+    ("HOME=/x git-commit -m x", CONFIG),
+    ("git-push origin feat", "allow"),
+    ("git-lfs push origin main", "allow"),
+    ("git-filter-repo --analyze; git-cliff -o CHANGELOG.md", "allow"),
+    ("man git-commit; which git-push", "allow"),
+]
+
 INDEX = [
     ("F=.env; git update-index --add $F", EXPANSION),
     ('git update-index --ad -- "$F"', EXPANSION),
@@ -158,7 +175,7 @@ TRAPS = [
 
 @pytest.mark.parametrize(
     "cmd,want",
-    SHELL_ALIASES + GIT_ALIASES + NAMED + ARITHMETIC + INDEX + TRAPS,
+    SHELL_ALIASES + GIT_ALIASES + NAMED + ARITHMETIC + PROGRAMS + INDEX + TRAPS,
 )
 def test_verdict(env, cmd, want):
     assert verdict(env, cmd) == want

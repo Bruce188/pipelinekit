@@ -584,6 +584,15 @@ def name_of(argv: list[str]) -> str:
     return os.path.basename(argv[0]) if argv else ""
 
 
+def as_git(argv: list[str]) -> list[str]:
+    """`argv`, with a program of git's exec path that has a rule here, such as
+    /usr/lib/git-core/git-push, written as `git push`."""
+    name = name_of(argv)
+    if name[:4] != "git-" or name[4:] not in GIT_RULED or isinstance(argv[0], Glob):
+        return argv
+    return argv if runtime(argv[0]) >= 0 else ["git", name[4:], *argv[1:]]
+
+
 class Command:
     """One segment taken apart: the assignments in front of the command and
     in env or sudo (`prefix`), what env unsets or clears, the wrappers it runs
@@ -620,7 +629,7 @@ class Command:
                 i = self.options(words, i + 1)
             else:
                 break
-        self.argv = Seg(words[i:] or ["sh"] * self.shell)
+        self.argv = Seg(as_git(words[i:]) or ["sh"] * self.shell)
         self.argv.fed = getattr(seg, "fed", "")
 
     def options(self, words: list[str], i: int) -> int:
@@ -1316,6 +1325,11 @@ RUNTIME_VALUES = {
     "revert": ("mX", "mainline strategy strategy-option cleanup"),
     "push": ("o", "push-option receive-pack exec recurse-submodules"),
 }
+
+
+# The git commands with a rule, for as_git().
+GIT_RULED = {"add", "bisect", "commit-tree", "config", "difftool", "fast-import"}
+GIT_RULED |= {"remote", "stage", "submodule", "update-index", *RUNTIME_VALUES}
 
 
 def value_letter(word: str, short: str) -> int:
