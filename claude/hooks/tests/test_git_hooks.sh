@@ -308,6 +308,14 @@ check "push +main refused" fail git -C "$R" push -q origin +main
 check "push --all refused" fail git -C "$R" push -q --all origin
 check "ALLOW_MAIN_PUSH=1 allows" ok env ALLOW_MAIN_PUSH=1 git -C "$R" push -q origin main
 check "log: pre-push.allow-main" ok logged pre-push override pre-push.allow-main
+check "commit searchable by message" ok commit "$R" "feat: deliver clean build"
+for src in ':/clean' ':/feat: d'; do
+  check "$src to main refused" fail git -C "$R" push -q origin "$src:main"
+  check "$src refused by hook" ok grep -qF '[pre-push.protected-branch]' "$TMP/last"
+done
+check "message with spaces to feature allowed" ok git -C "$R" push -q origin ':/feat: d:feat'
+check "unreadable update refused" fail "$KIT_HOOKS/pre-push" origin "$TMP/origin.git" <<<"broken"
+check "refusal explains the input error" ok grep -q 'cannot read' "$TMP/last"
 check "deleting a branch allowed" ok git -C "$R" push -q origin :feat
 cat >"$R/.git/hooks/pre-push" <<EOF
 #!/bin/sh

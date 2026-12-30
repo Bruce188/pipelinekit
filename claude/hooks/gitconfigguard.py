@@ -302,8 +302,9 @@ def check_push_args(
         )
     refspecs = positional or ([branch] if branch else [])
     for spec in refspecs:
-        dst = spec.split(":", 1)[1] if ":" in spec else spec
-        if ":" not in spec and not delete:
+        # A revision such as :/feat: d can itself contain colons.
+        src, sep, dst = spec.rpartition(":")
+        if not sep and not delete:
             dst = push_target(spec, config)
         dst = dst.lstrip("+")
         if "*" in dst or spec.lstrip("+") == ":":
@@ -315,7 +316,7 @@ def check_push_args(
             dst = branch
         if dst.startswith(("refs/heads/", "heads/")):
             dst = dst.split("heads/", 1)[1]
-        if dst in protected and (delete or spec.lstrip("+")[:1] == ":"):
+        if dst in protected and (delete or (sep and not src.lstrip("+"))):
             raise Block(
                 f"deleting {dst} on the remote is not allowed",
                 "git.push-protected",

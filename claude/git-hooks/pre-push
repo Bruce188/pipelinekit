@@ -24,11 +24,22 @@ kitlog() { # kitlog <kind> <rule> <reason>: one line in the kit's event log; nev
   python3 -I "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" pre-push "$@" </dev/null >/dev/null 2>&1 || true
 }
 
-HOOK_STDIN=$(cat; echo x)
+HOOK_STDIN=$(cat && echo x) || {
+  echo "pre-push: cannot read updates from git" >&2
+  exit 1
+}
 HOOK_STDIN=${HOOK_STDIN%x}
 
-while read -r _lref lsha rref _rsha; do
-  [ -n "${lsha:-}" ] || continue
+# Only the source can contain spaces. Anchor the three trailing fields at the end.
+oid='[0-9a-f]{40}([0-9a-f]{24})?'
+update="^.+ ($oid) ([^[:space:]]+) $oid$"
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  if [[ ! $line =~ $update ]]; then
+    echo "pre-push: cannot read the object IDs and remote ref from git" >&2
+    exit 1
+  fi
+  lsha=${BASH_REMATCH[1]} rref=${BASH_REMATCH[3]}
   case "$lsha" in *[!0]*) ;; *) continue ;; esac   # all zeros: deleting the remote ref
   case "$rref" in
     refs/heads/main|refs/heads/master)

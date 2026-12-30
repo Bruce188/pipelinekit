@@ -59,6 +59,8 @@ def verdict(env: dict, cmd: str) -> str:
         [str(GUARD)], input=payload, capture_output=True, text=True, env=e
     )
     if p.returncode == 2:
+        if cmd.startswith("git push origin ':/") and cmd.endswith(":main'"):
+            assert "direct push to main" in p.stderr and "Next: git switch" in p.stderr
         first = p.stderr.splitlines()[0]
         assert first.startswith("BLOCKED: ") and first.endswith("]"), p.stderr
         return "block " + first[first.rindex("[") + 1 : -1]
@@ -97,6 +99,8 @@ CASES = [
     ("git -c alias.x='push -f' x origin feat", FORCE),
     # stronger rules still win, also later in the same command
     ("git push -f origin main", "block git.push-protected"),
+    ("git push origin ':/feat: d:main'", "block git.push-protected"),
+    ("git push origin ':/clean:main'", "block git.push-protected"),
     ("git push origin +main", "block git.push-protected"),
     ("git push --mirror origin", "block git.push-all"),
     ("git push -f origin feat; git push origin main", "block git.push-protected"),
