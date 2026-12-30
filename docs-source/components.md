@@ -54,7 +54,7 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
 
 | Page | What it covers |
 |------|----------------|
-| [Hooks and rule ids](hooks.html) | The permission rules, the guard hooks, the never-stage list, the git hooks, the file size limit, and the rule ids and event log |
+| [Hooks and rule ids](hooks.html) | The permission rules, the guard hooks, how `pre-commit` refuses paths on the never-stage list, the git hooks, the file size limit, and the rule ids and event log |
 | [Skills and agents](skills.html) | The skills, what they run without asking, the agents, the plan, build, judge loop, and gardening a project |
 | [Self-check](self-check.html) | What `/kit` checks, the check when a session starts, and `/kit update` |
 | [Shipping a pull request](shipping.html) | How Claude tests and merges its own pull requests, the gates of `ship.py merge`, and updating a stack |

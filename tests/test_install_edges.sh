@@ -31,6 +31,13 @@ install() {
 }
 seed() { mkdir -p "$T/$1/.claude/skills"; }
 
+if HOME="" CLAUDE_HOME="$T/empty" GIT_CONFIG_GLOBAL="$T/empty.gitconfig" \
+  bash "$REPO_ROOT/scripts/install.sh" --git-hooks --no-serena >"$T/empty.out" 2>&1; then
+  fail "accepted an empty HOME"
+fi
+grep -q "HOME" "$T/empty.out" && [ ! -e "$T/empty" ] && [ ! -e "$T/empty.gitconfig" ] ||
+  fail "empty HOME was not refused before installation"
+
 # A json.py in the folder the installer starts from is not imported by its
 # Python steps: the install succeeds and the planted module never runs.
 mkdir -p "$T/cwd"

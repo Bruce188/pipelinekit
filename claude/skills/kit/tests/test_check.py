@@ -36,6 +36,19 @@ def test_healthy_install(kit):
     assert out.rstrip().endswith("Result: healthy")
 
 
+def test_verification_ends_with_the_repair_step(tmp_path):
+    script = tmp_path / "scripts/verify.sh"
+    script.parent.mkdir()
+    shutil.copy(REPO / "scripts/verify.sh", script)
+    checker = tmp_path / "claude/skills/kit/check.py"
+    checker.parent.mkdir(parents=True)
+    checker.write_text('print("Next: repair this install.")\nraise SystemExit(1)\n')
+    p = subprocess.run([script], capture_output=True, text=True)
+    assert p.returncode == 1
+    assert p.stdout.count("Next:") == 1
+    assert p.stdout.splitlines()[-1] == "Next: repair this install."
+
+
 def test_verbose_lists_every_probe(kit):
     rc, out = check(kit, "--verbose")
     assert rc == 0, out
@@ -46,9 +59,9 @@ def test_verbose_lists_every_probe(kit):
         "[pass] session-check.py: 2 probes as expected",
         "[pass] commit-msg: 2 probes as expected",
         "[pass] pre-commit: 3 probes as expected",
-        "[pass] pre-merge-commit: 3 probes as expected",
+        "[pass] pre-merge-commit: 4 probes as expected",
         "[pass] pre-push: 2 probes as expected",
-        "[pass] event log: 8 refusals recorded",
+        "[pass] event log: 9 refusals recorded",
         "[pass] hook helper: kitlog.py",
         "[pass] hook helper: filesize.py",
         "[pass] hook helper: mergecheck.py",
@@ -295,8 +308,8 @@ def test_missing_size_helper(kit):
     assert rc == 1
     assert (
         "[fail] hook helper missing: filesize.py "
-        "(pre-commit and pre-merge-commit let commits and merges through "
-        "without the file size limit)"
+        "(the file size limit is skipped and merges that need mergecheck.py "
+        "are refused)"
     ) in out
     assert "[pass] pre-commit: 2 probes as expected" in out
     assert "[pass] pre-merge-commit: 2 probes as expected" in out
@@ -462,7 +475,7 @@ def test_the_probe_never_stages_in_the_calling_repository(kit, tmp_path):
     )
     assert not index.exists(), out
     assert "[pass] pre-commit: 3 probes as expected" in out, out
-    assert "[pass] pre-merge-commit: 3 probes as expected" in out, out
+    assert "[pass] pre-merge-commit: 4 probes as expected" in out, out
 
 
 @pytest.mark.parametrize(
@@ -532,7 +545,7 @@ def test_a_missing_module_stops_the_check_with_one_line(tmp_path):
         [sys.executable, str(tmp_path / "check.py")], capture_output=True, text=True
     )
     assert p.returncode == 2, p.stderr
-    assert p.stdout == "" and len(p.stderr.splitlines()) == 1, p.stderr
+    assert p.stdout == "" and p.stderr.splitlines()[-1].startswith("Next: "), p.stderr
     assert p.stderr.startswith("check.py: cannot load its modules ("), p.stderr
 
 
@@ -855,12 +868,29 @@ def test_missing_settings_json(kit):
 # ---------------------------------------------------------------- git
 
 
+@pytest.mark.parametrize(("minor", "level"), [(8, "warn"), (9, "info")])
+def test_python_support(tmp_path, monkeypatch, minor, level):
+    from collections import namedtuple
+
+    version = namedtuple("Version", "major minor micro")
+    c = check_py.Check(str(tmp_path), quick=True)
+    monkeypatch.setattr(sys, "version_info", version(3, minor, 0))
+    check_py.check_environment(c)
+    assert c.items[0]["level"] == level
+    if minor == 8:
+        assert "3.9" in c.items[0]["msg"]
+
+
 def test_hooks_path_changed_since_install(kit):
     git_config(kit, "--global", "core.hooksPath", "/elsewhere")
     rc, out = check(kit, "--quick")
     assert rc == 1
     assert "was the kit's when it was installed and is now /elsewhere" in out
     assert f"fix: git config --global core.hooksPath {kit['home']}/git-hooks" in out
+    assert out.rstrip().endswith(
+        "Next: review the core.hooksPath fix above, then run /kit again."
+    )
+    assert "Repair:" not in out
 
 
 def test_hooks_path_never_enabled_is_not_a_problem(kit):

@@ -200,8 +200,8 @@ def test_a_large_blank_claude_md_does_not_hold_up_the_hook(sb, text):
     (sb["home"] / "skills" / "kit" / "check.py").write_text(BROKEN)
     message, _ = said(run(sb))
     assert message.splitlines() == [
-        "pipelinekit: the quick check found 1 problem in this install. "
-        "Run /kit for the report.",
+        "pipelinekit: the quick check found 1 problem in this install.",
+        "Next: Run /kit for the report.",
         "pipelinekit: the last /garden run in this project was 60 days ago.",
     ]
 
@@ -265,8 +265,8 @@ def test_kit_problems_and_the_reminder_share_one_object(sb):
     (sb["home"] / "skills" / "kit" / "check.py").write_text(BROKEN)
     message, context = said(run(sb))
     assert message.splitlines() == [
-        "pipelinekit: the quick check found 1 problem in this install. "
-        "Run /kit for the report.",
+        "pipelinekit: the quick check found 1 problem in this install.",
+        "Next: Run /kit for the report.",
         "pipelinekit: the last /garden run in this project was 50 days ago.",
     ]
     assert "/kit" in context and "/garden" in context

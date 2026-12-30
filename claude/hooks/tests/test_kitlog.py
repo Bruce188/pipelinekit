@@ -80,12 +80,12 @@ def test_a_log_made_before_is_made_private(state):
     assert mode(state) == 0o700 and mode(log) == 0o600
 
 
-def test_a_directory_that_holds_other_files_keeps_its_mode(state):
+def test_a_directory_that_holds_other_files_is_private(state):
     state.mkdir()
     state.chmod(0o755)
     (state / "notes.txt").write_text("mine")
     assert kitlog.log("bash-guard", "ask", "sql.destructive", "x")
-    assert mode(state) == 0o755 and mode(state / "events.jsonl") == 0o600
+    assert mode(state) == 0o700 and mode(state / "events.jsonl") == 0o600
 
 
 def test_a_shared_directory_keeps_its_mode(state):
@@ -356,6 +356,7 @@ def test_a_session_or_cwd_that_is_no_string_is_stored_empty(state, value):
 
 def test_letters_that_draw_as_nothing_are_not_logged(state):
     blank = "\u3164\u115f\u1160\uffa0\u2800\u180e"
+    blank += "\u034f\u17b4\u17b5\u180b\u180f\ufe00\ufe0f\ufff9\U0001d173\U000e0100"
     data = {"session_id": f"s{blank}1", "tool_use_id": f"t{blank}", "cwd": f"/{blank}w"}
     reason, prog = f"a{blank}b", f"g{blank}"
     kitlog.log("bash-guard", "block", "git.push-remote", reason, data, prog)
@@ -425,6 +426,27 @@ def test_remote_secrets_in_log_and_manifest(state):
         ("https://h/r.git&token=X", "https://h/r.git"),
         ("https://h/r.git%253Ftoken=X", "https://h/r.git"),
     ]
+    cases.extend(
+        [
+            ("https://u:SECRET%40host/r", "https://host/r"),
+            ("https://u:SECRET/@host/r", "https://host/r"),
+            ("https://u:SEC%40RET@host/r", "https://host/r"),
+            ("https://u:SEC%40R ET@host/r", "https://host/r"),
+            ("https://u:SEC x RET@host/r", "https://host/r"),
+            ("https://u:SEC/RE/@T@host/r", "https://host/r"),
+            ("u:12/3 SECRET@host", "host"),
+            ("https://h/r'k;SECRET", "https://h/r'k"),
+            ('https://h/r"k;SECRET', 'https://h/r"k'),
+            ("r.git;tok=SECRET", "r.git"),
+            ("r.git;tok=SEC'RET", "r.git"),
+            ("https://h/r%25253Ftok=SECRET", "https://h/r"),
+            ("https://h/r%252526tok=SECRET", "https://h/r"),
+            ("https://host/@scope/pkg", "https://host/@scope/pkg"),
+            ("https://u:SECRET@host/@scope/pkg", "https://host/@scope/pkg"),
+            ("https://host:443/@scope/pkg", "https://host:443/@scope/pkg"),
+            ("https://u:12/3 SECRET%40host/r", "https://host/r"),
+        ]
+    )
     for user in ("", "user:"):
         for sep in ("", "/"):
             secret = user + "a" * 250 + sep + "b" * 250
@@ -436,6 +458,10 @@ def test_remote_secrets_in_log_and_manifest(state):
             == kept
         )
     plain = "push to https://h:8443/x failed; ask bob@example.com"
+    assert kitlog.without_credentials(plain) == plain
+    plain = "https://host/path user@example.com"
+    assert kitlog.without_credentials(plain) == plain
+    plain = "note: contact user@example.com"
     assert kitlog.without_credentials(plain) == plain
 
 
@@ -490,7 +516,7 @@ def test_rotated_log_in_mixed_directory(state, monkeypatch, kind):
         monkeypatch.setattr(kitlog, "MAX_BYTES", 1)
         assert kitlog.log("bash-guard", "ask", "sql.destructive")
         assert mode(old) == 0o644
-    assert mode(state) == 0o755 and mode(other) == 0o644
+    assert mode(state) == 0o700 and mode(other) == 0o644
 
 
 @pytest.mark.parametrize(

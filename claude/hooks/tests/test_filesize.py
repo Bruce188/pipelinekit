@@ -169,6 +169,11 @@ def test_the_whole_refusal(repo):
     )
 
 
+def test_invisible_names():
+    for char in "\u115f\u1160\u180e\u2800\u3164\uffa0":
+        assert filesize.shown(f"a{char}b") == "a?b"
+
+
 def test_a_path_with_control_characters_is_shown_on_one_line(repo):
     repo.write("odd\nname\x1b[31m.py", text(1501))
     p = repo.commit()

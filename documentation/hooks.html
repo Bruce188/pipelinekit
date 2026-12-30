@@ -661,17 +661,17 @@ footer {
 <tr>
 <td><code>bash-guard.py</code></td>
 <td>PreToolUse <code>Bash</code>, one entry for every command</td>
-<td>Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (<code>--no-verify</code> or a prefix git takes of it, <code>core.hooksPath</code>, a git alias, include or config value that hides one, <code>HOME</code> or <code>GIT_CONFIG_*</code> changed for git), commits made without <code>git commit</code>, staging <code>config/never-stage.txt</code> paths or bulk staging, sensitive docker mounts, <code>curl \| sh</code>, and <code>gh api</code> writes to branch refs, rulesets and branch protection (checked by <code>ghguard.py</code>, which <code>mergeguard.py</code> loads as well), and a pull request merged other than through <code>ship.py merge</code>: <code>gh pr merge</code> in any form, or the merge API through <code>gh api</code>, curl or wget (checked by <code>mergeguard.py</code>). Asks before a force push to any branch, <code>docker --privileged</code> and DROP/TRUNCATE. Warns on waiting loops</td>
+<td>Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (<code>--no-verify</code> or a prefix git takes of it, <code>core.hooksPath</code>, a git alias, include or config value that hides one, <code>HOME</code> or <code>GIT_CONFIG_*</code> changed for git), commits made without <code>git commit</code>, staging <code>config/never-stage.txt</code> paths or bulk staging, sensitive docker mounts, <code>curl | sh</code>, and <code>gh api</code> writes to branch refs, rulesets and branch protection (checked by <code>ghguard.py</code>, which <code>mergeguard.py</code> loads as well), and a pull request merged other than through <code>ship.py merge</code>: <code>gh pr merge</code> in any form, or the merge API through <code>gh api</code>, curl or wget (checked by <code>mergeguard.py</code>). Asks before a force push to any branch, <code>docker --privileged</code> and DROP/TRUNCATE. Warns on waiting loops</td>
 </tr>
 <tr>
 <td><code>block-bare-repo-markers.py</code></td>
-<td>PreToolUse <code>Edit\|Write</code></td>
+<td>PreToolUse <code>Edit|Write</code></td>
 <td>Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down. Checks judge loop stop reports for missing follow-up issues</td>
 </tr>
 <tr>
 <td><code>post-edit-format.py</code></td>
-<td>PostToolUse <code>Edit\|Write</code></td>
-<td>Runs the project's own prettier on ts/tsx/js/jsx/json/yaml/yml: <code>node_modules/.bin/prettier</code> beside the nearest <code>package.json</code> upward. Files under <code>node_modules</code>, <code>.git</code>, <code>dist</code> and <code>build</code> are left alone. Without a local prettier, or after 5 s, the file stays as written and nothing is printed; the 5 s limit is in the event log (<code>format.timeout</code>). Prettier is not run when another user owns it, the project folder, <code>node_modules</code> or <code>.bin</code>, or when one of those folders can be written by anyone; that is in the event log too (<a href="#when-prettier-is-not-trusted"><code>format.untrusted</code></a>)</td>
+<td>PostToolUse <code>Edit|Write</code></td>
+<td>Runs the project's own prettier on ts/tsx/js/jsx/json/yaml/yml: <code>node_modules/.bin/prettier</code> in the nearest package that provides it, including a workspace root. Prettier runs there and follows file links to their targets. Below the nearest package, files under <code>node_modules</code>, <code>.git</code>, <code>dist</code> and <code>build</code> are left alone. Without a local prettier, or after 5 s, the file stays as written and nothing is printed; the 5 s limit is in the event log (<code>format.timeout</code>). Prettier is not run when another user owns it, the project folder, <code>node_modules</code> or <code>.bin</code>, or when anyone can write to the program or a folder on its path, including a link target; that is in the event log too (<a href="#when-prettier-is-not-trusted"><code>format.untrusted</code></a>)</td>
 </tr>
 <tr>
 <td><code>session-check.py</code></td>
@@ -694,7 +694,7 @@ footer {
 </ul>
 </details>
 <h3 id="when-prettier-is-not-trusted">When prettier is not trusted</h3>
-<p><code>post-edit-format.py</code> runs prettier only when you or root own <code>node_modules/.bin/prettier</code>, <code>.bin</code>, <code>node_modules</code> and the project folder, and not everyone can write to those folders. Otherwise someone else could have put the program there. The <code>format.untrusted</code> event names the path that failed and why. Two ordinary set-ups run into it:</p>
+<p><code>post-edit-format.py</code> runs prettier only when you or root own <code>node_modules/.bin/prettier</code>, <code>.bin</code>, <code>node_modules</code> and the project folder, and none of them is world-writable. The same checks apply to the program and folders reached through symbolic links. Otherwise someone else could have put the program there. The <code>format.untrusted</code> event names the path that failed and why. Two ordinary set-ups run into it:</p>
 <ul>
 <li>A container that runs as root over a checkout owned by another user, such as uid 1000: run the container as that user (<code>docker run --user 1000</code>, or <code>remoteUser</code> in a dev container).</li>
 <li>A checkout on a Windows drive under WSL, where every folder shows mode 0777: keep the checkout in the Linux file system, or put <code>options = "metadata,umask=022"</code> under <code>[automount]</code> in <code>/etc/wsl.conf</code> and run <code>wsl --shutdown</code>.</li>
@@ -734,7 +734,7 @@ footer {
 <td><code>git commit -m "$1"</code></td>
 </tr>
 <tr>
-<td><code>git ls-files -o \| xargs git add</code></td>
+<td><code>git ls-files -o | xargs git add</code></td>
 <td><code>git add src/app.ts</code></td>
 </tr>
 <tr>
@@ -759,7 +759,7 @@ footer {
 <p><code>config/never-stage.txt</code> is the single list of paths that must not be committed. It is gitignore-style, with <code>!</code> negation, and covers env files, credentials, keys, and the local <code>docs/</code> workflow notes. A pattern ending in <code>/</code> matches a directory, including a nested repository staged as a gitlink. Two layers hold it:</p>
 <ul>
 <li><code>bash-guard.py</code> refuses Claude's <code>git add</code> of a listed path (also with <code>-f</code>), a <code>git update-index --add</code> or <code>--cacheinfo</code> of one, and a <code>git commit -a</code> or <code>git commit &lt;path&gt;</code> that would stage one (<code>[git.never-stage]</code>).</li>
-<li>The global <code>pre-commit</code> git hook refuses any commit that adds or changes a listed path, however it was staged: from a terminal, by a tool that does not go through Claude Code, or earlier, so that it is already in the index (<code>[pre-commit.never-stage]</code>). The refusal names each path and the pattern it matches, and ends with a <code>Next: git reset -q -- &lt;path&gt;</code> line (<code>:/&lt;path&gt;</code> in a subfolder, as for a secret gitleaks finds); the files stay on disk. A commit that removes a tracked listed path goes through. When the hook cannot read the list it warns, records <code>[pre-commit.never-stage-failed]</code> and lets the commit through, as the file size check does; <code>/kit</code> reports the missing list. A <code>git merge</code> without conflicts runs <code>pre-merge-commit</code> instead, which refuses the same paths in what the merge brings in and leaves the merge unfinished, with a <code>Next: git merge --abort</code> line. In a merge, also one finished with <code>git commit</code>, a listed path that is exactly as on an <a href="file-size.html#how-merges-count-existing-files">origin base</a> this merge brings in only warns (<code>[pre-commit.never-stage-base]</code>); the same file on a branch without that base is refused. Git runs neither hook for rebase, cherry-pick, revert, am or stash.</li>
+<li>The global <code>pre-commit</code> git hook refuses any commit that adds or changes a listed path, however it was staged: from a terminal, by a tool that does not go through Claude Code, or earlier, so that it is already in the index (<code>[pre-commit.never-stage]</code>). The refusal names each path and the pattern it matches, and ends with a <code>Next: git reset -q -- &lt;path&gt;</code> line (<code>:/&lt;path&gt;</code> in a subfolder, as for a secret gitleaks finds); the files stay on disk. A commit that removes a tracked listed path goes through. When the hook cannot read the list it warns, records <code>[pre-commit.never-stage-failed]</code> and lets the commit through, as the file size check does; <code>/kit</code> reports the missing list. A <code>git merge</code> without conflicts runs <code>pre-merge-commit</code> instead, which refuses the same paths in what the merge brings in and leaves the merge unfinished, with a <code>Next: git merge --abort</code> line. In a merge, also one finished with <code>git commit</code>, a listed path that is exactly as on a <a href="file-size.html#how-merges-count-existing-files">remote base</a> this merge brings in only warns (<code>[pre-commit.never-stage-base]</code>); the same file on a branch without that base is refused. Git runs neither hook for rebase, cherry-pick, revert, am or stash.</li>
 </ul>
 <p>Both layers ignore case when <code>core.ignorecase</code> is true, so <code>.ENV</code> counts as <code>.env</code>. Git commonly enables this setting on Windows and macOS. The guard also honors <code>git -c core.ignorecase=true</code> for a single command.</p>
 <p>Edit the copy in <code>~/.claude/config/</code> to change it for your machine. The installer overwrites that copy on the next run, so put changes you want to keep in the repo's <code>claude/config/never-stage.txt</code>. For a listed file that a repository tracks on purpose, add <code>!/&lt;path&gt;</code> at the end of both. The list counts for every repository on the machine: <code>!/.npmrc</code> allows that file at the top of each of them, and <code>!.npmrc</code> would allow it at any depth.</p>
@@ -805,7 +805,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 </code></pre></div>
 
 <p>A <code>/kit</code> run that finds a problem ends the same way, after its <code>Repair:</code> line. A warning or a question (an ask) has no <code>Next:</code> line. The hooks also record each block, ask, override, warning and error in an event log, and <code>/kit</code> reads it back under Activity (see <a href="self-check.html">Self-check</a>).</p>
-<p>The log is <code>~/.local/state/pipelinekit/events.jsonl</code>. <code>$XDG_STATE_HOME</code> moves it, and <code>PIPELINEKIT_STATE_DIR</code> names the directory. One line per event holds the time, the hook, the kind, the rule id, the hook's reason and, when known, the session and the working directory. The command text is never written. A reason can name the path, the branch or the name of the remote it is about. A push to a URL is recorded without the URL, and what a URL in any other reason can carry as a secret is removed first: a user and a password, also a password that holds a <code>/</code>, a query string and a fragment, also written as <code>%3F</code> and <code>%23</code>, and path parameters such as <code>;tok=</code>. Control and direction characters go too, and so do letters that draw as nothing (the Hangul fillers, the Mongolian vowel separator, the blank Braille pattern). A session or working directory that is not a string is stored empty. The <code>commit-msg.emoji</code> reason does not name the emoji it found, so it is printed and logged the same under any locale. Only you can read the file (mode 600) and open its directory (mode 700); a log or a directory made before with a wider mode is narrowed to that, unless the directory is shared or holds other files. A leading <code>~</code> in either variable is expanded, and a relative path is not used, so the log never lands below the directory a hook runs in. At 1 MB the log moves to <code>events.jsonl.1</code>, so there are never more than two files. When it cannot be moved (a read-only directory, or something else at <code>events.jsonl.1</code>), it takes events until it holds 4 MB, and <code>/kit</code> warns about it. <code>PIPELINEKIT_LOG=0</code> switches the log off. A log that cannot be written never changes what a hook decides.</p>
+<p>The log is <code>~/.local/state/pipelinekit/events.jsonl</code>. <code>$XDG_STATE_HOME</code> moves it, and <code>PIPELINEKIT_STATE_DIR</code> names the directory. One line per event holds the time, the hook, the kind, the rule id, the hook's reason and, when known, the session and the working directory. The command text is never written. A reason can name the path, the branch or the name of the remote it is about. A push to a URL is recorded without the URL, and what a URL in any other reason can carry as a secret is removed first: a user and a password, also a password that holds a <code>/</code>, a query string and a fragment, also written as <code>%3F</code> and <code>%23</code>, and path parameters such as <code>;tok=</code>. Control and direction characters go too, and so do letters that draw as nothing (the Hangul fillers, the Mongolian vowel separator, the blank Braille pattern). A session or working directory that is not a string is stored empty. The <code>commit-msg.emoji</code> reason does not name the emoji it found, so it is printed and logged the same under any locale. Only you can read the file (mode 600) and open its directory (mode 700); a log or a directory made before with a wider mode is narrowed to that, unless the directory is shared. A leading <code>~</code> in either variable is expanded, and a relative path is not used, so the log never lands below the directory a hook runs in. At 1 MB the log moves to <code>events.jsonl.1</code>, so there are never more than two files. When it cannot be moved (a read-only directory, or something else at <code>events.jsonl.1</code>), it takes events until it holds 4 MB, and <code>/kit</code> warns about it. <code>PIPELINEKIT_LOG=0</code> switches the log off. A log that cannot be written never changes what a hook decides.</p>
 <table>
 <thead>
 <tr>
@@ -1066,7 +1066,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>format.untrusted</code></td>
 <td><code>post-edit-format</code></td>
 <td>warn</td>
-<td>The project has a prettier that <a href="#when-prettier-is-not-trusted">was not run</a>, because another user owns it or a folder above it, or anyone can write to such a folder. The reason names the path. The hook prints nothing</td>
+<td>The project has a prettier that <a href="#when-prettier-is-not-trusted">was not run</a>, because another user owns it or a folder above it, or anyone can write to the program or one of those folders. The reason names the path. The hook prints nothing</td>
 </tr>
 <tr>
 <td><code>commit-msg.format</code></td>
@@ -1114,13 +1114,13 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>pre-commit.never-stage-base</code></td>
 <td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>warning, not logged</td>
-<td>A merge brings in a listed path exactly as it is on a base branch of <code>origin</code></td>
+<td>A merge brings in a listed path exactly as it is on a remote base branch</td>
 </tr>
 <tr>
 <td><code>pre-commit.never-stage-base-failed</code></td>
 <td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>error</td>
-<td>The hook could not compare the listed paths with the base branches of <code>origin</code>, so it refuses them all</td>
+<td>The hook could not compare the listed paths with the remote base branches, so it refuses them all</td>
 </tr>
 <tr>
 <td><code>pre-commit.never-stage-failed</code></td>
@@ -1208,7 +1208,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 </tr>
 </tbody>
 </table>
-<p>With <code>ask</code>, Claude Code prompts you instead of refusing. <code>warning, not logged</code> means the hook prints a warning and lets the commit or merge go on. <code>override</code> means a human-only variable let something through. <code>error</code> means the hook could not do its job: a guard hook then refuses the command or commit, while the session-start check, the file size check and the open pull request check of <code>pre-push</code> step aside and let it through.</p>
+<p>With <code>ask</code>, Claude Code prompts you instead of refusing. <code>warning, not logged</code> means the hook prints a warning and lets the commit or merge go on. <code>override</code> means a human-only variable let something through. <code>error</code> means the hook could not do its job: a guard hook then refuses the command or commit, while the session-start check, the never-stage and file size checks of <code>pre-commit</code> and <code>pre-merge-commit</code>, and the open pull request check of <code>pre-push</code> step aside and let it through.</p>
     </div>
 
     <div class="no-results" id="no-results">

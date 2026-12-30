@@ -144,7 +144,7 @@ def test_problems_give_one_line_that_names_kit(home):
     out = run(home, checker(("fail", "hook missing: a.py"), ("fail", "second")))
     message, context = said(out)
     assert message == (
-        "pipelinekit: the quick check found 2 problems in this install. "
+        "pipelinekit: the quick check found 2 problems in this install.\nNext: "
         "Run /kit for the report."
     )
     assert "2 problems" in context and "/kit" in context
@@ -155,7 +155,7 @@ def test_problems_give_one_line_that_names_kit(home):
 def test_one_problem(home):
     message, _ = said(run(home, checker(("warn", "w"), ("fail", "only one"))))
     assert message == (
-        "pipelinekit: the quick check found 1 problem in this install. "
+        "pipelinekit: the quick check found 1 problem in this install.\nNext: "
         "Run /kit for the report."
     )
 
@@ -165,7 +165,7 @@ def test_no_text_from_the_report_reaches_the_session(home):
     out = run(home, checker(("fail", finding), ("fail", "hook missing: a.py")))
     message, context = said(out)
     assert message == (
-        "pipelinekit: the quick check found 2 problems in this install. "
+        "pipelinekit: the quick check found 2 problems in this install.\nNext: "
         "Run /kit for the report."
     )
     for text in ("PLANTED", "fine", "a.py", "xxx", "\\u"):
@@ -176,7 +176,7 @@ def test_no_text_from_the_report_reaches_the_session(home):
 def test_missing_checker_points_at_the_installer(home):
     message, context = said(run(home))
     assert "could not run (skills/kit/check.py is missing)" in message
-    assert "installer" in message and "Run /kit" not in message
+    assert "Next: " in message and "installer" in message and "Run /kit" not in message
     assert "unknown" in context
     (event,) = logged(home)
     assert (event["hook"], event["kind"], event["rule"]) == (

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import os
+import random
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -373,6 +375,16 @@ def test_merge_no_verify_skips_the_list(repo):
 # ---------------------------------------------------------------- not checked
 
 
+def test_pattern_can_span_several_folders(tmp_path):
+    kit = copied_kit(tmp_path)
+    (kit / "config").mkdir()
+    (kit / "config/never-stage.txt").write_text("a*b/private\n")
+    repo = make_repo(tmp_path, kit)
+    repo.write("a/b/private")
+    repo.add("a/b/private")
+    refused(repo, repo.commit(), "a/b/private")
+
+
 def test_a_missing_list_warns_and_lets_the_commit_through(tmp_path):
     repo = make_repo(tmp_path, copied_kit(tmp_path))
     repo.write(".env")
@@ -647,3 +659,32 @@ test "$(git config color.diff)" = never
     repo.add("sample.txt")
     p = repo.git("hook", "run", hook)
     assert p.returncode == 0, p.stderr
+
+
+def test_fast_path_keeps_every_never_stage_match():
+    guard = runpy.run_path(str(HOOKS / "bash-guard.py"))
+    rng = random.Random(567)
+    paths = ["a/b", "A/", "b", "a/b/c"]
+    for _ in range(60):
+        paths.append("/".join(rng.choices("abAB", k=rng.randint(1, 4))))
+    cases = [["**/"], ["/a/", "!a/b"], ["**/b", "!/A/b"]]
+    for _ in range(80):
+        patterns = []
+        for _ in range(3):
+            prefix = rng.choice(["", "/", "**/", "!", "!/"])
+            parts = rng.choices(
+                ["a", "B", "*", "?", "[ab]", "a*b"], k=rng.randint(1, 3)
+            )
+            patterns.append(prefix + "/".join(parts) + rng.choice(["", "/"]))
+        cases.append(patterns)
+    for fold in (False, True):
+        for patterns in cases:
+            candidate = guard["stage_candidate"](patterns, fold)
+            for path in paths:
+                expected = guard["never_stage"](path, patterns, fold)
+                actual = (
+                    guard["never_stage"](path, patterns, fold)
+                    if candidate(path)
+                    else None
+                )
+                assert actual == expected, (patterns, path, fold)

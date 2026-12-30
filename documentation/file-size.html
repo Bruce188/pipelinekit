@@ -648,7 +648,7 @@ footer {
 </ul>
 <h3 id="how-merges-count-existing-files">How merges count existing files</h3>
 <p>Both hooks compare the merged files with the current branch (<code>HEAD</code>). If a file is new to this branch, the hook refuses it when it exceeds either limit, even if the incoming branch already has the oversized file. If <code>HEAD</code> has the file, including under its old name, a warning is enough when any parent was over the limit.</p>
-<p>A merge also gets only a warning for a file that matches the exact contents at the same path on <code>origin/HEAD</code> (the default branch), <code>origin/main</code>, <code>origin/master</code> or <code>origin/release/*</code>. The hook uses local remote-tracking refs and skips missing refs. It never fetches.</p>
+<p>A merge also gets only a warning for a file that matches the exact contents at the same path on any remote's default branch (<code>HEAD</code>), <code>main</code>, <code>master</code> or <code>release/*</code>. The hook uses local remote-tracking refs and skips missing refs. It never fetches.</p>
 <p>If the base has moved on, the warning still applies to a file brought in unchanged from a merged commit in that base's history. When merging several branches at once, the hook checks which parent supplied each file. The never-stage list has a similar exception for a path that is exactly as on such a base. The secret scan has none: it still checks every incoming change.</p>
 <h3 id="a-sample-refusal">A sample refusal</h3>
 <div class="codehilite"><pre><span></span><code>pre-commit: commit refused, over the file size limit of 1,500 lines and 50,000 bytes:

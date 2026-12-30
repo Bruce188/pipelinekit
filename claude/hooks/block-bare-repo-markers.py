@@ -37,7 +37,6 @@ REPORT_STEP = (
     "run loop.py finish, then write the report again with every follow-up "
     "issue number in it."
 )
-NEXT_STEP = {"bare-repo.marker": MARKER_STEP, "loop.report": REPORT_STEP}
 CHECK_STEP = "run /kit to see what is broken, then make the write again."
 
 
@@ -62,7 +61,7 @@ def check(path: str, cwd: str) -> str | None:
     return None
 
 
-def check_report(path: str, cwd: str, tool_input: dict) -> str | None:
+def check_report(path: str, cwd: str, tool_input: dict) -> tuple[str, str] | None:
     """Only import the installed helper for reports inside a judge loop."""
     target = Path(os.path.abspath(os.path.join(cwd, path)))
     if (
@@ -75,17 +74,28 @@ def check_report(path: str, cwd: str, tool_input: dict) -> str | None:
     helper = Path(__file__).resolve().parents[1] / "skills" / "judge-loop"
     sys.path.insert(0, str(helper))
     try:
+        if not (helper / "loop.py").is_file():
+            return "cannot check the loop report (loop.py is missing)", CHECK_STEP
+        if not (target.parent / "state.json").is_file():
+            return (
+                "cannot check the loop report (state.json is missing or unreadable)",
+                "restore state.json for this loop, then retry the write.",
+            )
         from loop_issues import report_allowed
 
         if report_allowed(target, tool_input):
             return None
-    except Exception as exc:
-        name = type(exc).__name__  # logged by main() with the refusal
+    except ImportError:
+        return "cannot check the loop report (helper is missing or broken)", CHECK_STEP
+    except Exception:
         return (
-            f"cannot check the loop report ({name}); run loop.py finish, or /kit "
-            "if the helper is missing"
+            "cannot check the loop report (check state.json and the report)",
+            REPORT_STEP,
         )
-    return "run loop.py finish and keep every follow-up issue number in the report"
+    return (
+        "run loop.py finish and keep every follow-up issue number in the report",
+        REPORT_STEP,
+    )
 
 
 def record(kind: str, rule: str, reason: str, data: object = None) -> None:
@@ -133,10 +143,13 @@ def main() -> int:
     try:
         cwd = str(data.get("cwd") or os.getcwd())
         rule = "bare-repo.marker"
+        step = MARKER_STEP
         reason = check(str(path), cwd)
         if not reason:
             rule = "loop.report"
-            reason = check_report(str(path), cwd, tool_input)
+            report = check_report(str(path), cwd, tool_input)
+            if report:
+                reason, step = report
     except Exception as exc:  # a bug here refuses the write, it does not crash
         name = type(exc).__name__
         record(
@@ -150,7 +163,7 @@ def main() -> int:
         return 2
     if reason:
         record("block", rule, reason, data)
-        print(f"BLOCKED: {reason} [{rule}]\nNext: {NEXT_STEP[rule]}", file=sys.stderr)
+        print(f"BLOCKED: {reason} [{rule}]\nNext: {step}", file=sys.stderr)
         return 2
     return 0
 
