@@ -148,14 +148,6 @@ jobs:
       - name: Install docs-writer packages
         if: matrix.docs-writer && !cancelled()
         run: python -m pip install --user -r tests/requirements.txt
-      - name: Render the CI runner guide
-        if: matrix.docs-writer && runner.os == 'Linux'
-        run: |
-          python3 claude/skills/docs-writer/render.py
-          git diff --stat -- documentation
-          echo BEGIN_GUIDE
-          base64 documentation/ci-runners.html
-          echo END_GUIDE
       - name: Cache the docs-writer browser
         if: matrix.docs-writer && !cancelled()
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
