@@ -120,6 +120,23 @@ def test_a_broken_pipe_while_writing_keeps_the_cat_file_error(monkeypatch, code,
     assert str(error.value) == why
 
 
+def test_a_batch_write_error_is_reported(repo, monkeypatch):
+    in_repo(repo, monkeypatch)
+    real = subprocess.Popen
+
+    def fail_write(data):
+        raise OSError("batch write failed")
+
+    def with_bad_input(*args, **kw):
+        p = real(*args, **kw)
+        p.stdin.write = fail_write
+        return p
+
+    monkeypatch.setattr(filesize.subprocess, "Popen", with_bad_input)
+    with pytest.raises(OSError, match="batch write failed"):
+        filesize.read_sizes(["x"])
+
+
 def test_a_buffered_batch_does_not_hide_an_early_exit(monkeypatch):
     buffered = threading.Event()
     resume = threading.Event()

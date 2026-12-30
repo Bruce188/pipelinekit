@@ -740,6 +740,28 @@ def test_concluding_a_merge_skips_a_changed_pre_commit(repo, tmp_path):
     assert p.stderr.splitlines() == [PRE_COMMIT_NOT_RUN]
 
 
+def test_concluding_a_merge_warns_when_pre_commit_lost_execute_permission(
+    repo, tmp_path
+):
+    marker = tmp_path / "hook-ran"
+    add_own_hook(repo, marker, "pre-commit")
+    repo.commit_unchecked()
+    hook = ".githooks/pre-commit"
+    assert repo.git("checkout", "-q", "-b", "other").returncode == 0
+    (repo.root / hook).chmod(0o644)
+    assert repo.git("add", hook).returncode == 0
+    repo.commit_unchecked()
+    assert repo.git("checkout", "-q", "feat").returncode == 0
+    assert repo.git("merge", "--no-ff", "--no-commit", "other").returncode == 0
+    assert not os.access(repo.root / hook, os.X_OK)
+    p = repo.commit("feat: merge other")
+    assert p.returncode == 0, p.stderr
+    assert not marker.exists()
+    (warning,) = p.stderr.splitlines()
+    assert "warning: .githooks/pre-commit is not run" in warning
+    assert "chmod +x .githooks/pre-commit" in warning
+
+
 @pytest.mark.parametrize("mode", ["100644", "100755"])
 def test_concluding_a_merge_checks_the_committed_pre_commit_mode(repo, tmp_path, mode):
     marker = tmp_path / "hook-ran"

@@ -198,10 +198,10 @@
   is not a string is stored empty; the manifest's `origin` is cleaned alike.
   The hooks read and write UTF-8 whatever the locale, and `commit-msg.emoji`
   no longer names the emoji.
-- `post-edit-format` is now `post-edit-format.py` and runs prettier on stock
-  macOS, which has no `timeout`: a prettier that runs longer than 5 s is
-  stopped. A reinstall removes the old `post-edit-format.sh` (kept if you
-  edited it) and its `settings.json` entry.
+- `post-edit-format.py` stops prettier after 5 s even on stock macOS, where
+  `timeout` is unavailable. Reinstalling removes the `settings.json` entry for
+  `post-edit-format.sh`. If you edited the old script, the installer keeps it,
+  but it no longer runs. Otherwise the installer removes it.
 
 ## 0.1.0 — 2026-11-03
 
