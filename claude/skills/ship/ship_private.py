@@ -551,7 +551,7 @@ def likely(match):
 def cut_codes(lines, rows, meant=None):
     """(the numbers of the lines that only together hold a code that starts in one
     of `rows`, whether it counts before the names are masked too). Empty lines
-    contribute no characters but keep their indices."""
+    add nothing but keep their numbers."""
     text, starts = "".join(lines), [0, *accumulate(map(len, lines))]
     for i in rows:
         tail = OPEN_END.search(lines[i])
@@ -937,9 +937,7 @@ class Hider:
         if not bad:
             return text
         if runs is not None and len(bad) < len(lines):
-            # Never compose a long run of marks, even on an already coded line.
-            if runs:
-                text = rewrite(text, (), runs)[0]
+            text = rewrite(text, (), runs)[0]
             self.mark_across(text, names, lines, breaks, bad)
         for i, reason in sorted(bad.items()):
             self.withheld.append((field, i + 1, reason))
@@ -948,13 +946,13 @@ class Hider:
 
     def name_ranges(self, text, lines, starts, bad):
         """The parts of a large text that a name over a line left out can be in."""
-        if len(text) < 65536 or re.search(r"\x1b[]PX^_]|[\x90\x98\x9d-\x9f]", text):
+        if len(text) < 65536 or re.search(r"[\x1b\x90-\x9f]", text):
             yield 0, len(text)  # a terminal string can hide whole lines
             return
-        # A line with these keeps a word in every view: a short escape takes one
-        # letter, a prefix none. Each such line needs another space in the name.
+        # A line with these keeps a word in every view, as a short escape takes one
+        # letter. Each such line needs another space in the name.
         word = re.compile("[a-z]{3}")
-        width = 1 + max(sum(map(str.isspace, n)) for n in self.variants)
+        width = max(len(n.split()) for n in self.variants)
         bounds = [0] * width
         bounds.extend(at for at, line in zip(starts, lines) if word.search(line))
         bounds.extend([len(text)] * (width + 1))
@@ -981,7 +979,8 @@ class Hider:
                         if i not in bad and part[0] < part[1]:
                             pieces.setdefault(i, []).append((*part, *mark))
         for i, found in pieces.items():
-            lines[i] = self.marked(lines[i], found)
+            # Together: an address without its start would show its host.
+            lines[i] = self.marked(lines[i], [*found, *self.scan(lines[i], names)])
 
     def once(self, text, names):
         text = FILE_URL.sub("", text)
@@ -1079,6 +1078,7 @@ class Hider:
                     pattern is EMAIL
                     and m[0] == "n@pytest.mark.skip"
                     and view[m.start() - 1 : m.start()] == "\\"
+                    and view[m.end() : m.end() + 1] != "/"
                 ):
                     continue
                 yield m.start(), m.end(), mark, what

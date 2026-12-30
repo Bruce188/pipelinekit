@@ -154,6 +154,27 @@ def test_all_pieces_of_a_name_across_a_line_left_out(hide):
     assert hide("by\\nZoe\nKwistelaar %2d", "Zoe Kwistelaar") == f"by\\n***\n{GONE}"
 
 
+@pytest.mark.parametrize(
+    "line, shown",
+    [
+        ("Kwistelaar@corp.example on", "[mail] on"),
+        ("> Kwistelaar@corp.example on", "*** on"),
+        ("Kwistelaar on /tmp/run/x, a@corp.example", "*** on [path], [mail]"),
+    ],
+)
+def test_other_private_text_on_the_line_that_stays(hide, line, shown):
+    assert hide(f"see %2d Zoe\n{line}", "Zoe Kwistelaar") == f"{GONE}\n{shown}"
+    text = "see %2d Jan\nvan Kwistelaar@corp.example on"
+    assert "corp" not in hide(text, "Jan van Kwistelaar")
+
+
+def test_a_path_right_behind_a_test_decorator(hide):
+    shown = hide(r"\n@pytest.mark.skip/mnt/c/Users/zork/x on")
+    assert "zork" not in shown
+    text = r"\n@pytest.mark.skip\ndef test_x():"
+    assert hide(text) == text
+
+
 def test_distant_pieces_in_a_large_text(hide):
     prose = "ordinary words here\n" * 1500
     gap = "\n> \n\n; " * 200 + "\n"
