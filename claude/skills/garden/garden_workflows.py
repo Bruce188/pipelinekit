@@ -35,6 +35,8 @@ EXPRESSION = re.compile(r"(?:[^'}]|}(?!})|'[^']*')*}}")
 DYNAMIC = "\0"
 UNREADABLE = "\x01"
 VARIABLE = re.compile(r"\$(?:\{[^}]*\}|[\w@:*#?!-]+)|%[\w:]+%|!\w+!")
+IO_NUMBER = re.compile(r"[0-9]+(?=[<>])")
+REDIRECT = re.compile(r"&>>?|>[>&|]?|<[&>]?")
 HEREDOC = re.compile(r"""<<-?[ \t]*(['"]?)([\w.-]+)\1(?=\s|[;&|)]|$)""")
 
 
@@ -54,10 +56,19 @@ def mask_expressions(run):
     return "".join(parts)
 
 
+def readable_target(operator, target):
+    if not target or DYNAMIC in target:
+        return False
+    if operator in (">&", "<&"):
+        return bool(re.fullmatch(r"[0-9]+|-", target))
+    return True
+
+
 def commands(run):
     """Yield the words of each readable command. Never expand or run anything."""
     run = mask_expressions(run) + "\n"
     command, word, documents = [], [], []
+    redirect = ""
     quote = ""
     outer_quotes = []
     uncertain = False
@@ -106,6 +117,10 @@ def commands(run):
         elif char == "#" and not word:
             i = run.index("\n", i)
             continue
+        elif run.startswith("<<<", i):
+            # A here-string has no document body to skip after this command.
+            uncertain = True
+            i += 2
         elif run.startswith("<<", i):
             marker = HEREDOC.match(run, i)
             if not marker or outer_quotes:
@@ -118,15 +133,36 @@ def commands(run):
             if char == ")":
                 quote = outer_quotes.pop()
             word = [] if char in " \t\n;&|" else [char]
-        elif char in " \t\n;&|()":
+        elif not word and not redirect and (fd := IO_NUMBER.match(run, i)):
+            # Only unquoted digits touching < or > name a file descriptor.
+            i = fd.end()
+            continue
+        elif char in " \t\n;&|()<>":
             if word:
-                command.append("".join(word))
+                arg = "".join(word)
+                if redirect:
+                    # Read the target with the usual quoting rules, but keep
+                    # it out of the arguments even when it looks like a flag.
+                    if not readable_target(redirect, arg):
+                        uncertain = True
+                    redirect = ""
+                else:
+                    command.append(arg)
                 word = []
+            if operator := REDIRECT.match(run, i):
+                if redirect:  # the previous operator had no target
+                    uncertain = True
+                redirect = operator.group()
+                i = operator.end()
+                continue
             if char not in " \t":
-                if command and not uncertain:
+                if command and not uncertain and not redirect:
                     yield command
                 command = []
+                redirect = ""
                 uncertain = False
+                if run.startswith("&&", i):
+                    i += 1
             if char == "\n" and documents:
                 for marker in documents:
                     end = run.find("\n" + marker + "\n", i)
@@ -758,7 +794,8 @@ FINDINGS = (
         "friction.ci-no-cache",
         "CI installs dependencies without a cache",
         "job",
-        "Turn on the setup action's cache, keyed on the lock file",
+        "Use the setup action's cache if it supports the package manager, "
+        "or use actions/cache with a key based on the lock file",
         46,
     ),
     (

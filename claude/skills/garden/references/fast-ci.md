@@ -77,6 +77,7 @@ jobs:
 |-------|-------|
 | `actions/setup-node` | `cache: npm`, `yarn` or `pnpm` |
 | `actions/setup-python` | `cache: pip`, `pipenv` or `poetry`, with `cache-dependency-path` when the file has another name |
+| `uv sync` | Use the cache in `astral-sh/setup-uv` or cache uv's download folder with `actions/cache` keyed on `uv.lock`. `actions/setup-python` cannot cache uv. |
 | `actions/setup-dotnet` | `cache: true` with a committed `packages.lock.json`; without one, `actions/cache` on `~/.nuget/packages` keyed on the project files |
 | `actions/setup-java` | `cache: maven` or `gradle` |
 | `ruby/setup-ruby` | `bundler-cache: true` |

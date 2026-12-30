@@ -222,6 +222,13 @@ LOGGER = r'"dotnet test --logger \"trx;LogFileName=r.trx\"'
 FILTER = "'dotnet test --filter ''A|B''"
 DOTNET_CASES = [
     ("dotnet test --no-build", set()),
+    ("dotnet test 2>&1 --no-build", set()),
+    ("dotnet test >&2 --no-restore", set()),
+    ("dotnet test &>log --no-build", set()),
+    ('dotnet test &>> "test & build.log" --no-restore', set()),
+    ("dotnet test > --no-build", {CACHE}),
+    ("dotnet test 2>&$FD", set()),
+    ("dotnet test 2>&$FD && dotnet restore", {CACHE}),
     ("dotnet test --no-restore", set()),
     ("dotnet build --no-restore", set()),
     ("dotnet publish --no-build", set()),
@@ -321,6 +328,20 @@ DOTNET_CASES = [
         ("node", "env --help npm ci", set()),
         ("node", "npm ci ${{ inputs.extra }} && npm ci", {CACHE}),
         ("node", "npm ci & echo ok # npm install", {CACHE}),
+        ("node", "npm ci 2>&1 | tee log", {CACHE}),
+        ("node", "npm install 2>&1 | tee log", {CACHE}),
+        ("node", "2>err npm >>out install <input", {CACHE}),
+        ("node", "npm install>log 2>&1", {CACHE}),
+        ("node", 'npm install "2">err', set()),
+        ("node", "npm install &>>log package", set()),
+        ("node", "npm install 2>&1 & npm ci --help", {CACHE}),
+        ("node", "echo ok &&>log npm ci", {CACHE}),
+        ("node", "npm ci 2>&", set()),
+        ("node", "npm ci 2>&bad", set()),
+        ("node", "npm ci > >log", set()),
+        ("node", "npm ci &> ${{ inputs.log }}", set()),
+        ("node", "npm ci >$LOG & npm install", {CACHE}),
+        ("node", 'npm ci <<< "$input" && npm install', {CACHE}),
         ("node", "echo 'unfinished\n      - run: npm ci", {CACHE}),
         (
             "node",
@@ -455,6 +476,11 @@ def node(*inputs, version="v5"):
 )
 def test_an_input_that_turns_no_cache_on_is_none(sb, line):
     assert set(found(sb, job(node(line)))) == {CACHE}
+
+
+def test_uv_sync_suggests_a_cache_outside_setup_python(sb):
+    steps = "      - uses: actions/setup-python@v6\n      - run: uv sync\n"
+    assert "actions/cache" in found(sb, job(steps))[CACHE]["change"]
 
 
 def test_a_cached_setup_does_not_hide_another_one(sb):
@@ -647,6 +673,7 @@ def test_only_the_workflow_folder_is_read(sb):
 def test_a_long_line_is_read_in_time(sb):
     for line in (
         "dotnet test " * 20_000 + "--no-build",
+        "dotnet test " + "2>&1 " * 20_000 + "--no-build",
         'dotnet pack "x;y|z&w" ' * 15_000 + "--no-restore",
     ):
         steps = f"      - uses: actions/setup-dotnet@v4\n      - run: {line}\n"
@@ -669,6 +696,11 @@ def test_the_skill_points_to_the_reference_page():
     assert "${CLAUDE_SKILL_DIR}/references/fast-ci.md" in skill
     rules = (REPO / "claude" / "CLAUDE.md.template").read_text(encoding="utf-8")
     assert "`references/fast-ci.md` of the `garden` skill" in rules
+
+
+def test_the_reference_page_explains_how_to_cache_uv():
+    rows = PAGE.read_text(encoding="utf-8").splitlines()
+    assert any("astral-sh/setup-uv" in row and "uv.lock" in row for row in rows)
 
 
 def test_the_workflow_on_the_reference_page_gives_no_finding(sb):
