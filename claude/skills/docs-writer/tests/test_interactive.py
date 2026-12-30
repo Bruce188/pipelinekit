@@ -818,8 +818,8 @@ def check_linter(page, settle):
             wrong = watch.evaluate("read => read()")
         except (AssertionError, PlaywrightTimeoutError) as exc:
             raise AssertionError(
-                f"For {ta.input_value()!r}, expected {expected}, "
-                f"saw grade {grade.text_content()!r} and results {rows.inner_text()!r}"
+                f"For {text!r}, expected {expected}, saw input {ta.input_value()!r}, "
+                f"grade {grade.text_content()!r} and results {rows.inner_text()!r}"
             ) from exc
         assert wrong is None, f"For {text!r}, expected {expected}, saw {wrong!r}"
 
