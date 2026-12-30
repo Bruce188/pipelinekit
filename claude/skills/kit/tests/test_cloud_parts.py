@@ -196,3 +196,14 @@ def test_git_needs_every_installed_hook(kit, repo, name, problem):
     assert "[warn] git hooks: not active" in line
     assert ("core.hooksPath" if problem == "other path" else name) in line
     assert "Instead: the git hooks" not in text
+
+
+def test_a_marker_link_is_neither_written_nor_counted(kit, tmp_path):
+    folder = state(kit) / "cloud-sessions"
+    folder.mkdir(parents=True)
+    notes = tmp_path / "notes"
+    notes.write_text("mine")
+    (folder / "s-1").symlink_to(notes)
+    start_session(kit)
+    assert notes.read_text() == "mine"
+    assert "session-start hook ran" not in part(check(kit, "--quick", env=CLOUD)[1])

@@ -53,11 +53,12 @@ def git_hooks_problem(c) -> str:
 def check_hooks(c, git_hooks: bool) -> None:
     """session-check.py leaves a file per session it started in."""
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    marker = os.path.join(state_dir(), "cloud-sessions", session)
     off = os.environ.get("PIPELINEKIT_SESSION_CHECK") == "0"
     if not SESSION.fullmatch(session) or off:
         why = "PIPELINEKIT_SESSION_CHECK=0" if off else "this session has no id"
         c.add(SECTION, "info", f"{HOOKS}: not known ({why})")
-    elif os.path.isfile(os.path.join(state_dir(), "cloud-sessions", session)):
+    elif not os.path.islink(marker) and os.path.isfile(marker):
         c.add(SECTION, "pass", f"{HOOKS}: active, the session-start hook ran")
     else:
         held = (

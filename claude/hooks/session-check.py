@@ -452,7 +452,7 @@ def note_cloud_session(data):
 
         folder = os.path.join(kitlog.state_dir(), "cloud-sessions")
         os.makedirs(folder, mode=0o700, exist_ok=True)
-        with open(os.path.join(folder, session), "w", encoding="utf-8"):
+        with open(os.path.join(folder, session), "x", encoding="utf-8"):
             pass
     except Stopped:
         raise
