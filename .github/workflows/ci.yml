@@ -54,6 +54,9 @@ jobs:
           - name: hooks, ubuntu
             hooks: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LARGE || 'ubuntu-24.04' }}
+          - name: installer updates, ubuntu
+            updates: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
           - name: installer, ubuntu
             installer: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
@@ -72,16 +75,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          fetch-depth: ${{ (matrix.installer || matrix.all) && '0' || '1' }}  # the installer tests seed old kit files from history
+          fetch-depth: ${{ (matrix.installer || matrix.updates || matrix.all) && '0' || '1' }}  # the installer tests seed old kit files from history
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.11'
           # The installer tests need no packages, and an empty cache is an error.
-          cache: ${{ !matrix.installer && 'pip' || '' }}
+          cache: ${{ !matrix.installer && !matrix.updates && 'pip' || '' }}
           cache-dependency-path: 'tests/requirements*.txt'
       - name: Install the tests' packages
-        if: matrix.all || (!matrix.docs-writer && !matrix.installer)
+        if: matrix.all || (!matrix.docs-writer && !matrix.installer && !matrix.updates)
         run: python -m pip install --user -r tests/requirements-core.txt
       - name: Install gitleaks
         # Pinned, and checked against the release's own checksums: without it
@@ -118,9 +121,12 @@ jobs:
           python -m pytest -q claude/skills/judge-loop/tests claude/skills/kit/tests claude/skills/ship/tests claude/hooks/tests claude/skills/garden/tests --numprocesses=logical --dist=worksteal --durations=40 || rc=1
           wait "$shell_pid" || rc=1
           exit "$rc"
+      - name: Run installer edge cases, updates and CI reporting
+        if: matrix.updates && !cancelled()
+        run: bash tests/side-by-side.sh tests/test_install_edges.sh tests/test_install_updates.sh tests/test_ci_report.sh
       - name: Run git-hook and installer tests
         if: matrix.installer && !cancelled()
-        run: bash tests/side-by-side.sh claude/hooks/tests/test_*.sh tests/test_*.sh
+        run: bash tests/side-by-side.sh claude/hooks/tests/test_*.sh tests/test_install.sh tests/test_install_homes.sh tests/test_install_serena.sh
       # A full self-check launches a browser probe whenever Playwright is
       # installed. Only docs-writer needs it, so install it last on the Mac.
       - name: Install docs-writer packages

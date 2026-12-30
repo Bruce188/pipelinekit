@@ -191,7 +191,7 @@ HERE = "o/r"
 SET = {"CI_RUNNER": "small", "CI_RUNNER_LARGE": "large", "CI_RUNNER_MACOS": "mac"}
 ON_GITHUB = {
     "lint": ["ubuntu-24.04"],
-    "tests": ["ubuntu-24.04"] * 7 + ["macos-latest"],
+    "tests": ["ubuntu-24.04"] * 8 + ["macos-latest"],
     "hooks-python39": ["ubuntu-24.04"],  # no variable: it needs this image
     "report": ["ubuntu-24.04"],
 }
@@ -222,7 +222,7 @@ def test_the_variables_pick_the_runners_and_github_is_the_fallback(github):
     assert runners(github) == ON_GITHUB
     assert runners(github, **SET) == {
         "lint": ["small"],
-        "tests": ["large"] * 5 + ["small", "small", "mac"],
+        "tests": ["large"] * 5 + ["small"] * 3 + ["mac"],
         "hooks-python39": ["ubuntu-24.04"],
         "report": ["small"],
     }
@@ -248,6 +248,7 @@ def test_each_suite_runs_once_on_linux_and_once_on_macos():
         ("judge loop, ubuntu", ["judge"]),
         ("kit, ubuntu", ["kit"]),
         ("hooks, ubuntu", ["hooks"]),
+        ("installer updates, ubuntu", ["updates"]),
         ("installer, ubuntu", ["installer"]),
         ("docs-writer, ubuntu", ["docs-writer"]),
         ("all, macos", ["all", "docs-writer"]),
@@ -255,11 +256,23 @@ def test_each_suite_runs_once_on_linux_and_once_on_macos():
     steps = re.findall(r"^        if: matrix\.([\w-]+) && !cancelled\(\)$", text, re.M)
     assert steps.count("docs-writer") == 4  # packages, cache, browser and tests
     assert sorted([step for step in steps if step != "docs-writer"]) == sorted(
-        ["ship", "self-check", "judge", "kit", "hooks", "installer", "all"]
+        ["ship", "self-check", "judge", "kit", "hooks", "installer", "updates", "all"]
     )
     side = "bash tests/side-by-side.sh"
     installer = f"{side} claude/hooks/tests/test_*.sh tests/test_*.sh"
-    assert text.count(installer) == 2
+    # Compare each Linux script with the Mac globs, including future files.
+    linux = re.findall(r"^        run: bash tests/side-by-side.sh (.*)$", text, re.M)
+
+    def scripts(patterns):
+        return Counter(
+            path for pattern in patterns.split() for path in REPO.glob(pattern)
+        )
+
+    assert sum(map(scripts, linux), Counter()) == scripts(
+        "claude/hooks/tests/test_*.sh tests/test_*.sh "
+        "claude/skills/docs-writer/tests/test_*.sh"
+    )
+    assert text.count(installer) == 1
     assert installer + " &" in text
     assert 'wait "$shell_pid" || rc=1' in text
     assert f"{side} claude/skills/docs-writer/tests/test_*.sh" in text

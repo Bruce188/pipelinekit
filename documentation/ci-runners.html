@@ -648,7 +648,7 @@ footer {
 </thead>
 <tbody>
 <tr>
-<td><code>lint</code> (includes the install smoke test), <code>tests (installer, ubuntu)</code>, <code>tests (docs-writer, ubuntu)</code>, <code>report</code></td>
+<td><code>lint</code> (includes the install smoke test), <code>tests (installer, ubuntu)</code>, <code>tests (installer updates, ubuntu)</code>, <code>tests (docs-writer, ubuntu)</code>, <code>report</code></td>
 <td><code>ubuntu-24.04</code></td>
 <td><code>CI_RUNNER</code></td>
 </tr>
@@ -674,7 +674,7 @@ footer {
 <p>Every job has a time limit (<code>timeout-minutes</code>). A job that hangs would otherwise hold its runner for six hours, and on a paid runner use up the free minutes.</p>
 <h2 id="measuring-a-run">Measuring a run</h2>
 <p>For each system, count from the first job starting to the last job finishing, including waits for more runners. In <a href="https://github.com/bruce188-labs/pipelinekit/actions/runs/52718811296">run 52718811296</a>, Ubuntu took 6m40s. The last job started 1m41s late and ran for 4m59s. The two Mac jobs ran in succession and took 33m28s together.</p>
-<p>The targets are 6 minutes on Ubuntu and 25 on macOS. The Linux matrix lists the heavy jobs first, though GitHub controls start times. On macOS one job runs the installer and git-hook scripts alongside the full Python suite, then runs docs-writer. Two Python workers per logical core let another test run while one waits for a child process. The slowest 40 test phases appear in the pytest output.</p>
+<p>The targets are 6 minutes on Ubuntu and 25 on macOS. The Linux matrix lists the heavy jobs first, though GitHub controls start times. Installer updates and edge cases share a runner with the CI report test. The other installer tests run alongside the git hooks. On macOS one job runs the installer and git-hook scripts alongside the full Python suite, then runs docs-writer. Two Python workers per logical core let another test run while one waits for a child process. The slowest 40 test phases appear in the pytest output.</p>
 <h2 id="labels-that-fit">Labels that fit</h2>
 <table>
 <thead>

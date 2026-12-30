@@ -10,7 +10,7 @@ The workflow `.github/workflows/ci.yml` runs on GitHub's runners. Repository var
 
 | Job | Runner without a variable | Variable |
 |-----|---------------------------|----------|
-| `lint` (includes the install smoke test), `tests (installer, ubuntu)`, `tests (docs-writer, ubuntu)`, `report` | `ubuntu-24.04` | `CI_RUNNER` |
+| `lint` (includes the install smoke test), `tests (installer, ubuntu)`, `tests (installer updates, ubuntu)`, `tests (docs-writer, ubuntu)`, `report` | `ubuntu-24.04` | `CI_RUNNER` |
 | `tests (ship and garden, ubuntu)`, `tests (self-check, ubuntu)`, `tests (judge loop, ubuntu)`, `tests (kit, ubuntu)`, `tests (hooks, ubuntu)` | `ubuntu-24.04` | `CI_RUNNER_LARGE` |
 | `tests (all, macos)` | `macos-latest` | `CI_RUNNER_MACOS` |
 | `hooks-python39` | `ubuntu-24.04` | none: it needs an image that has Python 3.9 |
@@ -25,7 +25,7 @@ Every job has a time limit (`timeout-minutes`). A job that hangs would otherwise
 
 For each system, count from the first job starting to the last job finishing, including waits for more runners. In [run 52718811296](https://github.com/bruce188-labs/pipelinekit/actions/runs/52718811296), Ubuntu took 6m40s. The last job started 1m41s late and ran for 4m59s. The two Mac jobs ran in succession and took 33m28s together.
 
-The targets are 6 minutes on Ubuntu and 25 on macOS. The Linux matrix lists the heavy jobs first, though GitHub controls start times. On macOS one job runs the installer and git-hook scripts alongside the full Python suite, then runs docs-writer. Two Python workers per logical core let another test run while one waits for a child process. The slowest 40 test phases appear in the pytest output.
+The targets are 6 minutes on Ubuntu and 25 on macOS. The Linux matrix lists the heavy jobs first, though GitHub controls start times. Installer updates and edge cases share a runner with the CI report test. The other installer tests run alongside the git hooks. On macOS one job runs the installer and git-hook scripts alongside the full Python suite, then runs docs-writer. Two Python workers per logical core let another test run while one waits for a child process. The slowest 40 test phases appear in the pytest output.
 
 ## Labels that fit
 
