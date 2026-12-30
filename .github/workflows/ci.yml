@@ -199,7 +199,7 @@ jobs:
   report:
     name: report
     needs: [lint, tests, hooks-python39, install-smoke]
-    if: ${{ failure() && github.event_name == 'schedule' }}
+    if: ${{ github.event_name == 'schedule' && (failure() || contains(needs.*.result, 'cancelled')) }}
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:

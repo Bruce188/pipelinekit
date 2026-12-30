@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -139,11 +140,12 @@ def jobs():
     return {parts[i]: parts[i + 1] for i in range(1, len(parts), 2)}
 
 
-def evaluate(expression, **contexts):
+def evaluate(expression, *, results=(), **contexts):
     """The value of one `${{ }}` expression with these contexts.
 
     Knows what the workflow uses: names, strings, ==, !=, &&, ||, ! and
-    startsWith. A missing name is empty, as in Actions.
+    startsWith, failure and contains on needs.*.result. A missing name is
+    empty, as in Actions.
     """
 
     def name(match):
@@ -157,8 +159,13 @@ def evaluate(expression, **contexts):
     code = re.sub(r"!(?!=)", " not ", expression.strip())
     code = code.replace("&&", " and ").replace("||", " or ")
     code = re.sub(r"('[^']*')|\b(?:github|vars)(?:\.\w+)+", name, code)
-    starts = {"startsWith": lambda text, lead: text.startswith(lead)}
-    return eval(code, {"__builtins__": {}, **starts})
+    code = code.replace("needs.*.result", "results")
+    functions = {
+        "startsWith": lambda text, lead: text.startswith(lead),
+        "failure": lambda: "failure" in results,
+        "contains": lambda values, value: value in values,
+    }
+    return eval(code, {"__builtins__": {}, "results": results, **functions})
 
 
 def runners(github, **variables):
@@ -292,8 +299,21 @@ def test_every_job_is_there_from_the_start_and_counts():
     assert "continue-on-error" not in "".join(found.values())
     needs = re.search(r"^    needs: \[(.*)\]$", found["report"], re.M).group(1)
     assert sorted(needs.split(", ")) == sorted(set(found) - {"report"})
-    assert "failure() && github.event_name == 'schedule'" in found["report"]
+    # Without a status function Actions adds an implicit success() check.
+    assert re.search(r"^    if: .*\bfailure\(\)", found["report"], re.M)
     assert "issues: write" in found["report"]
+
+
+@pytest.mark.parametrize("github", OURS, ids=lambda g: g["event_name"])
+def test_report_runs_only_for_failed_or_cancelled_scheduled_jobs(github):
+    found = jobs()
+    condition = re.search(r"^    if: \$\{\{ (.*) \}\}$", found["report"], re.M).group(1)
+    outcomes = ("success", "failure", "cancelled", "skipped")
+    for results in product(outcomes, repeat=len(found) - 1):
+        expected = github["event_name"] == "schedule" and any(
+            result in ("failure", "cancelled") for result in results
+        )
+        assert evaluate(condition, github=github, results=results) is expected, results
 
 
 def test_a_run_takes_two_macos_jobs_at_most():
