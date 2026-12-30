@@ -67,17 +67,9 @@ CAT_BODY = re.compile(
 
 def check(args: list[str], cwd: str, Block: type) -> None:  # noqa: N803
     """Check only the gh commands that create issues or create or edit PRs."""
-    from mergeguard import command_words
     from shellwords import runtime
 
-    words = command_words(args)
-    if [word for _, word in words] not in (
-        ["pr", "create"],
-        ["pr", "edit"],
-        ["issue", "create"],
-    ):
-        return
-    rest = iter(args[words[-1][0] + 1 :])
+    rest = iter(args)
     for arg in rest:
         if arg == "--":
             break

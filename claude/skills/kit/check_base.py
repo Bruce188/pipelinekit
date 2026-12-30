@@ -31,7 +31,10 @@ HOOKS = (
 HELPERS = (
     "kitlog.py",
     "filesize.py",
+    "mergecheck.py",
     "shellwords.py",
+    "shellrun.py",
+    "gitconfigguard.py",
     "waitloop.py",
     "openwork.py",
     "pr_merge_guard.py",
@@ -40,6 +43,13 @@ HELPERS = (
     "ghguard.py",
     "prattribution.py",
     "mergeguard.py",
+)
+# mergeguard.py imports ghguard.py, so both files stop the same commands.
+NO_MERGE_CHECK = (
+    "bash-guard.py cannot check for a merge, so it refuses every gh, curl and "
+    "wget command, code fed to a shell or read from <(...), any line with "
+    '"gh" or "merge" in it (git merge), and python3, perl, ruby and node in a '
+    "line with a pipe, a variable or a wildcard"
 )
 HELPER_LOSS = {
     "kitlog.py": "the hooks still decide, but nothing is recorded",
@@ -51,7 +61,19 @@ HELPER_LOSS = {
         "pre-commit and pre-merge-commit let commits and merges through "
         "without the file size limit"
     ),
+    "mergecheck.py": (
+        "a merge into a repository with gitleaks rules of its own is refused, and "
+        "so is one that brings in a listed path the base branch has"
+    ),
     "shellwords.py": (
+        "bash-guard.py cannot start, so the commands it checks are refused, "
+        "and commits and merges are not checked against the never-stage list"
+    ),
+    "shellrun.py": (
+        "bash-guard.py cannot start, so the commands it checks are refused, "
+        "and commits and merges are not checked against the never-stage list"
+    ),
+    "gitconfigguard.py": (
         "bash-guard.py cannot start, so the commands it checks are refused, "
         "and commits and merges are not checked against the never-stage list"
     ),
@@ -61,18 +83,10 @@ HELPER_LOSS = {
     ),
     "outgoing.py": "pre-push cannot check outgoing commits and refuses pushes",
     "dockerguard.py": "bash-guard.py refuses every docker and podman command",
-    "ghguard.py": "bash-guard.py refuses every gh command, as it cannot check one",
     "prattribution.py": "bash-guard.py cannot check gh commands for attribution",
-    "mergeguard.py": (
-        "bash-guard.py refuses every gh, curl and wget command, as it cannot "
-        "check one for a merge"
-    ),
+    "ghguard.py": NO_MERGE_CHECK,
+    "mergeguard.py": NO_MERGE_CHECK,
 }
-HELPERS += ("gitconfigguard.py",)
-HELPER_LOSS["gitconfigguard.py"] = (
-    "bash-guard.py refuses git config, git commands with global options "
-    "and commands that may be git aliases"
-)
 GIT_HOOKS = ("commit-msg", "pre-commit", "pre-merge-commit", "pre-push")
 # Used when there is no manifest; a test keeps it equal to claude/skills/.
 KIT_SKILLS = (
@@ -442,21 +456,16 @@ def as_list(value: object) -> list:
 # uses for the event log (a test holds that): user:password@, also with a
 # slash in the password, a user in front of the host, a query string or a
 # fragment, also written as %3F or %23, and path parameters after a ;.
-URL_SECRETS = (
-    (re.compile(r"[^\s/@:'\"]+:[^/]{0,400}@"), ""),
-    (re.compile(r"//[^\s/@:'\"]*:.{0,400}@"), "//"),
-    (re.compile(r"//[^/]{0,400}@"), "//"),
-    (re.compile(r"(?<=[^\s'\"])(?:[?#]|%3[Ff]|%23)[^\s'\"]*"), ""),
-    (re.compile(r"(/[^\s'\";]*);[^\s'\"]+"), r"\1"),
-)
-
-
 def without_credentials(url: str) -> str:
-    """A remote URL without what it can carry as a secret; scheme, host and
-    path stay."""
-    for pattern, replacement in URL_SECRETS:
-        url = pattern.sub(replacement, url)
-    return url
+    """The manifest holds one remote, so the last @ ends any credentials."""
+    before, at, host = url.rpartition("@")
+    if at:
+        scheme = re.match(r"(?:[a-zA-Z][\w+.-]*://?|//)", before)
+        if scheme:
+            url = scheme[0] + host
+        elif ":" in before:
+            url = host
+    return re.split(r"[?#&;]|%(?:25)?(?:3[BbFf]|23|26)", url, maxsplit=1)[0]
 
 
 def shown_path(value: object) -> str:
