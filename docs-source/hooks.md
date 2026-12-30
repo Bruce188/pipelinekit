@@ -202,7 +202,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `gh.protection-write` | `bash-guard` | block | `gh api`, curl or wget that changes or removes classic branch protection (`branches/<branch>/protection` and below), or a GraphQL branch protection rule mutation |
 | `gh.pr-merge` | `bash-guard` | block | A pull request merge outside `ship.py merge`: an unreadable command can trigger `parse.unparsable`. See [merges and GitHub writes](#merges-and-github-writes). A push that would merge one is `pre-push.pr-merged-by-push` |
 | `fetch.pr-merge` | `bash-guard` | block | curl or wget sent to the same merge endpoints, or with the same mutations. An unreadable GitHub request can trigger `parse.unparsable` |
-| `wait.poll-loop` | `bash-guard` | warn | A waiting loop: a `while`/`until` loop that sleeps, spins idle on a command or breaks out of `while true`/`until false`, or a `for` loop that sleeps and breaks. The command runs |
+| `wait.poll-loop` | `bash-guard` | warn | A waiting loop: a `while`/`until` loop that sleeps, spins idle on a command or breaks out of `while true`/`until false`, or a `for` loop that sleeps and breaks. A simple while loop ending in an unconditional `break` runs once and gets no warning. The command runs |
 | `bare-repo.marker` | `block-bare-repo-markers` | block | A file that would complete a bare git repository |
 | `loop.report` | `block-bare-repo-markers` | block | A judge loop stop report written before the loop passes its checks or missing a follow-up issue number |
 | `input.invalid` | `bash-guard`, `block-bare-repo-markers` | error | The hook got input it could not read |

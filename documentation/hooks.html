@@ -1037,7 +1037,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>wait.poll-loop</code></td>
 <td><code>bash-guard</code></td>
 <td>warn</td>
-<td>A waiting loop: a <code>while</code>/<code>until</code> loop that sleeps, spins idle on a command or breaks out of <code>while true</code>/<code>until false</code>, or a <code>for</code> loop that sleeps and breaks. The command runs</td>
+<td>A waiting loop: a <code>while</code>/<code>until</code> loop that sleeps, spins idle on a command or breaks out of <code>while true</code>/<code>until false</code>, or a <code>for</code> loop that sleeps and breaks. A simple while loop ending in an unconditional <code>break</code> runs once and gets no warning. The command runs</td>
 </tr>
 <tr>
 <td><code>bare-repo.marker</code></td>
