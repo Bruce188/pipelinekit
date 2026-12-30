@@ -52,7 +52,8 @@
 - `bash-guard.py` refuses a pull request merge typed into the Bash tool
   (`gh.pr-merge`, `fetch.pr-merge`): `gh pr merge` in any form, the merge API
   through `gh api`, curl or wget, merging gh aliases, and the same fed to a
-  shell or interpreter. A pull request merges only through `ship.py merge`.
+  shell or interpreter. A pull request merges only through `ship.py merge`,
+  whose number must be that of the checked-out branch's pull request.
   The check is in `mergeguard.py`.
 - `/kit protect` adds a GitHub ruleset to the default branch after asking;
   `/kit` warns when nothing refuses force pushes to it or its deletion.

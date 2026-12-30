@@ -9,7 +9,9 @@ does not run for those. These tests run the hook as the template wires it.
 import json
 import os
 import shutil
+import statistics
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -150,6 +152,17 @@ def test_one_entry_runs_every_group_on_every_bash_command():
     assert entry["command"].endswith("/bash-guard.py")
     assert "if" not in entry and entry["args"] == []
     assert entry["onFailure"] == "block"
+
+
+@pytest.mark.parametrize("cmd", ["ls", "ls | wc -l"])
+def test_the_hook_answers_well_within_its_stated_time(cmd, tmp_path):
+    """hooks.md states this limit; it is wide, as CI machines are slow."""
+    times = []
+    for _ in range(5):
+        start = time.perf_counter()
+        assert run(cmd, tmp_path) == []
+        times.append(time.perf_counter() - start)
+    assert statistics.median(times) < 2, times
 
 
 @pytest.mark.parametrize("form", WRAPPED)

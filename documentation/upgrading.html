@@ -859,9 +859,15 @@ skills and scripts that Claude runs: one that merges with <code>gh pr merge</cod
 blocked afterwards. Switch it to
 <code>python3 ~/.claude/skills/ship/ship.py merge &lt;pr&gt;</code>, which runs the merge checks
 and then merges. The number must be the pull request of the checked-out branch;
-it can be left out. Merges made in a terminal or by CI are not affected. <code>ALLOW_PR_MERGE_PUSH=1</code>, which lets
-<code>pre-push</code> pass a push that merges a pull request, is now refused in a command
-Claude runs, like <code>ALLOW_MAIN_PUSH</code>.</p>
+it can be left out. Merges made in a terminal or by CI are not affected.
+<code>ALLOW_PR_MERGE_PUSH=1</code>, which lets <code>pre-push</code> pass a push that merges a pull
+request, is now refused in a command Claude runs, like <code>ALLOW_MAIN_PUSH</code>.
+<a href="hooks.html#merges-and-github-writes">Merges and GitHub writes</a> lists every
+form that is refused.</p>
+<p><code>/kit</code> now warns when the default branch of a GitHub repository you administer
+takes a force push or a deletion. <code>/kit protect</code> adds a
+<a href="installation.html#protect-the-default-branch-on-github">ruleset</a> after asking.
+<code>PIPELINEKIT_PROTECT_CHECK=0</code> in the environment turns the check off.</p>
 <h2 id="new-merge-gates">New merge gates</h2>
 <p><code>ship.py merge</code> checks more gates. A pull request that was open before
 the update can fail them once:</p>
@@ -931,9 +937,42 @@ cannot see what git would run or which config git would read:</p>
 <td><code>git.config-indirect</code></td>
 <td><code>git fetch &amp;&amp; git status</code></td>
 </tr>
+<tr>
+<td><code>git push --force-with-lease origin feat/x</code></td>
+<td><code>git.force-push</code></td>
+<td>asks first; merge the base in and push without force</td>
+</tr>
+<tr>
+<td><code>gh api -X PATCH repos/o/r/git/refs/heads/x ...</code></td>
+<td><code>gh.refs-write</code></td>
+<td><code>git push origin x</code></td>
+</tr>
+<tr>
+<td><code>gh repo sync --force</code></td>
+<td><code>gh.refs-write</code></td>
+<td><code>gh repo sync</code>, or a merge and a push</td>
+</tr>
+<tr>
+<td><code>gh api -X POST repos/o/r/rulesets ...</code></td>
+<td><code>gh.ruleset-write</code></td>
+<td><code>/kit protect</code>, or your own terminal</td>
+</tr>
+<tr>
+<td><code>gh api -X PUT repos/o/r/branches/main/protection ...</code></td>
+<td><code>gh.protection-write</code></td>
+<td>your own terminal</td>
+</tr>
+<tr>
+<td><code>gh api $ENDPOINT</code></td>
+<td><code>parse.unparsable</code></td>
+<td><code>gh api "$ENDPOINT"</code></td>
+</tr>
 </tbody>
 </table>
-<p>The first one holds for every command name, and for every argument of <code>commit</code>,
+<p>Every force push now asks, also one with a lease and one to your own feature
+branch. A run without anyone to answer stops there, so take force pushes out of
+its instructions.</p>
+<p>The first row holds for every command name, and for every argument of <code>commit</code>,
 <code>push</code>, <code>merge</code> and the like, that is known only at run time. A command name
 passes when the line itself shows what it is, such as <code>$HOME/bin/tool</code> or a
 variable set once on the line. The message after <code>-m</code> may still come from a

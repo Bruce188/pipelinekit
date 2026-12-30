@@ -220,9 +220,16 @@ skills and scripts that Claude runs: one that merges with `gh pr merge` is
 blocked afterwards. Switch it to
 `python3 ~/.claude/skills/ship/ship.py merge <pr>`, which runs the merge checks
 and then merges. The number must be the pull request of the checked-out branch;
-it can be left out. Merges made in a terminal or by CI are not affected. `ALLOW_PR_MERGE_PUSH=1`, which lets
-`pre-push` pass a push that merges a pull request, is now refused in a command
-Claude runs, like `ALLOW_MAIN_PUSH`.
+it can be left out. Merges made in a terminal or by CI are not affected.
+`ALLOW_PR_MERGE_PUSH=1`, which lets `pre-push` pass a push that merges a pull
+request, is now refused in a command Claude runs, like `ALLOW_MAIN_PUSH`.
+[Merges and GitHub writes](hooks.html#merges-and-github-writes) lists every
+form that is refused.
+
+`/kit` now warns when the default branch of a GitHub repository you administer
+takes a force push or a deletion. `/kit protect` adds a
+[ruleset](installation.html#protect-the-default-branch-on-github) after asking.
+`PIPELINEKIT_PROTECT_CHECK=0` in the environment turns the check off.
 
 ## New merge gates
 
@@ -275,8 +282,18 @@ cannot see what git would run or which config git would read:
 | `sudo git pull` | `git.config-environment` | `git pull` |
 | `HOME=/tmp/h git status` | `git.config-environment` | `git status` |
 | `git config alias.up '!git fetch && git status'` | `git.config-indirect` | `git fetch && git status` |
+| `git push --force-with-lease origin feat/x` | `git.force-push` | asks first; merge the base in and push without force |
+| `gh api -X PATCH repos/o/r/git/refs/heads/x ...` | `gh.refs-write` | `git push origin x` |
+| `gh repo sync --force` | `gh.refs-write` | `gh repo sync`, or a merge and a push |
+| `gh api -X POST repos/o/r/rulesets ...` | `gh.ruleset-write` | `/kit protect`, or your own terminal |
+| `gh api -X PUT repos/o/r/branches/main/protection ...` | `gh.protection-write` | your own terminal |
+| `gh api $ENDPOINT` | `parse.unparsable` | `gh api "$ENDPOINT"` |
 
-The first one holds for every command name, and for every argument of `commit`,
+Every force push now asks, also one with a lease and one to your own feature
+branch. A run without anyone to answer stops there, so take force pushes out of
+its instructions.
+
+The first row holds for every command name, and for every argument of `commit`,
 `push`, `merge` and the like, that is known only at run time. A command name
 passes when the line itself shows what it is, such as `$HOME/bin/tool` or a
 variable set once on the line. The message after `-m` may still come from a

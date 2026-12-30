@@ -13,13 +13,15 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 | Piece | Where | What it does |
 |------|-------|--------------|
 | `permissions.deny` | settings | Claude can't read or edit `.env*` (not `.env.example`), keys, `~/.ssh`, `~/.aws`, `~/.kube/config`, `~/.config/gh/hosts.yml`, credentials files, and serena's `serena_repl` tool, which runs Python outside `bash-guard.py` and the sandbox. Holds in bypass mode |
-| `permissions.ask` | settings | Prompts before editing Claude settings/hooks (in the kit's `CLAUDE_HOME`) or `~/.gitconfig`, and before `reset --hard`, `clean -f`, force push, `branch -D`, `checkout/restore .`, `gh pr merge --admin`. Prompts in bypass mode too |
+| `permissions.ask` | settings | Prompts before editing Claude settings/hooks (in the kit's `CLAUDE_HOME`) or `~/.gitconfig`, and before `reset --hard`, `clean -f`, force push, `branch -D`, `checkout/restore .`. Prompts in bypass mode too. `gh pr merge --admin` is on the list as well, but `bash-guard.py` refuses it first |
 | `bash-guard.py` | PreToolUse `Bash`, one entry for every command | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify` or a prefix git takes of it, `core.hooksPath`, a git alias, include or config value that hides one, `HOME` or `GIT_CONFIG_*` changed for git), commits made without `git commit`, staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, `curl \| sh`, and `gh api` writes to branch refs, rulesets and branch protection (checked by `ghguard.py`, which `mergeguard.py` loads as well), and a pull request merged other than through `ship.py merge`: `gh pr merge` in any form, or the merge API through `gh api`, curl or wget (checked by `mergeguard.py`). Asks before a force push to any branch, `docker --privileged` and DROP/TRUNCATE. Warns on waiting loops |
 | `block-bare-repo-markers.py` | PreToolUse `Edit\|Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down. Checks judge loop stop reports for missing follow-up issues |
 | `post-edit-format.py` | PostToolUse `Edit\|Write` | Runs the project's own prettier on ts/tsx/js/jsx/json/yaml/yml: `node_modules/.bin/prettier` beside the nearest `package.json` upward. Files under `node_modules`, `.git`, `dist` and `build` are left alone. Without a local prettier, or after 5 s, the file stays as written and nothing is printed; the 5 s limit is in the event log (`format.timeout`). Prettier is not run when another user owns it, the project folder, `node_modules` or `.bin`, or when one of those folders can be written by anyone; that is in the event log too ([`format.untrusted`](#when-prettier-is-not-trusted)) |
 | `session-check.py` | SessionStart `startup`, `resume` | On startup, a quick self-check: silent when healthy, else a line naming `/kit`. Also the [`/garden` reminder](skills.html#gardening-a-project). When something waits in the checkout, one more line counts the judge loops that stopped for you, the loops on hold (kept waiting for their judges or a usage reset, `loop.py wait`), the items waiting for your answer (open `owner:` items, unanswered `Q:` lines in `questions.md`) and the branches whose last ship round failed (`openwork.py`); a count that runs out of time says what it found so far and that more may wait; `PIPELINEKIT_OPEN_WORK=0` turns that line off. On resume, a note to Claude on finished [side sessions](sessions.html). Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches it all off |
 
 `bash-guard.py` has a single entry without an `if` pattern. Claude Code matches a pattern such as `Bash(git *)` only against the commands it can read itself, so it misses one inside `bash -c`, `sh -c`, `eval` or `find -exec`, or a program named by its path. The hook reads the whole command and runs every group of rules on it, so a command gets one answer and at most one line in the event log. A command that names nothing the rules are about, such as `ls`, passes before it is parsed. An installation from before this change had 13 entries, all with an `if`; the next run of the installer replaces them with this one.
+
+The hook adds its own time to every Bash command. Measured on a busy 20-core Linux machine, where starting Python alone took 0.04 seconds: about 0.1 seconds for a command that passes before it is parsed (`ls`), and 0.2 to 0.25 for one that is read in full (`ls | wc -l`, `git status`, `gh pr view 5`). Up to 0.07 of that goes into compiling the guard's files, as it keeps no compiled copy: such a copy would be a file that changes what the guard does and that no check looks at. A test holds the median under 2 seconds.
 
 A command name known only at run time, such as `$X`, is refused, unless the line itself shows what it is: `$HOME/bin/tool`, or a variable the line sets once to a plain word (`PY=.venv/bin/python; $PY x.py`), when the line names no program the rules are about.
 
@@ -46,7 +48,7 @@ For a checkout that several accounts share, take the write permission for everyo
 
 ### What bash-guard.py checks
 
-`bash-guard.py` reads the command line, not what the programs on it do. On that line it also checks:
+`bash-guard.py` reads the command line, not what the programs on it do. A command it cannot parse is refused: unbalanced quotes, a NUL character, an unpaired surrogate, or more than 100 levels of nesting. On the line it also checks:
 
 - the text of `bash -c`, `rbash -c`, `eval` and `trap`, and the code the line writes to a shell's stdin (a here-document, a here-string, `echo` or `printf` piped into it)
 - a shell alias (`alias` or `BASH_ALIASES[name]=`) and a git alias, including a chain where a trailing space or tab in a shell alias makes Bash expand the next word. The guard follows directory changes, `-C`, `--git-dir` and `GIT_DIR` to look up git aliases. When the repository is unknown, it accepts git commands, installed `git-<name>` programs and aliases it can resolve and check
@@ -69,6 +71,35 @@ A part of a command that decides what git does must be written out. A command na
 | `$GIT status` | `git status` |
 
 The value of an option such as `-m` may come from a variable, when it is one word: put it in quotes. That does not go for a value that names a command, a remote or a pathspec file. `"$@"` and `"${A[@]}"` can be more words, so the guard checks a list set on the same line and refuses any other.
+
+### Merges and GitHub writes
+
+A pull request merges only through `ship.py merge`, which runs the [merge checks](shipping.html) first. The guard refuses every other way typed into the Bash tool (`gh.pr-merge`, and `fetch.pr-merge` for curl and wget):
+
+- `gh pr merge` in any form, `--auto` and `--admin` included. Only `gh pr merge --help` and `gh pr merge -h` pass
+- a `gh api` call to `pulls/<n>/merge`, also a GET, or a write to `merges`
+- the GraphQL mutations `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` and `mergeBranch`
+- a gh alias that merges or leaves its subcommand open (`pr`, `api $1`), whether the command sets it or gh's `config.yml` holds it
+- any of these in code a shell or interpreter gets from stdin, `<(...)`, `-c` or `-e`, in a command git runs, in a shell alias, in awk or sed code that runs commands, after a wrapper the guard does not know (`uv run gh ...`), or in a file the same command writes and then runs
+
+To see whether a pull request is merged:
+
+```bash
+gh api repos/OWNER/REPO/pulls/NUMBER --jq .merged
+```
+
+Some calls to GitHub are refused as `parse.unparsable`, because the part that decides whether they write is known only at run time:
+
+- an unquoted variable as an argument of `gh api` (`gh api $E`), as it can expand to options. A quoted endpoint of a read passes (`gh api "$E"`)
+- a write whose endpoint or method is a variable, and a GraphQL query from a file or a variable. A query written out may take its variables from the command line (`-F number="$N"`)
+- a curl or wget call to GitHub's API with options from a variable (`curl $OPTS ...`), or a write to a URL from one. A read with a variable in the path passes
+- a gh command word with a wildcard, or one that `xargs` fills in
+- code fed to a shell that is made at run time, such as `base64 -d` piped into `bash`
+- `gh alias import`, and a gh command the guard does not know after `GH_CONFIG_DIR` or `XDG_CONFIG_HOME` changed on the line, as either can bring in an alias
+
+Writes past the git hooks are refused too: `gh.refs-write`, `gh.ruleset-write` and `gh.protection-write` in the [list of rules](#rule-ids-and-the-event-log).
+
+A merge through a tool that is not Bash, such as one of a GitHub MCP server, is not checked ([#591](https://github.com/bruce188-labs/pipelinekit/issues/591)).
 
 ### What it does not see
 
@@ -133,7 +164,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 
 | Rule id | Hook | Kind | When |
 |---------|------|------|------|
-| `parse.unparsable` | `bash-guard` | block | The command could not be parsed (unbalanced quotes, a NUL character, an unpaired surrogate, more than 100 levels of nesting), or it leaves open until run time [what the guard must read](#what-bash-guard-py-checks), or it holds a `gh api` call the `gh` group cannot read in full (a flag before `api`, a write whose endpoint or method is known only at run time, a GraphQL query known only at run time, words `xargs` adds); for the merge rule, code fed to a shell that is made at run time (a printf format, `$(...)`, `base64 -d`, an unquoted heredoc with `$`), a gh command word with a glob or one `xargs` fills in, `gh alias import`, a write to gh's `config.yml` other than through `gh alias set`, and a curl or wget call to GitHub's API whose URL or body is known only at run time |
+| `parse.unparsable` | `bash-guard` | block | The command cannot be parsed, or a part the guard must read is known only at run time. The cases: [commands and git](#what-bash-guard-py-checks), [merges and GitHub writes](#merges-and-github-writes) |
 | `git.no-verify` | `bash-guard` | block | `--no-verify` or a prefix git takes of it (`--no-ver`), or `git commit -n`, also inside a git alias |
 | `git.hookspath-option` | `bash-guard` | block | `git -c core.hooksPath=...` |
 | `git.config-hookspath` | `bash-guard` | block | Changing `core.hooksPath`, also through a `GIT_CONFIG_*` variable, a git alias or by removing the `core` section |
@@ -162,7 +193,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `gh.refs-write` | `bash-guard` | block | `gh api` that creates, moves or deletes a git ref (`git/refs` also written `git%2Frefs` or `git//refs`, as for the paths of the three rows below, with `-X`/`--method` PATCH, PUT, POST or DELETE, or fields that make it a POST), or a GraphQL `createRef`, `updateRef(s)` or `deleteRef` mutation: a branch moved past the git hooks and the push rules |
 | `gh.ruleset-write` | `bash-guard` | block | `gh api` that creates, changes or deletes a ruleset (`rulesets`, of a repository or an organization), or a GraphQL ruleset mutation |
 | `gh.protection-write` | `bash-guard` | block | `gh api` that changes or removes classic branch protection (`branches/<branch>/protection` and below), or a GraphQL branch protection rule mutation |
-| `gh.pr-merge` | `bash-guard` | block | `gh pr merge` in any form, `--auto` and `--admin` included (only `gh pr merge --help` and `gh pr merge -h`, with nothing else, pass); any `gh api` call to `pulls/<n>/merge`, including GET, or a write to `merges`; a GraphQL `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` or `mergeBranch` mutation; a gh alias that merges or leaves its subcommand open (`pr`, `api $1`), set now or read from gh's `config.yml`; any of these in code a shell or interpreter reads from stdin, `/dev/stdin`, `/dev/fd/N` or `<(...)` or is given with `-c` or `-e`, in text git runs (`-c` values, `git config`, `rebase --exec`, `bisect run`, `submodule foreach`, `GIT_EDITOR`), in a shell alias, in awk or sed code that runs commands, after a wrapper the guard does not know (`uv run gh ...`), or in a file the same command writes and then runs. `gh alias import` is refused as `parse.unparsable`. To check merge status, use `gh api repos/<o>/<r>/pulls/<n> --jq .merged`. A pull request merges only through `ship.py merge`, which runs the merge checks first; a push that would merge one is `pre-push.pr-merged-by-push` |
+| `gh.pr-merge` | `bash-guard` | block | A pull request merge outside `ship.py merge`: see [merges and GitHub writes](#merges-and-github-writes). A push that would merge one is `pre-push.pr-merged-by-push` |
 | `fetch.pr-merge` | `bash-guard` | block | curl or wget sent to the same merge endpoints, or with the same mutations |
 | `wait.poll-loop` | `bash-guard` | warn | A waiting loop: a `while`/`until` loop that sleeps, spins idle on a command or breaks out of `while true`/`until false`, or a `for` loop that sleeps and breaks. The command runs |
 | `bare-repo.marker` | `block-bare-repo-markers` | block | A file that would complete a bare git repository |
