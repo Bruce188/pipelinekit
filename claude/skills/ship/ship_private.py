@@ -548,9 +548,10 @@ def likely(match):
     return all(c in " \xa0%&#;:'\\" or in_a_name(f"{ord(c):x}") for c in char)
 
 
-def cut_codes(lines, rows, masked, meant=None):
-    """The numbers of the lines that only together hold a code that starts in one
-    of `rows`. Empty lines contribute no characters but keep their indices."""
+def cut_codes(lines, rows, meant=None):
+    """(the numbers of the lines that only together hold a code that starts in one
+    of `rows`, whether it counts before the names are masked too). Empty lines
+    contribute no characters but keep their indices."""
     text, starts = "".join(lines), [0, *accumulate(map(len, lines))]
     for i in rows:
         tail = OPEN_END.search(lines[i])
@@ -560,11 +561,11 @@ def cut_codes(lines, rows, masked, meant=None):
         while at < end:
             m = CODED.match(text, at)
             at = m.end() if m else at + 1
-            if m and at > end and coded(m, masked) and (not meant or meant(m)):
-                yield from range(i, bisect_left(starts, at))
+            if m and at > end and coded(m, True) and (not meant or meant(m)):
+                yield range(i, bisect_left(starts, at)), coded(m, False)
 
 
-def split_codes(text, masked=True, hider=None):
+def split_codes(text, masked=True, hider=None, runs=None):
     """(the lines, the line breaks, {index: reason} of the lines not to send).
 
     With a `hider` the separators of a normal Windows path are no codes, unless
@@ -584,7 +585,7 @@ def split_codes(text, masked=True, hider=None):
             literal = [seen_line(line, WITHOUT_PROMPTS) for line in lines]
             if literal != seen and literal != lines:
                 views.append("".join(map("".join, zip(literal, [*breaks, ""]))))
-    paths, cut = {}, set()
+    paths, cut, found = {}, set(), []
     for view in views:
         rows = parts if view is text else BREAK.split(view)
         starts = [0, *accumulate(map(len, rows))][::2]
@@ -614,19 +615,28 @@ def split_codes(text, masked=True, hider=None):
             bad.update(dict.fromkeys(paths[key], "a coded character"))
     if cut:
         cut = sorted(cut)
-        found = [*cut_codes(lines, cut, masked)]
-        found += cut_codes(inner(seen), cut, masked, likely)
+        found += cut_codes(lines, cut)
+        found += cut_codes(inner(seen), cut, likely)
         if literal or PROMPT.search(views[-1]):
-            found += cut_codes(
-                inner(literal or seen, WITHOUT_PROMPTS), cut, masked, likely
-            )
-        bad.update(dict.fromkeys(found, "a coded character"))
+            found += cut_codes(inner(literal or seen, WITHOUT_PROMPTS), cut, likely)
+        for rows, always in found:
+            if masked or always:
+                bad.update(dict.fromkeys(rows, "a coded character"))
     marks = "".join(c for c in set(text) if unicodedata.combining(c))
     if marks:
         starts = [0, *accumulate(map(len, parts))][::2]
         for m in re.finditer(f"(?<![{marks}])[{marks}]{{{MARKS + 1},}}", text):
             i = bisect_right(starts, m.start()) - 1
             bad.setdefault(i, "too many combining marks")
+            if runs is not None:
+                runs.append((*m.span(), " " * len(m[0])))
+    # A letter code cut over a line left out now could not be found later. Both
+    # ways, as one can lead to the next.
+    found.sort(key=lambda code: code[0].start)
+    for rows, _ in [*found, *reversed(found)] if bad else ():
+        if any(i in bad for i in rows):
+            for i in rows:
+                bad.setdefault(i, "a coded character")
     return lines, breaks, bad
 
 
@@ -908,7 +918,7 @@ class Hider:
 
     def hide(self, text, names=True, field="text"):
         """`text` without its coded lines, and with a mark for each private one."""
-        text = self.without_codes(text, field, masked=False)
+        text = self.without_codes(text, field, masked=False, names=names)
         # One mark can expose another match.
         for _ in range(4):
             before = text
@@ -921,24 +931,72 @@ class Hider:
         )
         return withheld(text)
 
-    def without_codes(self, text, field, masked):
-        lines, breaks, bad = split_codes(text, masked, self)
+    def without_codes(self, text, field, masked, names=True):
+        runs = [] if self.spaced and not masked else None
+        lines, breaks, bad = split_codes(text, masked, self, runs)
         if not bad:
             return text
+        if runs is not None and len(bad) < len(lines):
+            # Never compose a long run of marks, even on an already coded line.
+            if runs:
+                text = rewrite(text, (), runs)[0]
+            self.mark_across(text, names, lines, breaks, bad)
         for i, reason in sorted(bad.items()):
             self.withheld.append((field, i + 1, reason))
             lines[i] = withheld(lines[i])
         return "".join(a + b for a, b in zip(lines, [*breaks, ""]))
+
+    def name_ranges(self, text, lines, starts, bad):
+        """The parts of a large text that a name over a line left out can be in."""
+        if len(text) < 65536 or re.search(r"\x1b[]PX^_]|[\x90\x98\x9d-\x9f]", text):
+            yield 0, len(text)  # a terminal string can hide whole lines
+            return
+        # A line with these keeps a word in every view: a short escape takes one
+        # letter, a prefix none. Each such line needs another space in the name.
+        word = re.compile("[a-z]{3}")
+        width = 1 + max(sum(map(str.isspace, n)) for n in self.variants)
+        bounds = [0] * width
+        bounds.extend(at for at, line in zip(starts, lines) if word.search(line))
+        bounds.extend([len(text)] * (width + 1))
+        start = stop = 0
+        for i in sorted(bad):
+            j = bisect_left(bounds, starts[i], width)
+            if bounds[j - width] > stop:
+                yield start, stop
+                start = bounds[j - width]
+            stop = bounds[j + width]
+        yield start, stop
+
+    def mark_across(self, text, names, lines, breaks, bad):
+        """Mark what stays of a name that goes on in a line left out."""
+        lengths = (len(line) + len(br) for line, br in zip(lines, breaks))
+        starts, pieces = [0, *accumulate(lengths)], {}
+        for at, end in self.name_ranges(text, lines, starts, bad):
+            for a, b, *mark in self.scan(text[at:end], names, across=True):
+                a, b = at + a, at + b
+                rows = range(bisect_right(starts, a) - 1, bisect_left(starts, b))
+                if any(i in bad for i in rows):
+                    for i in rows:
+                        part = max(0, a - starts[i]), min(len(lines[i]), b - starts[i])
+                        if i not in bad and part[0] < part[1]:
+                            pieces.setdefault(i, []).append((*part, *mark))
+        for i, found in pieces.items():
+            lines[i] = self.marked(lines[i], found)
 
     def once(self, text, names):
         text = FILE_URL.sub("", text)
         for root in self.roots:
             whole = r"\\?/" * root.startswith("/") + spelling(root.lstrip("/"))
             text = re.sub(rf"{whole}(?:\\*/(?=\S)|(?![\w.-]))", "./", text)
-        matches = sorted(self.scan(text, names), key=lambda x: (x[0], -x[1]))
+        matches = list(self.scan(text, names))
         # Reuse only a full scan with no matches, on exactly the same text.
         if names and not matches and len(text) >= 65536:
             self.checked_text = text
+        return self.marked(text, matches)
+
+    @staticmethod
+    def marked(text, matches):
+        matches.sort(key=lambda x: (x[0], -x[1]))
         out, end = [], 0
         for start, stop, mark, _ in matches:
             if start >= end:
@@ -946,8 +1004,8 @@ class Hider:
             end = max(stop, end)
         return "".join(out) + text[end:]
 
-    def scan(self, text, names=True):
-        """(start, end, mark, what) of each private piece, in any view of it."""
+    def scan(self, text, names=True, across=False):
+        """(start, end, mark, what) in any view. With across, only folded names."""
         possible = lru_cache(maxsize=4)(self.possible)
         seen = []
         views = dict([(text, ()), visible(text)])
@@ -955,14 +1013,20 @@ class Hider:
         # short escapes cannot create a method, removing colour codes can.
         routes = False
         for shown, layers in views.items():
-            if not routes and "\n" in shown and (len(views) > 1 or "\\" in shown):
+            if (
+                not across
+                and not routes
+                and "\n" in shown
+                and (len(views) > 1 or "\\" in shown)
+            ):
                 upper = shown.upper()
                 routes = any(method in upper for method in METHODS)
             for view in blanked(shown):
-                fresh, below = unseen(view, layers, seen, routes)
-                fresh = self.hyphens(fresh, possible)
-                for start, stop, mark, what in self.matches(fresh, names, possible):
-                    yield *place(below, start, stop), mark, what
+                if not across:
+                    fresh, below = unseen(view, layers, seen, routes)
+                    fresh = self.hyphens(fresh, possible)
+                    for start, stop, mark, what in self.matches(fresh, names, possible):
+                        yield *place(below, start, stop), mark, what
                 # Folding line breaks is safe for exact identifiers only, and
                 # only a name with a space in it can go over a line break.
                 if self.spaced:
