@@ -59,6 +59,13 @@ def test_the_users_own_env_is_not_reported(kit):
     assert "MINE" not in out and "own-value" not in out
 
 
+def test_a_manifest_cannot_request_other_env_values(kit):
+    set_env(kit, lambda e: e.update(MINE="own-value"))
+    edit_manifest(kit, lambda s: s["env"].update(MINE="unexpected"))
+    _, out = check(kit, "--quick")
+    assert "own-value" not in out
+
+
 def test_a_manifest_from_before_the_kit_set_env(kit):
     edit_manifest(kit, lambda s: s.pop("env"))
     set_env(kit, lambda e: e.pop(OPUS))

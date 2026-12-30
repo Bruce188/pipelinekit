@@ -488,6 +488,8 @@ def drift_env(c: Check, kit: dict) -> None:
     env = as_dict(c.settings.get("env"))
     same = 0
     for name, want in kit.items():
+        if name != "ANTHROPIC_DEFAULT_OPUS_MODEL":
+            continue  # A damaged manifest must not expose unrelated user settings.
         if env.get(name) == want:
             same += 1
             continue
