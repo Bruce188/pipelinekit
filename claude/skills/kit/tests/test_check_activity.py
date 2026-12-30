@@ -385,6 +385,7 @@ def test_unwired_session_check_is_reported(kit):
 
 
 def test_probe_catches_a_session_check_that_never_speaks(kit):
+    write_events(kit, ev("session-check.timeout", "error", "session-check"))
     replace_script(kit, "hooks/session-check.py", "#!/bin/sh\nexit 0\n")
     rc, out = check(kit)
     assert rc == 1
@@ -392,6 +393,23 @@ def test_probe_catches_a_session_check_that_never_speaks(kit):
         "[fail] session-check.py: an install with nothing in it gave 'silent', "
         "expected 'report'"
     ) in out
+
+
+@pytest.mark.parametrize("install", ["an install with nothing in it", "this install"])
+def test_probe_names_a_timeout_inside_session_check(kit, install):
+    # Expire the real hook's deadline immediately for just one of the probes.
+    hook = kit["home"] / "hooks" / "session-check.py"
+    op = "==" if install == "this install" else "!="
+    deadline = (
+        f'TIMEOUT = 0 if os.environ["CLAUDE_HOME"] {op} {str(kit["home"])!r} else 4'
+    )
+    hook.write_text(hook.read_text().replace("TIMEOUT = 4", deadline))
+    rc, out = check(kit, "--verbose", env={"PIPELINEKIT_LOG": "0"})
+    assert rc == 0, out
+    assert f"[warn] session-check.py: the quick check timed out for {install}" in out
+    assert "gave 'silent'" not in out
+    assert "session-check.py: 2 probes as expected" not in out
+    assert not state(kit).exists()
 
 
 def test_probe_catches_a_session_check_that_cries_wolf(kit):
