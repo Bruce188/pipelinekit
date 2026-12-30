@@ -1,5 +1,7 @@
 """Plan comparisons when starting another judge loop."""
 
+import os
+
 import pytest
 
 
@@ -20,3 +22,16 @@ def test_damaged_judged_copy_asks(sb, plan):
 def test_empty_or_unchanged_plan_asks(sb, plan, data):
     plan.write_bytes(data)
     assert sb.run("start", "plan", "--name", "p1").code == 3
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires named pipes")
+def test_unreadable_plan_does_not_wait_for_a_writer(sb, plan):
+    plan.unlink()
+    os.mkfifo(plan)
+    proc = sb.spawn("start", "plan", "--name", "p1")
+    try:
+        proc.communicate(timeout=5)
+        assert proc.returncode == 3
+    finally:
+        proc.kill()
+        proc.wait()

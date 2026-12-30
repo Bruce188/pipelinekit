@@ -305,12 +305,19 @@ def plan_lines(data):
     ]
 
 
+def plan_bytes(path):
+    """Skip special files such as pipes before opening a plan for comparison."""
+    if not stat.S_ISREG(path.lstat().st_mode):
+        return None
+    return read_plain(path, MAX_TEXT_FILE)
+
+
 def plan_change(loop, rnd):
     """A change beyond issue marks, only when both plans can be read."""
     folder = loop.path()
     try:
-        live = read_plain(folder / "plan.md", MAX_TEXT_FILE)
-        judged = read_plain(folder / f"plan.r{rnd['n']}.md", MAX_TEXT_FILE)
+        live = plan_bytes(folder / "plan.md")
+        judged = plan_bytes(folder / f"plan.r{rnd['n']}.md")
         if not judged or sha256(judged) != rnd["plan_sha256"]:
             return ""
         if live and (lines := plan_lines(live)) and lines != plan_lines(judged):
