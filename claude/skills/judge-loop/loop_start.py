@@ -945,10 +945,12 @@ def new_state(**fields):
     return st
 
 
-def input_size(ctx, kind, base_sha, plan):
+def input_size(ctx, kind, base_sha, plan, changed_plan):
     """(the bytes the judges read, assumed): the diff of a build and the plan it
-    follows; the plan of a plan loop is not written when the loop starts."""
+    follows, or the copied plan when restarting a plan loop."""
     if kind == "plan":
+        if changed_plan:
+            return len(changed_plan), False
         return PLAN_BYTES, True
     from loop_inputs import hunks_size
 
@@ -998,7 +1000,7 @@ def cmd_start(args):
             f"round {current_round(old)} of {old['budget']}). "
             "Next: loop.py status; loop.py accept or abandon ends it.",
         )
-    rejudge, earlier = rejudge_check(args, old, loop, base, base_ref)
+    rejudge, earlier, changed_plan = rejudge_check(args, old, loop, base, base_ref)
     if not 1 <= args.sweep_share <= 100:
         raise Exit(
             2,
@@ -1021,19 +1023,21 @@ def cmd_start(args):
     full_final = args.full_final or (line["value"] == "full" if line else off)
     if stack:
         budget = min(budget, loop_stack.STACK_BUDGET)
-    nbytes, assumed = input_size(ctx, kind, base_sha, plan)
+    nbytes, assumed = input_size(ctx, kind, base_sha, plan, changed_plan)
     fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, full_final)
     rounds, budget = budget, fit["cap"]
-    changed_plan = None
-    if kind == "plan" and rejudge and args.rejudge is None:
-        changed_plan = read_plain(loop.path("plan.md"), MAX_TEXT_FILE)
-        if not changed_plan:
-            raise Exit(
-                2,
-                f"Refused: cannot copy {loop.rel}/plan.md. Next: check the file "
-                "and run the same command again.",
-            )
     moved = move_aside(loop) if old else ""
+    if changed_plan:
+        try:
+            archived = plan_bytes(check_contained(ctx.root, f"{moved}/plan.md"))
+        except (OSError, Exit):
+            archived = None
+        if archived != changed_plan:
+            raise Exit(
+                3,
+                f"STOP: plan.md changed during start; {loop.put_back_words()}. "
+                "Next: check plan.md and run the same command again.",
+            )
     scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
     loop.st = new_state(
         scope=scope,
@@ -1058,6 +1062,8 @@ def cmd_start(args):
         sweep=loop_sweep.new_sweep(args.no_sweep, args.sweep_share),
         **({"stack": stack} if stack else {}),
     )
+    if kind == "plan" and moved:
+        loop.st["plan_archive"] = int(moved.rsplit(".", 1)[1])
     loop.mkdir()
     try:
         if plan:

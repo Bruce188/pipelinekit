@@ -5,7 +5,6 @@ decision to judge a loop again."""
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
-import os
 import re
 
 from loop_state import *
@@ -299,39 +298,49 @@ def plan_lines(data):
         return max(before, after, key=len) or " "
 
     return [
-        marks.sub(spacing, line).rstrip()
-        for line in data.decode().split("\n")
-        if line.strip()
+        content
+        for line in data.decode().replace("\r", "\n").split("\n")
+        if (content := marks.sub(spacing, line).rstrip())
     ]
 
 
-def plan_change(loop, n):
+def plan_bytes(path):
+    """Skip special files such as pipes before opening a plan for comparison."""
+    if not stat.S_ISREG(path.lstat().st_mode):
+        return None
+    return read_plain(path, MAX_TEXT_FILE)
+
+
+def plan_change(loop, rnd):
     """A change beyond issue marks, only when both plans can be read."""
     folder = loop.path()
     try:
-        live = read_plain(folder / "plan.md", MAX_TEXT_FILE)
-        judged = read_plain(folder / f"plan.r{n}.md", MAX_TEXT_FILE)
-        if live and judged and plan_lines(judged) != plan_lines(live):
-            return "plan.md changed since that result"
+        live = plan_bytes(folder / "plan.md")
+        judged = plan_bytes(folder / f"plan.r{rnd['n']}.md")
+        if not judged or sha256(judged) != rnd["plan_sha256"]:
+            return None
+        if live and (lines := plan_lines(live)) and lines != plan_lines(judged):
+            return live
     except (OSError, UnicodeDecodeError):
-        return ""
-    return ""
+        return None
+    return None
 
 
 def earlier_plan(loop):
     """The plan in the last folder filled by move_aside, if it can be copied."""
     if loop.kind != "plan":
         return ""
-    parent = loop.path().parent
-    i = 1
-    while os.path.lexists(parent / f"plan.{i}"):
-        i += 1
-    if i == 1:
+    index = loop.st.get("plan_archive")
+    if not is_type(index, int) or index < 1:
         return ""
-    rel = f"{loop.rel}.{i - 1}/plan.md"
+    rel = f"{loop.rel}.{index}/plan.md"
     try:
         path = check_contained(loop.ctx.root, rel)
-        if path.is_file() and read_plain(path, MAX_TEXT_FILE):
+        if (
+            path.is_file()
+            and (data := read_plain(path, MAX_TEXT_FILE))
+            and data.strip()
+        ):
             return rel
     except (OSError, Exit):
         pass
@@ -363,8 +372,8 @@ def earlier_result(old, kind, head, changed):
 
 
 def rejudge_check(args, old, loop, base, base_ref):
-    """(the user's decision or what changed, the earlier result), both ''
-    for a loop with no earlier result. Ask when the result still counts."""
+    """Return the decision or reason, the earlier result and the plan to copy.
+    Ask when the result still counts."""
     text = None
     if args.rejudge is not None:
         text = clean(args.rejudge).strip()
@@ -376,22 +385,24 @@ def rejudge_check(args, old, loop, base, base_ref):
             )
     if not old or old.get("outcome") not in JUDGE_RESULTS or not old.get("rounds"):
         if text is None:
-            return "", ""
+            return "", "", None
         raise Exit(
             2,
             "Refused: this loop has no earlier judge result. Next: the same command "
             "without --rejudge.",
         )
     kind = loop.kind
+    changed_plan = None
     if kind == "build":
         head = loop.ctx.head()
         reason = build_change(old, loop.ctx, head, base, base_ref)
     else:
         head = ""
-        reason = plan_change(loop, old["rounds"][-1]["n"])
+        changed_plan = None if text else plan_change(loop, old["rounds"][-1])
+        reason = "plan.md changed since that result" if changed_plan else ""
     earlier = earlier_result(old, kind, head, reason)
     if text or reason:
-        return text or reason, earlier
+        return text or reason, earlier, changed_plan
     raise Exit(
         3,
         f"STOP: this {kind} loop already has a judge result: {earlier}. Next: "
