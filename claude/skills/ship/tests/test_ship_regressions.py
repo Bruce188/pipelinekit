@@ -81,3 +81,11 @@ def test_unconfirmed_reference_suggests_plain_text(body, html):
     found, error = declarations(body, f"<p>{html}</p>", "o/r")
     assert found is None
     assert "plain text" in error and "Closes #N" in error
+
+
+def test_shipping_guide_distinguishes_follow_ups_from_partial_names():
+    from test_skill_text import SHIPPING
+
+    guide = SHIPPING.read_text(encoding="utf-8")
+    assert "A number written on a criterion line does not change" not in guide
+    assert "unique" in guide and "trailing follow-up" in guide
