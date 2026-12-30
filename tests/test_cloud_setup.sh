@@ -85,9 +85,11 @@ disk_error() {
   mkdir -p "$HOME/.local/state/pipelinekit"
   local device
   for device in /dev/null /dev/full; do
-    ln -sf "$device" "$HOME/.local/state/pipelinekit/cloud-setup.log"
+    printf '%s\n' '#!/bin/sh' "exec $(command -v tee) $device" >"$T/signals/tee"
+    chmod +x "$T/signals/tee"
     MODE=disk PATH="$T/signals:$PATH" run main
     failed "get the kit" 'No space left'
+    rm "$T/signals/tee"
   done
 }
 
@@ -287,6 +289,14 @@ git -C "$dest" tag mine
 run main
 failed "get the kit" 'local commits'
 [ "$(git -C "$dest" rev-parse HEAD)" = "$(git -C "$dest" rev-parse mine)" ] || fail "reset local branch"
+fresh
+
+# A log left as a link must never truncate another file.
+mkdir -p "$HOME/.local/state/pipelinekit"
+echo mine >"$T/notes"
+ln -s "$T/notes" "$HOME/.local/state/pipelinekit/cloud-setup.log"
+run nope
+[ "$(cat "$T/notes")" = mine ] || fail "truncated log link target"
 fresh
 
 disk_error

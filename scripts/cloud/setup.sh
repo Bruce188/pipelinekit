@@ -563,7 +563,7 @@ get_kit() {
 }
 
 main() {
-  local rc=0 commit option tool hooks error
+  local rc=0 commit option tool hooks error new_log
   trap finish EXIT
   trap 'exit 0' HUP INT TERM
 
@@ -588,7 +588,12 @@ main() {
   STEP="write the log"
   # Truncating a previous log can hide a full disk on the second run.
   disk_full && fail "No space left on device"
-  error="$({ : >"${LOG}"; } 2>&1)" || fail "${error}"
+  # Replace the directory entry without writing through an existing link.
+  new_log="$(mktemp "$LOG.XXXXXXXX" 2>&1)" || fail "$new_log"
+  error="$(mv -T -- "$new_log" "$LOG" 2>&1)" || {
+    rm -f -- "$new_log"
+    fail "$error"
+  }
   LOG_READY=1
 
   STEP="get the kit"
