@@ -299,9 +299,9 @@ def plan_lines(data):
         return max(before, after, key=len) or " "
 
     return [
-        marks.sub(spacing, line).rstrip()
-        for line in data.decode().split("\n")
-        if line.strip()
+        content
+        for line in data.decode().replace("\r", "\n").split("\n")
+        if (content := marks.sub(spacing, line).rstrip())
     ]
 
 
@@ -313,7 +313,7 @@ def plan_change(loop, rnd):
         judged = read_plain(folder / f"plan.r{rnd['n']}.md", MAX_TEXT_FILE)
         if not judged or sha256(judged) != rnd["plan_sha256"]:
             return ""
-        if live and plan_lines(judged) != plan_lines(live):
+        if live and (lines := plan_lines(live)) and lines != plan_lines(judged):
             return "plan.md changed since that result"
     except (OSError, UnicodeDecodeError):
         return ""
@@ -333,7 +333,11 @@ def earlier_plan(loop):
     rel = f"{loop.rel}.{i - 1}/plan.md"
     try:
         path = check_contained(loop.ctx.root, rel)
-        if path.is_file() and read_plain(path, MAX_TEXT_FILE):
+        if (
+            path.is_file()
+            and (data := read_plain(path, MAX_TEXT_FILE))
+            and data.strip()
+        ):
             return rel
     except (OSError, Exit):
         pass
