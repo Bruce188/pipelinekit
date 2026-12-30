@@ -155,7 +155,7 @@ def check_result(
         if not isinstance(data[name], list):
             raise NoScore(name, WRONG_TYPE)
         lists[name] = data[name]
-    if closed and "later" in data:
+    if (closed or about is not None) and "later" in data:
         if not isinstance(data["later"], list):
             raise NoScore("later", WRONG_TYPE)
         lists["later"] = data["later"]
@@ -303,7 +303,7 @@ def check_result(
         "risk": levels["risk"],
         "answers": answers,
     }
-    if closed:
+    if closed or later:
         out.update(later=later, given=given)
     if verdict:
         out["verdict"] = verdict
