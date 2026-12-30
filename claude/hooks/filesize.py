@@ -563,11 +563,8 @@ def read_sizes(names: list[str]) -> list[tuple[int, int] | None]:
     with cat_file("--batch", stdin=True) as p:
 
         def feed() -> None:  # in its own thread, so neither pipe can fill up
-            try:
+            with contextlib.suppress(OSError), p.stdin:
                 p.stdin.write(batch_input(names))
-                p.stdin.close()
-            except OSError:
-                pass
 
         writer = threading.Thread(target=feed, daemon=True)
         writer.start()

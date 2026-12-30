@@ -97,6 +97,29 @@ def test_a_cat_file_that_stops_early_lets_the_commit_through(
     ]
 
 
+@pytest.mark.parametrize("code, why", [(0, "git cat-file stopped early"), (128, DIED)])
+def test_a_broken_pipe_while_writing_keeps_the_cat_file_error(monkeypatch, code, why):
+    real = subprocess.Popen
+
+    def exit_before_write(_args, **kw):
+        p = real(["sh", "-c", f"echo 'fatal: bad object' >&2; exit {code}"], **kw)
+        p.wait(timeout=10)
+        write = p.stdin.write
+
+        def write_and_flush(data):
+            n = write(data)
+            p.stdin.flush()  # Hit the closed pipe during write, before close.
+            return n
+
+        p.stdin.write = write_and_flush
+        return p
+
+    monkeypatch.setattr(filesize.subprocess, "Popen", exit_before_write)
+    with pytest.raises(RuntimeError) as error:
+        filesize.read_sizes(["x"])
+    assert str(error.value) == why
+
+
 def test_a_buffered_batch_does_not_hide_an_early_exit(monkeypatch):
     buffered = threading.Event()
     resume = threading.Event()
