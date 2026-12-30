@@ -23,6 +23,7 @@ def next_text(loop):
         st["outcome"] == "spent"
         and st["pending"]
         and not st["pending"].get("replacing")
+        and not over_budget(st, saved_meta(loop))
     ):
         return usage_next(st) if waits_for_usage(st) else "loop.py brief."
     if st["outcome"] != "open":

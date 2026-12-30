@@ -352,7 +352,7 @@ def owner_waits(st, every=False):
     owner while there is one. With every, hold even untagged items when
     the base has added a category since the loop started."""
     kinds = owner_kinds(st["switches"])
-    if st.get("kind") == "plan" or st.get("outcome") == "accepted":
+    if st.get("kind") in ("plan", "job") or st.get("outcome") == "accepted":
         return []
     if not kinds and not every:
         return []
@@ -370,7 +370,7 @@ def owner_waits(st, every=False):
 def owner_text(st):
     """What the stop report says about the Owner decides: line; '' without it."""
     kinds = owner_kinds(st["switches"])
-    if not kinds or st.get("kind") == "plan":
+    if not kinds or st.get("kind") in ("plan", "job"):
         return ""
     waits = owner_waits(st)
     if not waits:

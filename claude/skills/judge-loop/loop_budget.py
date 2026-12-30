@@ -18,9 +18,8 @@ RUN_CONTEXT = 15_000
 RUN_OUTPUT = 3_000
 # the turns of a run, each reading its context again from the cache;
 RUN_TURNS = 20
-# the input and about as much code around it, up to a cap.
-READ_FACTOR = 2
-MAX_READ = 150_000
+# Count all input. Only the surrounding code is capped.
+MAX_SURROUNDING_TOKENS = 75_000
 # The size of a plan that is not written yet when its loop starts.
 PLAN_BYTES = 16 * KB
 FORMULA = "5 x output + fresh input + 0.1 x cache read"
@@ -38,7 +37,7 @@ def run_cost(tokens_in, combined=False, first=True) -> int:
     """The estimate of one judge run on `tokens_in` tokens of input. A later
     round reads half as much, the change being known from the round before; a
     combined judge covers two roles."""
-    read = min(MAX_READ, READ_FACTOR * tokens_in)
+    read = tokens_in + min(tokens_in, MAX_SURROUNDING_TOKENS)
     if not first:
         read //= 2
     turns = RUN_TURNS * 3 // 2 if combined else RUN_TURNS
@@ -190,7 +189,7 @@ def owner_kinds(switches, loop_kind="build"):
                     f"Refused: use at most {MAX_OWNER_KINDS} categories "
                     "on the Owner decides line.",
                 )
-            return [] if loop_kind == "plan" else list(value)
+            return list(value) if loop_kind == "build" else []
     return []
 
 
@@ -320,6 +319,8 @@ def rejudge_check(args, old, kind, ctx):
 
 def round_first(st, rnd):
     """True for a round whose judges read the work for the first time."""
+    if rnd.get("final") and rnd.get("pricing") == 2:
+        return True
     return rnd["n"] == 1 or (combines(st) and panel_of(st, rnd) == "full")
 
 
@@ -333,6 +334,14 @@ def price_input(st, nbytes):
     budget["input"] = nbytes // BYTES_PER_TOKEN
 
 
+def priced_input(rnd, default):
+    """Old estimates capped the entire read at twice the context allowance."""
+    size = rnd.get("input", default)
+    if size is not None and rnd.get("pricing", 1) == 1:
+        return min(size, MAX_SURROUNDING_TOKENS)
+    return size
+
+
 def spent(st, saved=None, *, history=True):
     """(weighted tokens so far, judge runs, runs estimated): what each judge's
     save --tokens gave, the estimate where none was given."""
@@ -341,7 +350,7 @@ def spent(st, saved=None, *, history=True):
     for rnd in st["rounds"] if history else ():
         given = rnd.get("tokens") or {}
         first = round_first(st, rnd)
-        size = rnd.get("input", current)
+        size = priced_input(rnd, current)
         runs.extend((judge, given.get(judge), first, size) for judge in readers(rnd))
     # Status also counts saved answers until round moves them into history.
     if saved:

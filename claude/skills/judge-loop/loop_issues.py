@@ -307,9 +307,9 @@ def say_unfiled(loop, lines):
 
 
 def hold_unfiled(loop, lines):
-    """A build loop stops here, before its round is counted; a plan loop's
+    """Builds and jobs stop here before counting the round. A plan loop's
     round names the lines once it is saved."""
-    if loop.kind == "build":
+    if loop.kind != "plan":
         say_unfiled(loop, lines)
         rows = count(len(lines), "followup: row")
         raise Exit(2, FOLLOWUP_HOLD.format(n=rows, rel=loop.rel, verb=verb(len(lines))))

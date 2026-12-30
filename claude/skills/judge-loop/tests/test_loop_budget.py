@@ -27,8 +27,9 @@ def test_a_run_grows_with_its_input_and_its_roles():
     assert loop.run_cost(1_000, first=False) < small
 
 
-def test_the_read_of_a_run_is_capped():
-    assert loop.run_cost(10 * loop.MAX_READ) == loop.run_cost(loop.MAX_READ)
+def test_only_the_surrounding_read_is_capped():
+    cap = loop.MAX_SURROUNDING_TOKENS
+    assert loop.run_cost(cap + 1000) - loop.run_cost(cap) == 2000
 
 
 def test_the_estimate_counts_judges_and_rounds():
@@ -58,10 +59,10 @@ def test_the_round_cap_fits_the_estimate_in_the_budget():
 
 
 def test_the_default_budget_holds_five_rounds_of_a_usual_change():
-    """A full panel on 20 kB of diff, and one judge on any diff up to 2 MB."""
+    """A full panel on 20 kB of diff, and one judge on capped hunks."""
     full = list(loop.FULL_PANEL)
     assert loop.estimate(full, 5, 20_000 // 4) <= loop.DEFAULT_TOKEN_BUDGET
-    assert loop.estimate(GENERAL, 5, loop.MAX_DIFF // 4) <= loop.DEFAULT_TOKEN_BUDGET
+    assert loop.estimate(GENERAL, 5, loop.HUNKS_CAP // 4) <= loop.DEFAULT_TOKEN_BUDGET
 
 
 AMOUNTS = [
@@ -495,3 +496,29 @@ def test_growing_build_preserves_counted_cost(sb, legacy):
     assert cost["next_round"] == loop.run_cost(
         sb.state()["token_budget"]["input"], first=False
     )
+
+
+def test_historical_large_round_keeps_original_estimate(sb):
+    sb.start_build()
+    assert sb.judge({"general": scored(9)}).code == 1
+    st = sb.state()
+    first = st["rounds"][0]
+    first["input"] = 200000
+    first.pop("pricing", None)
+    assert loop.spent(st)[0] == 360000
+    assert loop.round_used(st, first) == 360000
+
+
+def test_counting_a_final_read_keeps_the_saved_estimate(sb):
+    from loop_fixtures import result
+
+    sb.start_build()
+    assert sb.judge({"general": scored(9)}).code == 1
+    sb.change(lines=10)
+    assert sb.judge({"general": result(10, read="changes")}).code == 1
+    assert sb.state()["final"]
+    assert sb.run("brief").code == 0
+    assert sb.save("general", 10).code == 0
+    saved = json.loads(sb.run("status", "--json").out)["cost"]
+    assert sb.run("round").code == 0
+    assert loop.spent(sb.state())[0] == saved["spent"]

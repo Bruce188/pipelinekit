@@ -250,6 +250,8 @@ def brief_inputs(loop, agents):
                 f"Refused: {rel}/{file} is missing or empty. "
                 f"Next: {action}, then loop.py brief.",
             )
+        if loop.kind == "job" and not job_text(data):
+            raise Exit(2, f"Refused: {rel}/{file} must be plain UTF-8 text.")
         return data
     plan = plan_copy_ok(loop)
     return plan + criteria if plan else b""
@@ -311,7 +313,6 @@ def write_inputs(loop, n, work, hunks):
     ctx, st = loop.ctx, loop.st
     loop.write(f"judge/r{n}.diff", diff_text(ctx, work["base_sha"], work["commit"]))
     final = bool(st.get("final"))
-    hunks.full = f"{loop.rel}/judge/r{n}.diff"
     st["pending"].pop("tests_apart", None)
     if write_hunks(loop, "hunks.patch", hunks, final):
         st["pending"]["tests_apart"] = True
@@ -435,7 +436,9 @@ def cmd_brief(args):
     moved = False
     if loop.kind == "build":
         work, moved = build_work(loop, n)
-        hunks = Hunks(ctx, work["base_sha"], work["commit"], "")
+        hunks = Hunks(
+            ctx, work["base_sha"], work["commit"], f"{loop.rel}/judge/r{n}.diff"
+        )
         if st.get("stack"):
             check_criteria(loop)
             work["heads"] = stack_heads(loop)
@@ -458,7 +461,10 @@ def cmd_brief(args):
             pending["replacing"] = True
         elif pending:
             pending.pop("replacing", None)
-        if not same and stop_at_budget(loop, saved_meta(loop)):
+        saved = saved_meta(loop)
+        if (not same or len(saved) < len(briefed_roles(st))) and stop_at_budget(
+            loop, saved
+        ):
             loop.save()
             raise state_exit(loop)
     if loop.kind == "build" and stop_before_brief(loop, work, moved, fix_tokens):
@@ -1025,6 +1031,8 @@ def count_round(loop, results):
     }
     if st.get("token_budget"):
         rnd["input"] = pending.get("input", st["token_budget"]["input"])
+        if st.get("final") or rnd["input"] > MAX_SURROUNDING_TOKENS:
+            rnd["pricing"] = 2
         st["token_budget"]["input"] = rnd["input"]
     if st.get("final"):
         rnd["final"] = True

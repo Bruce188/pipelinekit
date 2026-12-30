@@ -351,7 +351,8 @@ def test_a_stack_start_waits_for_the_sweep(sb):
     assert f"{root}/stack.md" in text
     assert "between the pull requests of the stack" in text
     assert "against the top of the stack (feat/12-b)" in text
-    sweep_file(sb, ITEMS[:1])
+    items = ["a.py:1 | bug | pr 21 | wrong | fix"]
+    sweep_file(sb, items)
     run = sb.run("sweep", "save")
     ends(run, 1, "Fix: 1 sweep item.")
     assert run.last.endswith(
@@ -364,7 +365,7 @@ def test_a_stack_start_waits_for_the_sweep(sb):
         "above>; never rebase) before the next fixer starts; then loop.py brief"
         " --usage-left N --usage-reset <time>."
     ), run.last
-    sweep_file(sb, ITEMS[:1], ["1. Not changed: a.py says so"])
+    sweep_file(sb, items, ["1. Not changed: a.py says so"])
     run = sb.run("brief")
     assert run.code == 0, run
     assert f"----- brief {loop.FULL_PANEL[0]} r1 -----" in run.lines
@@ -428,3 +429,52 @@ def test_the_docs_describe_the_sweep():
         assert words in page, words
     log = (REPO / "CHANGELOG.md").read_text()
     assert "sweep.md" in log
+
+
+def test_sweep_rejects_an_unnumbered_finding(sb):
+    start_swept(sb)
+    assert sb.run("brief").code == 0
+    (sb.loopdir() / "sweep.md").write_text("## Items\n- " + ITEMS[0])
+    assert sb.run("sweep", "save").code == 2
+
+
+def test_sweep_uses_unrounded_threshold(sb):
+    to_final(sb, 69, 30)
+    assert MARK in sb.run("brief").lines
+
+
+def test_stack_sweep_needs_a_member_pull_request(sb):
+    sb.sweep = True
+    assert sb.run("start", "build", "--stack", build_stack(sb)).code == 0
+    sb.criteria(text=CRITERIA)
+    assert sb.run("brief").code == 0
+    for extra in ("", "pr 333 | "):
+        sweep_file(sb, [f"app.py:1 | bug | {extra}wrong | fix"])
+        assert sb.run("sweep", "save").code == 2
+
+
+def test_shared_file_base_growth(sb):
+    original = "".join(f"line {i}\n" for i in range(10, 40))
+    sb.on_base("app.py", original)
+    sb.git("merge", "-q", "--no-edit", "origin/main")
+    to_final(sb, 40, 1)
+    sb.on_base("app.py", original + "".join(f"base {i}\n" for i in range(200)))
+    sb.git("merge", "-q", "--no-edit", "origin/main")
+    run = sb.run("brief")
+    assert MARK not in run.lines, run
+    assert steps(sb)[1]["changed"] == 9
+
+
+def test_unknown_section_cannot_hide_a_finding(sb):
+    start_swept(sb)
+    assert sb.run("brief").code == 0
+    (sb.loopdir() / "sweep.md").write_text("## Items\n## Bugs\n1. " + ITEMS[0])
+    assert sb.run("sweep", "save").code == 2
+
+
+def test_plan_sweep_counts_markdown_separators():
+    from types import SimpleNamespace
+
+    plans = {"plan.r1.md": "one\n---\ntwo", "plan.md": "one\n+++\ntwo"}
+    plan = SimpleNamespace(st={}, kind="plan", text=plans.get)
+    assert loop.changed_counts(plan, {}) == (2, 3)
