@@ -265,3 +265,55 @@ def test_escaped_events_and_ambiguous_prompt(tmp_path, monkeypatch):
         )
     )
     assert hook["scan"](path, float("inf")) == (20000, "last", {"new"})
+
+
+def test_full_restart_before_tail_skips_job_index(tmp_path, monkeypatch, capsys):
+    from test_restart_size import compacted
+
+    hook = runpy.run_path(str(HOOKS / "fresh-session.py"))
+    path = tmp_path / "session.jsonl"
+    before = row(call(20000, background("pending")))
+    path.write_bytes(
+        before
+        + b"".join(map(row, compacted(150000)))
+        + row(result("other")) * 40
+        + row(call(155000))
+    )
+
+    payload = {"session_id": "sample", "transcript_path": str(path)}
+    namespace = hook["main"].__globals__
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path))
+    monkeypatch.setitem(namespace, "hook_input", lambda: payload)
+    monkeypatch.setitem(namespace, "TAIL", 4096)
+    monkeypatch.setitem(namespace, "DEFER_JOBS", 8192)
+    monkeypatch.setattr(reader, "CHUNK", 1024)
+    collected = []
+    collect = hook["Session"].collect
+
+    def counted(session, offset, data):
+        collected.append(offset)
+        collect(session, offset, data)
+
+    monkeypatch.setattr(hook["Session"], "collect", counted)
+    hook["main"]()
+    assert "restarted at 150k" in json.loads(capsys.readouterr().out)["systemMessage"]
+    state = tmp_path / "fresh-session" / "sample.json"
+    assert json.loads(state.read_text()) == {
+        "tokens": 155000,
+        "asked": True,
+        "full": len(before),
+    }
+    assert not collected
+
+    # Once warned, the pending job still suppresses the ordinary suggestion.
+    with path.open("ab") as stream:
+        stream.write(row(prompt("next")) + row(call(185000)))
+    hook["main"]()
+    assert collected and not capsys.readouterr().out
+    with path.open("ab") as stream:
+        stream.write(row(notification("pending")) + row(call(185000)))
+    hook["main"]()
+    assert (
+        "each call re-sends 185k"
+        in json.loads(capsys.readouterr().out)["systemMessage"]
+    )
