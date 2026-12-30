@@ -33,10 +33,25 @@ RULE_ALLOW = "astra.gitleaks-allow"
 RULE_CODEX = "astra.codex-config"
 RULE_HOLD = "astra.hold-back"
 NO_CHANGE = "astra: no change"
-HOLD_REFUSED = (
-    "astra: refused: a path to hold back for review could not be taken off the "
-    "disk and is still in place; nothing committed; read and remove it, the "
-    f"next status checks again [{RULE_HOLD}]"
+RULE_HOOK = "astra.git-hook"
+NEXT_STEP = {
+    RULE: "leave protected files out of the change and retry.",
+    RULE_ALLOW: "remove the added gitleaks:allow directive and scan the change again.",
+    RULE_HOOK: "inspect the changed hook paths and restore trusted copies before "
+    "committing.",
+    RULE_CODEX: "verify the restored Codex settings before starting another run.",
+    RULE_HOLD: "inspect and remove the held path, then run astra.py status again.",
+}
+
+
+def refusal(rule: str, reason: str) -> str:
+    return f"astra: refused: {reason} [{rule}]\nNext: {NEXT_STEP[rule]}"
+
+
+HOLD_REFUSED = refusal(
+    RULE_HOLD,
+    "a path to hold back for review could not be taken off the disk and is "
+    "still in place; nothing committed",
 )
 # What Codex reads from its home besides the *.toml files: instructions,
 # execpolicy rules (commands run outside its sandbox), skills and prompts.
@@ -99,7 +114,7 @@ def commit(wt: str, pin: dict, changed: list[str]) -> tuple[int, str]:
         if hit := secret(p):
             why = f"a changed path matches never-stage pattern '{hit}'"
             kitlog(why)
-            return 5, f"astra: refused: {why}; nothing committed [{RULE}]"
+            return 5, refusal(RULE, f"{why}; nothing committed")
     paths = [p for p in changed if not never_stage(p, patterns())]  # notes, caches
     if not paths:
         return 4, NO_CHANGE
@@ -152,7 +167,7 @@ def commit_from(wt: str, side: dict, paths: list[str]) -> tuple[int, str]:
     ):
         why = "an added line says gitleaks:allow, which hides it from the secret scan"
         kitlog(why, RULE_ALLOW)
-        return 5, f"astra: refused: {why}; nothing committed [{RULE_ALLOW}]"
+        return 5, refusal(RULE_ALLOW, f"{why}; nothing committed")
     msg = read_msg(wt)
     if not msg.strip():
         return 4, "astra: no commit message in .astra/commit-msg; changes left in place"
@@ -242,9 +257,10 @@ def configs_changed(before: dict, home: str, who: str) -> str | None:
     kitlog(f"{who} changed Codex's config", RULE_CODEX)
     shown = ", ".join(changed[:8]) + (", ..." if len(changed) > 8 else "")
     saved = f"; what was there is kept in {keep}" if os.path.isdir(keep) else ""
-    return (
-        f"astra: refused: {who} changed Codex's config ({shown}); put back as it "
-        f"was{saved}; nothing committed [{RULE_CODEX}]"
+    return refusal(
+        RULE_CODEX,
+        f"{who} changed Codex's config ({shown}); put back as it "
+        f"was{saved}; nothing committed",
     )
 
 

@@ -966,6 +966,37 @@ def test_a_loop_report_refusal_names_the_next_step(tmp_path):
     )
 
 
+def test_astra_refusals_end_with_the_recovery_step(monkeypatch):
+    monkeypatch.syspath_prepend(str(KIT / "skills" / "judge-loop"))
+    import astra_commit as runner
+
+    ends_with_next(
+        runner.refusal(runner.RULE, "protected path"),
+        "astra.never-stage",
+        "leave protected files out of the change and retry.",
+    )
+    ends_with_next(
+        runner.refusal(runner.RULE_ALLOW, "scan suppressed"),
+        "astra.gitleaks-allow",
+        "remove the added gitleaks:allow directive and scan the change again.",
+    )
+    ends_with_next(
+        runner.refusal(runner.RULE_HOOK, "hook changed"),
+        "astra.git-hook",
+        "inspect the changed hook paths and restore trusted copies before committing.",
+    )
+    ends_with_next(
+        runner.refusal(runner.RULE_CODEX, "settings changed"),
+        "astra.codex-config",
+        "verify the restored Codex settings before starting another run.",
+    )
+    ends_with_next(
+        runner.HOLD_REFUSED,
+        "astra.hold-back",
+        "inspect and remove the held path, then run astra.py status again.",
+    )
+
+
 # ---------------------------------------------------------------- coverage
 
 

@@ -78,10 +78,12 @@ import astra_mask  # noqa: E402
 from astra_commit import (  # noqa: E402
     HOLD_REFUSED,
     NO_CHANGE,
+    RULE_HOOK,
     codex_configs,
     commit,
     configs_changed,
     kitlog,
+    refusal,
     replay_hooks,
     repo_id,
     settle,
@@ -152,7 +154,6 @@ ENV_KEEP = {
     *("JAVA_HOME", "GOPATH", "GOROOT", "CARGO_HOME", "RUSTUP_HOME"),
     *("DOTNET_ROOT", "NVM_DIR", "PYENV_ROOT", "VIRTUAL_ENV", "CONDA_PREFIX"),
 }
-RULE_HOOK = "astra.git-hook"
 # The brief is the kit agent's; its role file is read here, since the outer
 # bwrap hides ~/.claude from Codex.
 FOLLOW = re.compile(r"^Read `[^`]*` and follow it as your instructions\.\s*$")
@@ -204,9 +205,10 @@ def hooks_changed(
     disarm(changed, wt, dotgit)
     shown = ", ".join(os.path.relpath(p, wt) for p in changed[:5])
     kitlog(f"{who} changed a git hook path", RULE_HOOK)
-    return (
-        f"astra: refused: {who} changed where git hooks or the secret scan's "
-        f"settings come from ({shown}); nothing committed, disarmed [{RULE_HOOK}]"
+    return refusal(
+        RULE_HOOK,
+        f"{who} changed where git hooks or the secret scan's "
+        f"settings come from ({shown}); nothing committed, disarmed",
     )
 
 
