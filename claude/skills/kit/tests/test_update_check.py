@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import threading
 import time
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from check_fixtures import check, check_py, edit_json, state
@@ -340,12 +342,26 @@ def test_updates_line_is_shown_without_verbose(tracked):
     assert f"[pass] ahead of origin/main: this install is from {new[:7]}" in out
 
 
-def test_no_answer_says_when_it_was_asked_and_how_to_ask_again(tracked):
+def test_no_answer_says_when_it_was_asked_and_how_to_ask_again(
+    tracked, monkeypatch, capsys
+):
     kit = tracked["kit"]
     work = tracked["work"]
+    # Only the update clock stands still during the real probes. Otherwise
+    # their runtime can round a 30-minute-old answer up to 31 minutes.
+    now = int(time.time())
+    monkeypatch.setattr(check_py, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.chdir(kit["root"])
+
+    def report(*args):
+        with patch.dict(os.environ, {**kit["env"], **ON}, clear=True):
+            rc = check_py.main(list(args))
+        captured = capsys.readouterr()
+        assert rc == 0, captured
+        return captured.out + captured.err
+
     git(kit, work, "remote", "set-url", "origin", str(work / "no"))
-    rc, out = check(kit, env=ON)
-    assert rc == 0, out
+    out = report()
     assert (
         "[info] not checked: origin did not answer (offline, no access or no such "
         "remote), checked just now"
@@ -353,13 +369,15 @@ def test_no_answer_says_when_it_was_asked_and_how_to_ask_again(tracked):
     assert "fix: origin is asked again 1 hour after that; to ask now: python3 " in out
     assert "skills/kit/check.py --refresh" in out
     saved = json.loads(cache(kit).read_text())
-    saved["checked_at"] -= 30 * 60
-    cache(kit).write_text(json.dumps(saved))
+    assert saved["state"] == "unreachable" and saved["checked_at"] == now
+    now += 30 * 60
     git(kit, work, "remote", "set-url", "origin", str(tracked["origin"]))
-    rc, out = check(kit, env=ON)
-    assert "did not answer (offline, no access or no such remote), checked 30 " in out
-    rc, out = check(kit, "--refresh", env=ON)
-    assert rc == 0 and "[pass] up to date with origin/main" in out, out
+    out = report()
+    assert "did not answer (offline, no access or no such remote)" in out, out
+    assert "checked 30 minutes ago" in out, out
+    assert json.loads(cache(kit).read_text()) == saved
+    out = report("--refresh")
+    assert "[pass] up to date with origin/main" in out, out
     assert json.loads(cache(kit).read_text())["state"] == "ok"
 
 
