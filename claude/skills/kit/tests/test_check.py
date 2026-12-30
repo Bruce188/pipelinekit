@@ -40,15 +40,20 @@ def test_verbose_lists_every_probe(kit):
     for line in (
         "[pass] bash-guard.py: 6 probes as expected",
         "[pass] block-bare-repo-markers.py: 2 probes as expected",
-        "[pass] post-edit-format.sh: 1 probe as expected",
+        "[pass] post-edit-format.py: 1 probe as expected",
         "[pass] session-check.py: 2 probes as expected",
         "[pass] commit-msg: 2 probes as expected",
-        "[pass] pre-commit: 2 probes as expected",
-        "[pass] pre-merge-commit: 2 probes as expected",
+        "[pass] pre-commit: 3 probes as expected",
+        "[pass] pre-merge-commit: 3 probes as expected",
         "[pass] pre-push: 2 probes as expected",
-        "[pass] event log: 6 refusals recorded",
+        "[pass] event log: 8 refusals recorded",
         "[pass] hook helper: kitlog.py",
         "[pass] hook helper: filesize.py",
+        "[pass] hook helper: mergecheck.py",
+        "[pass] hook helper: shellwords.py",
+        "[pass] hook helper: shellrun.py",
+        "[pass] hook helper: gitconfigguard.py",
+        "[pass] hook helper: waitloop.py",
         "[pass] hook helper: openwork.py",
         "[pass] hook helper: pr_merge_guard.py",
         "[pass] kit files within the file size limit of 1,500 lines and 50,000 bytes",
@@ -82,7 +87,9 @@ def test_missing_hook_is_reported_once(kit):
     assert "settings.json: hook command not found" in out
     assert "missing: hooks/bash-guard.py" not in out
     assert "bash-guard.py does not start" not in out
-    assert "Repair: bash " in out
+    repair, step = out.rstrip().splitlines()[-2:]
+    assert repair.startswith("Repair: bash "), out
+    assert step == f"Next: {check_py.NEXT_REPAIR}", out
 
 
 def test_hook_not_executable(kit):
@@ -234,6 +241,14 @@ def test_a_skill_that_names_another_home_is_measured_as_shipped(kit, tmp_path):
     ) in out, out
 
 
+def test_a_named_pipe_among_the_kit_files_does_not_stop_the_report(kit):
+    path = kit["home"] / "config" / "never-stage.txt"
+    path.unlink()
+    os.mkfifo(path)  # open() on it would wait for a writer for good
+    rc, out = check(kit)
+    assert "\nResult: " in out, out
+
+
 NOT_CHECKED = "[warn] kit file sizes not checked: hooks/filesize.py "
 
 
@@ -279,9 +294,9 @@ def test_missing_size_helper(kit):
         "(pre-commit and pre-merge-commit let commits and merges through "
         "without the file size limit)"
     ) in out
-    assert "[pass] pre-commit: 1 probe as expected" in out
-    assert "[pass] pre-merge-commit: 1 probe as expected" in out
-    assert "[pass] event log: 4 refusals recorded" in out
+    assert "[pass] pre-commit: 2 probes as expected" in out
+    assert "[pass] pre-merge-commit: 2 probes as expected" in out
+    assert "[pass] event log: 6 refusals recorded" in out
     assert LIMIT not in out
 
 
@@ -310,6 +325,45 @@ def test_a_size_refusal_without_its_rule_id_fails(kit):
         assert (
             f"[fail] {n}: a file over the size limit gave "
             "'reject without [pre-commit.file-size]', expected 'reject'"
+        ) in out, out
+
+
+def guard_pre_commit(kit, body: str) -> None:
+    """Swap the pre_commit() of the installed bash-guard.py for `body`; its
+    other checks stay as they are."""
+    path = kit["home"] / "hooks" / "bash-guard.py"
+    main = '\nif __name__ == "__main__":'
+    text = path.read_text()
+    assert main in text
+    path.write_text(text.replace(main, f"\n{body}\n{main}"))
+
+
+def test_a_never_stage_check_that_does_not_run_fails(kit):
+    """pre-commit and pre-merge-commit warn and let a listed path through when
+    `bash-guard.py pre-commit` cannot check it; the probe says so."""
+    guard_pre_commit(kit, 'def pre_commit(hook="pre-commit"):\n    return 2\n')
+    rc, out = check(kit)
+    assert rc == 1, out
+    for n in ("pre-commit", "pre-merge-commit"):
+        assert (
+            f"[fail] {n}: a path on the never-stage list gave 'accept', "
+            "expected 'reject'"
+        ) in out, out
+
+
+def test_a_never_stage_refusal_without_its_rule_id_fails(kit):
+    guard_pre_commit(
+        kit,
+        'def pre_commit(hook="pre-commit"):\n'
+        '    staged = subprocess.run(["git", "diff", "--cached", "--quiet"])\n'
+        "    return 3 if staged.returncode else 0\n",
+    )
+    rc, out = check(kit)
+    assert rc == 1, out
+    for n in ("pre-commit", "pre-merge-commit"):
+        assert (
+            f"[fail] {n}: a path on the never-stage list gave "
+            "'reject without [pre-commit.never-stage]', expected 'reject'"
         ) in out, out
 
 
@@ -403,8 +457,8 @@ def test_the_probe_never_stages_in_the_calling_repository(kit, tmp_path):
         },
     )
     assert not index.exists(), out
-    assert "[pass] pre-commit: 2 probes as expected" in out, out
-    assert "[pass] pre-merge-commit: 2 probes as expected" in out, out
+    assert "[pass] pre-commit: 3 probes as expected" in out, out
+    assert "[pass] pre-merge-commit: 3 probes as expected" in out, out
 
 
 @pytest.mark.parametrize(
@@ -933,7 +987,7 @@ def test_json_report(kit):
 
 
 def test_json_report_of_a_broken_install(kit):
-    (kit["home"] / "hooks" / "post-edit-format.sh").unlink()
+    (kit["home"] / "hooks" / "post-edit-format.py").unlink()
     rc, out = check(kit, "--json", "--quick")
     d = json.loads(out)
     assert rc == 1 and d["healthy"] is False and d["mode"] == "quick"
@@ -960,6 +1014,14 @@ def test_remote_url_loses_its_credentials():
     )
     assert strip("https://example.com/o/r.git") == "https://example.com/o/r.git"
     assert strip("git@example.com:o/r.git") == "git@example.com:o/r.git"
+    for url in (
+        "https://user:pass/word@example.com/o/r.git",
+        "https://token@example.com/o/r.git?x=1#y",
+        "https://example.com/o/r.git;tok=1",
+        "https://example.com/o/r.git%3Ftok=1",
+        "https://example.com/o/r.git%23tok",
+    ):
+        assert strip(url) == "https://example.com/o/r.git", url
 
 
 # ---------------------------------------------------------------- manifest

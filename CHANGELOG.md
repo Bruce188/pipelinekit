@@ -38,6 +38,18 @@
   wrong direction. `pre-push` refuses a push that would make GitHub close an
   open pull request as merged (`pre-push.pr-merged-by-push`;
   `ALLOW_PR_MERGE_PUSH=1` overrides) and says so when it cannot check.
+- The global `pre-merge-commit` hook also runs the gitleaks secret scan
+  (`[pre-commit.secret]`) on a merge git makes without conflicts. A merge scan
+  reads incoming commits that are on no remote too, with the gitleaks files of
+  `HEAD` or an `origin` base. With Git 2.43 or later, `.gitattributes` hides no
+  text from any scan.
+  `PIPELINEKIT_ALLOW_SECRET=1` no longer skips the scan: it lets a finding or
+  a failed scan through and is logged only then.
+- `pre-commit` and `pre-merge-commit` refuse a commit that adds or changes a
+  path on `config/never-stage.txt`, however it was staged
+  (`[pre-commit.never-stage]`), with the matcher of `bash-guard.py`; a missing
+  list warns (`[pre-commit.never-stage-failed]`). `/kit` probes both hooks
+  with a staged `.env`.
 
 ### Changed
 
@@ -121,6 +133,10 @@
 - The components page is split under the file size limit: the hooks and rule
   ids, the skills and agents, the self-check and shipping a pull request each
   have their own page.
+- Every refusal of the kit's hooks and git hooks, `loop.report` and
+  `pre-push.pr-merged-by-push` too, ends with a `Next:` line that names the
+  step to take; a `/kit` run that finds a problem ends with
+  `Next: run the Repair command above, then /kit again.`
 
 ### Fixed
 
@@ -152,6 +168,28 @@
   without the tag, instead of waiting.
 - kit: a `gh`, `claude` or `gitleaks` that fails on `--version` is a warning,
   not a pass.
+- `bash-guard.py` reads git options and aliases as git does (`--no-ver`, an
+  alias as its command) and refuses what it cannot see through
+  (`[git.config-indirect]`), `HOME` or `GIT_CONFIG_*` set for git
+  (`[git.config-environment]`), `git commit-tree` and `fast-import`
+  (`[git.hookless-commit]`) and a NUL in a command. A command name, or an
+  argument of `commit`, `push`, `merge` and the like, known only at run time is
+  refused: write the branch name out. Shell reading is in
+  `shellwords.py`, the wait check in `waitloop.py`.
+- Event log: a log or state folder with a wider mode is made private, a `~`
+  in `PIPELINEKIT_STATE_DIR` or `XDG_STATE_HOME` is expanded, and a log that
+  cannot rotate takes events up to 4 MB. `/kit` Activity warns on an
+  unreadable or unrotated log, counts skipped and future lines, and refuses
+  `--days` and `--session` values such as `+7`.
+- Event log: a URL loses a password with a `/`, path parameters and an
+  encoded `?` or `#`; blank fillers are dropped; a session id or folder that
+  is not a string is stored empty; the manifest's `origin` is cleaned alike.
+  The hooks read and write UTF-8 whatever the locale, and `commit-msg.emoji`
+  no longer names the emoji.
+- `post-edit-format` is now `post-edit-format.py` and runs prettier on stock
+  macOS, which has no `timeout`: a prettier that runs longer than 5 s is
+  stopped. A reinstall removes the old `post-edit-format.sh` (kept if you
+  edited it) and its `settings.json` entry.
 
 ## 0.1.0 — 2026-11-03
 

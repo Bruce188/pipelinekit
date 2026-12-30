@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -126,7 +127,7 @@ def test_block_is_logged_with_its_rule(tmp_path):
     )
     assert p.returncode == 2
     assert p.stderr.startswith("BLOCKED: ")
-    assert p.stderr.rstrip().endswith("[bare-repo.marker]")
+    assert p.stderr.splitlines()[0].endswith("[bare-repo.marker]")
     lines = (tmp_path / "state" / "events.jsonl").read_text().splitlines()
     (e,) = [json.loads(ln) for ln in lines]
     assert (e["hook"], e["kind"], e["rule"]) == (
@@ -160,4 +161,24 @@ def test_input_nested_too_deep_is_refused(tmp_path):
         [str(BARE)], input="[" * 200000, capture_output=True, text=True, env=env
     )
     assert p.returncode == 2 and "Traceback" not in p.stderr
-    assert p.stderr.rstrip().endswith("[input.invalid]")
+    assert p.stderr.splitlines()[0].endswith("[input.invalid]")
+
+
+@pytest.mark.parametrize(
+    "hook,rule",
+    [
+        ("block-bare-repo-markers.py", "input.invalid"),
+        ("session-check.py", "session-check.failed"),
+    ],
+)
+def test_a_hook_logs_with_a_safe_path(tmp_path, hook, rule):
+    """PYTHONSAFEPATH leaves the folder of the script out of sys.path."""
+    folder = tmp_path / "kit" / "hooks"
+    folder.mkdir(parents=True)  # without check.py, so session-check fails
+    for name in (hook, "kitlog.py"):
+        shutil.copy(HOOKS / name, folder)
+    state = tmp_path / "state"
+    env = dict(os.environ, PIPELINEKIT_STATE_DIR=str(state), PYTHONSAFEPATH="1")
+    given = "[]" if rule == "input.invalid" else '{"source": "startup"}'
+    subprocess.run([str(folder / hook)], input=given, text=True, env=env)
+    assert rule in (state / "events.jsonl").read_text()

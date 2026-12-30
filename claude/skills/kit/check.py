@@ -165,7 +165,7 @@ def check_environment(c: Check) -> None:
         (
             "gitleaks",
             ["version"],
-            "gitleaks not installed (pre-commit secret scan skipped)",
+            "gitleaks not installed (secret scan of commits and merges skipped)",
         ),
         (
             "claude",
@@ -215,94 +215,6 @@ def check_environment(c: Check) -> None:
             "this repository sets its own core.hooksPath"
             + (f" ({shown})" if shown else "")
             + ": the kit git hooks do not run here",
-        )
-
-
-# ---------------------------------------------------------------- activity
-
-
-def check_activity(c: Check) -> None:
-    """What the hooks blocked, asked about, let through or failed on."""
-    off = os.environ.get("PIPELINEKIT_LOG") == "0"
-    if off:
-        c.add("activity", "info", "the event log is switched off (PIPELINEKIT_LOG=0)")
-    now = time.time()
-    since = now - c.days * 86400
-    directory = state_dir()
-    logs = [os.path.join(directory, n) for n in ("events.jsonl.1", "events.jsonl")]
-    # A log that is there and cannot be read is named, not taken for empty.
-    lost = [
-        p
-        for p in logs
-        if os.path.lexists(p) and not (os.path.isfile(p) and os.access(p, os.R_OK))
-    ]
-    if os.path.lexists(directory) and not (
-        os.path.isdir(directory) and os.access(directory, os.R_OK | os.X_OK)
-    ):
-        lost = [directory]
-    for path in lost:
-        c.add("activity", "info", f"the event log cannot be read: {clean(path)}")
-    seen: set[tuple] = set()
-    groups: dict[tuple[str, str, str], dict] = {}
-    for e in read_events(directory):
-        # An event from the future was written by a clock that was wrong.
-        if e["when"] < since or e["when"] > now + 300:
-            continue
-        if c.session and e.get("session") != c.session:
-            continue
-        key = (e["hook"], e["rule"], e["kind"])
-        call = e.get("tool_use_id")
-        if isinstance(call, str) and call:
-            # One command can trip the same rule once per program in it.
-            if (call, *key) in seen:
-                continue
-            seen.add((call, *key))
-        g = groups.setdefault(key, {"count": 0, "last": -1, "reason": ""})
-        g["count"] += 1
-        if e["when"] >= g["last"]:
-            g["last"] = e["when"]
-            g["reason"] = clean(e.get("reason") or "", 200)
-    if not groups:
-        if not off and not lost:
-            c.add("activity", "info", f"no blocks, asks or hook errors ({c.window})")
-        return
-    ordered = sorted(groups.items(), key=lambda kv: (-kv[1]["last"], kv[0]))
-    hidden: list[str] = []
-    extra = 0
-    for n, ((hook, rule, kind), g) in enumerate(ordered):
-        when = time.gmtime(g["last"])
-        c.activity.append(
-            {
-                "hook": hook,
-                "rule": rule,
-                "kind": kind,
-                "count": g["count"],
-                "last": time.strftime("%Y-%m-%dT%H:%M:%SZ", when),
-                "reason": g["reason"],
-            }
-        )
-        if n >= ACTIVITY_LINES:
-            # A failed hook is not dropped for newer blocks.
-            if kind != "error" or extra >= ACTIVITY_LINES:
-                hidden.append(kind)
-                continue
-            extra += 1
-        times = "once" if g["count"] == 1 else f"{g['count']} times"
-        msg = (
-            f"{rule} ({hook}): {EVENT_KINDS[kind]} {times}, "
-            f"last {time.strftime('%Y-%m-%d %H:%M UTC', when)}"
-        )
-        if g["reason"]:
-            msg += f": {g['reason']}"
-        c.add("activity", "warn" if kind == "error" else "info", msg)
-    if hidden:
-        failed = hidden.count("error")
-        c.add(
-            "activity",
-            "warn" if failed else "info",
-            f"{plural(len(hidden), 'more rule')} not shown"
-            + (f", {failed} of them failed" if failed else "")
-            + " (--json lists them all)",
         )
 
 
@@ -375,8 +287,10 @@ def store_answer(checkout: str, branch: str, answer: dict) -> None:
     }
     with contextlib.suppress(OSError):
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open(path + ".tmp", flags, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(fd, 0o600)
             json.dump(record, f)
         os.replace(path + ".tmp", path)
 
@@ -594,6 +508,8 @@ def render_text(c: Check, verbose: bool) -> str:
         lines.append("Result: healthy")
     if fails or any(i.get("fix") == REPAIR_FIX for i in c.items):
         lines.append(f"Repair: {repair_hint(c)}")
+    if fails:
+        lines.append(f"Next: {NEXT_REPAIR}")
     return "\n".join(lines)
 
 
@@ -655,14 +571,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--exit-zero", action="store_true", help="exit 0 whatever is found")
     ap.add_argument(
         "--days",
-        type=int,
-        default=7,
+        default="7",
         metavar="N",
         help="activity of the last N days (1 to 365, default 7)",
     )
     ap.add_argument(
         "--session",
-        default="",
+        default=None,
         metavar="ID",
         help="activity of one Claude Code session only",
     )
@@ -680,9 +595,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--write-manifest", metavar="REPO_ROOT", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
-    if not 1 <= args.days <= 365:
+    # int() would also take " 7 ", "+7", "7_0", "007" and digits of other scripts.
+    days_ok = re.fullmatch(r"[1-9][0-9]{0,2}", args.days)
+    if not days_ok or not 1 <= int(args.days) <= 365:
         ap.error("--days takes a whole number from 1 to 365")
-    if args.session and not SESSION.fullmatch(args.session):
+    if args.session is not None and not SESSION.fullmatch(args.session):
         ap.error("--session takes a session id (letters, digits, - and _)")
     home = os.environ.get("CLAUDE_HOME") or os.path.join(
         os.path.expanduser("~"), ".claude"
@@ -690,9 +607,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.write_manifest:
         write_manifest(args.write_manifest, home)
         return 0
-    c = run_checks(
-        home, args.quick, args.days, args.session, not args.no_remote, args.refresh
-    )
+    days, session = int(args.days), args.session or ""
+    c = run_checks(home, args.quick, days, session, not args.no_remote, args.refresh)
     print(render_json(c) if args.json else render_text(c, args.verbose))
     return 0 if args.exit_zero or c.count("fail") == 0 else 1
 

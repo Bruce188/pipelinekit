@@ -13,6 +13,7 @@ import pytest
 from test_filesize import (
     GIT_HOOKS,
     HOOKS,
+    copy_never_stage,
     filesize,
     grow_on_both_sides,
     in_repo,
@@ -42,7 +43,11 @@ def test_a_report_that_fails_keeps_the_decision(repo, monkeypatch, capsys, refus
 
     monkeypatch.setattr(filesize, "report", broken)
     assert filesize.main(["pre-commit"]) == (3 if refused else 0)
-    fallback = "pre-commit: refused, over the file size limit [pre-commit.file-size]\n"
+    fallback = (
+        "pre-commit: refused, over the file size limit [pre-commit.file-size]\n"
+        "Next: split the file so each part is under the limit, stage the parts, "
+        "then commit again.\n"
+    )
     assert capsys.readouterr().err == (fallback if refused else "")
 
 
@@ -118,7 +123,10 @@ def test_a_failing_check_lets_the_commit_through_and_is_logged(tmp_path, hook):
     kit = tmp_path / "kit"
     shutil.copytree(GIT_HOOKS, kit / "git-hooks")
     (kit / "hooks").mkdir()
-    shutil.copy(HOOKS / "kitlog.py", kit / "hooks" / "kitlog.py")
+    names = ("kitlog.py", "bash-guard.py", "shellwords.py", "shellrun.py")
+    for name in (*names, "gitconfigguard.py", "mergecheck.py"):
+        shutil.copy(HOOKS / name, kit / "hooks" / name)
+    copy_never_stage(kit)
     (kit / "hooks" / "filesize.py").write_text("raise SystemExit(5)\n")
     repo = make_repo(tmp_path, kit / "git-hooks")
     if hook == "pre-commit":

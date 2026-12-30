@@ -2,6 +2,8 @@
 """PreToolUse guard for the Bash tool. One process, one parse, five check groups.
 
 Usage: bash-guard.py [git|docker|fetch|sql|wait]   (no argument = all groups)
+       bash-guard.py pre-commit        (run by the global pre-commit git hook)
+       bash-guard.py pre-merge-commit  (run by the global pre-merge-commit hook)
 
 settings.json registers this script once per group, each with an `if` rule
 (`Bash(git *)`, `Bash(docker *)`, ...), so it only spawns when that kind of
@@ -13,29 +15,20 @@ Stdlib only. Never exits 1 on purpose, so `onFailure: "block"` is safe.
 
 Every block and ask carries a rule id (`git.no-verify`, `fetch.pipe-to-shell`)
 that is printed with the reason and written to the kit's event log through
-kitlog.py; `/kit` reads that log. The command text is not logged.
+kitlog.py; `/kit` reads that log. The command text is not logged. A block ends
+with a `Next:` line that names the step to take (NEXT_STEP).
 
-Groups:
-  git    --no-verify / commit -n, -c core.hooksPath, override env vars,
-         git config writes (--global/--system, any core.hooksPath),
-         git remote add/set-url, push to a non-origin remote, push to
-         main/master, staging never-stage paths (git add/stage, commit -a,
-         commit <paths>) and bulk staging outside .claude/worktrees/.
-  docker docker/podman run/create bind-mounts of sensitive host paths
-         (block) and --privileged (ask).
-  fetch  curl/wget output piped or substituted into a shell or interpreter.
-  sql    DROP/TRUNCATE sent to psql/mysql/mariadb/sqlite3 (ask).
-  wait   warns only (logged as a warn) about a waiting loop: a `while`/`until`
-         loop that sleeps, spins idle on a command or breaks out of `while
-         true`/`until false`, or a `for` loop that sleeps and breaks. Leaving
-         by `exit` or `return` counts as breaking. A `for` loop that sleeps
-         but never breaks (a counted batch) gets no warning. The note gives
-         the foreground alternative. Within one run a refusal or a question
-         wins over it. Each `if` entry passes its keyword (`wait sleep`,
-         `wait while`, ...) and warns only about a loop it owns: the first of
-         those words that starts a command of the line, `sleep` when none
-         does. So a line gets one note. On its own it refuses no command
-         (unreadable hook input is still refused).
+shellwords.py and shellrun.py read shell syntax and nested commands,
+gitconfigguard.py checks git settings and aliases, waitloop.py waiting loops.
+
+The git group checks hook and configuration changes, protected pushes,
+hookless commits and staging against the never-stage list. The git hooks
+also call pre_commit() for commits and clean merges made outside Claude.
+The other groups check container mounts and privileges, downloads run as
+code, destructive SQL and polling loops (warning only).
+A waiting loop is a `while`/`until` loop that sleeps, spins idle on a command
+or breaks out of `while true`/`until false`, or a `for` loop that sleeps and
+breaks. Leaving by `exit` or `return` counts as breaking.
 
 Destructive-but-legitimate git (reset --hard, clean -f, push --force,
 branch -D, checkout/restore .) is handled by native `permissions.ask` rules,
@@ -44,42 +37,109 @@ which are documented to prompt even in bypassPermissions mode.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
+import importlib
 import json
 import os
 import re
-import shlex
+import stat
 import subprocess
 import sys
+from collections.abc import Iterator
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+LOAD_ERROR = helper = ""  # the file that did not load
+try:
+    for helper in ("shellwords", "shellrun", "gitconfigguard"):
+        importlib.import_module(helper)
+    from gitconfigguard import (
+        PUSH_SETTING,
+        check_alias,
+        check_alias_def,
+        check_push_settings,
+        check_value,
+        in_repository,
+        push_config,
+        push_remote,
+        push_target,
+        read_config,
+        read_setting,
+        split_git,
+    )
+    from shellrun import (
+        CONFIG_COMMAND,
+        GIT_RUNS,
+        IndexPaths,
+        add_words,
+        aliases_set,
+        as_word,
+        command_context,
+        config_call,
+        directories,
+        dynamic_setter,
+        functions,
+        git_fields,
+        inner_command,
+        keyword_mode,
+        names_changed,
+        repository_settings,
+        run_by_git,
+        runs,
+        shell_values,
+        shown,
+        with_args,
+        written,
+    )
+    from shellwords import (
+        ADD_SAFE,
+        ASSIGN,
+        COMMIT_LONG,
+        COMMIT_VALUE,
+        COMMIT_WITH_ARG,
+        GIT_COMMON,
+        PUSH_LONG,
+        PUSH_VALUE,
+        RUNTIME_VALUES,
+        SETTERS,
+        SHELLS,
+        SU,
+        Command,
+        Expands,
+        Filled,
+        Glob,
+        ParseError,
+        bulk_spec,
+        expand,
+        globbed_option,
+        name_of,
+        pick,
+        pipelines,
+        reads_stdin_code,
+        runtime,
+        runtime_arg,
+        skips_hooks,
+        strip_wrappers,
+        var_name,
+    )
+except Exception as exc:
+    # A half-written file loads, but lacks the names another one asks it for.
+    named = exc.name if isinstance(exc, ImportError) else ""
+    LOAD_ERROR = f"{named or helper}.py"
 
 HOME = os.path.expanduser("~")
 CLAUDE_HOME = os.environ.get("CLAUDE_HOME", os.path.join(HOME, ".claude"))
 NEVER_STAGE = os.path.join(CLAUDE_HOME, "config", "never-stage.txt")
 
-SEPARATORS = {";", "&", "&&", "|", "||", "|&", "\n", "(", ")", ";;"}
-WRAPPERS = {
-    "sudo",
-    "command",
-    "builtin",
-    "nohup",
-    "time",
-    "nice",
-    "exec",
-    "noglob",
-    "stdbuf",
-    "timeout",
-    "env",
-    "xargs",
-}
-SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 INTERPRETERS = {"python", "python3", "perl", "ruby", "node"}
 DB_CLIENTS = {"psql", "mysql", "mariadb", "sqlite3"}
 PROTECTED_BRANCHES = {"main", "master"}
-OVERRIDE_VARS = re.compile(
-    r"(ALLOW_MAIN_PUSH|ALLOW_PR_MERGE_PUSH|PIPELINEKIT_ALLOW_SECRET)="
+OVERRIDE_NAME = re.compile(
+    r"ALLOW_MAIN_PUSH|ALLOW_PR_MERGE_PUSH|PIPELINEKIT_ALLOW_SECRET"
 )
-SUBST = re.compile(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`")
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\s*\2(?=\s|$)", re.S)
+# The variables that decide which global and system git config git reads.
+CONFIG_NAME = re.compile(r"HOME|XDG_CONFIG_HOME|GIT_CONFIG\w*")
 
 
 class Verdict(Exception):
@@ -91,114 +151,93 @@ class Verdict(Exception):
 
 
 class Block(Verdict):
-    pass
+    """A refusal. `step` is what to do instead; it defaults to NEXT_STEP[rule]."""
+
+    def __init__(self, reason: str, rule: str, step: str = "") -> None:
+        super().__init__(reason, rule)
+        self.step = step or NEXT_STEP[rule]
 
 
 class Ask(Verdict):
     pass
 
 
-# ---------------------------------------------------------------- parsing
-
-
-def tokenize(cmd: str) -> list[str]:
-    lex = shlex.shlex(cmd, posix=True, punctuation_chars="();<>|&\n")
-    lex.whitespace = " \t\r"
-    lex.whitespace_split = True
-    return list(lex)
-
-
-def pipelines(cmd: str) -> list[list[list[str]]]:
-    """Split a command line into pipelines of segments (argv lists).
-
-    Command substitutions and `sh -c` strings are parsed recursively and
-    returned as extra pipelines. Raises Block if the text can't be parsed.
-    """
-    cmd = HEREDOC.sub("<<EOF\n", cmd)
-    try:
-        toks = tokenize(cmd)
-    except ValueError as exc:
-        raise Block(
-            f"could not parse the command ({exc}); simplify the quoting",
-            "parse.unparsable",
-        ) from None
-    out: list[list[list[str]]] = []
-    pipe: list[list[str]] = []
-    seg: list[str] = []
-    skip_next = False
-    for t in toks:
-        if skip_next:
-            skip_next = False
-            continue
-        if t in SEPARATORS or (set(t) <= set(";&|\n()") and t):
-            if seg:
-                pipe.append(seg)
-                seg = []
-            if t not in ("|", "|&") and pipe:
-                out.append(pipe)
-                pipe = []
-            continue
-        if set(t) <= set("<>&") and t:  # redirect operator: drop it and its target
-            skip_next = True
-            continue
-        seg.append(t)
-    if seg:
-        pipe.append(seg)
-    if pipe:
-        out.append(pipe)
-    extra: list[list[list[str]]] = []
-    for p in out:
-        for s in p:
-            for tok in s:
-                for m in SUBST.finditer(tok):
-                    extra += pipelines(m.group(1) or m.group(2) or "")
-            argv = strip_wrappers(s)
-            if argv and os.path.basename(argv[0]) in SHELLS | {"eval"}:
-                if os.path.basename(argv[0]) == "eval":
-                    extra += pipelines(" ".join(argv[1:]))
-                elif "-c" in argv[1:-1]:
-                    extra += pipelines(argv[argv.index("-c") + 1])
-    return out + extra
-
-
-def strip_wrappers(seg: list[str]) -> list[str]:
-    """Drop leading VAR=val assignments and wrapper commands (sudo, env, timeout...)."""
-    i = 0
-    while i < len(seg):
-        t = seg[i]
-        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
-            i += 1
-            continue
-        name = os.path.basename(t)
-        if name in WRAPPERS:
-            i += 1
-            # wrapper options (and the duration argument of timeout)
-            while i < len(seg) and (
-                seg[i].startswith("-")
-                or (name == "timeout" and re.match(r"^\d", seg[i]))
-            ):
-                i += 1
-            continue
-        break
-    return seg[i:]
-
-
-def name_of(argv: list[str]) -> str:
-    return os.path.basename(argv[0]) if argv else ""
+FETCH_STEP = "download to a file (curl -fsSLo file <url>), read it, then run it."
+PUSH_STEP = "git switch -c <branch>, git push -u origin <branch>, then open a PR."
+COMMIT_NAMED = "then git commit without -a or a bulk pathspec."
+# The `Next:` line of each block: the step to take instead.
+NEXT_STEP = {
+    "parse.unparsable": "simplify the quoting and run the command again.",
+    "git.no-verify": "run the command without --no-verify or -n, and fix what "
+    "the hook reports.",
+    "git.hookspath-option": "run the git command without the core.hooksPath setting.",
+    "git.config-hookspath": "leave core.hooksPath as it is; if it has to change, "
+    "ask the user to change it.",
+    "git.config-global": "ask the user to make the change to the global or "
+    "system git config.",
+    "git.config-environment": "run git without changing HOME, XDG_CONFIG_HOME "
+    "or GIT_CONFIG_*, and without env -i, sudo or su.",
+    "git.config-indirect": "run the git command itself instead of an alias or "
+    "include; if one is needed, ask the user to add it.",
+    "git.override-variable": "run the command without that variable; only the "
+    "user sets it.",
+    "git.remote-change": "ask the user to change the remotes.",
+    "git.push-remote": "push to origin: git push origin <branch>.",
+    "git.push-protected": PUSH_STEP,
+    "git.push-all": "push one branch: git push origin <branch>.",
+    "git.hookless-commit": "make the commit with git commit, so the hooks run.",
+    "git.never-stage": "leave that path out and git add the other files by name.",
+    "git.never-stage-missing": "run /kit; it names the installer command that "
+    "puts the list back.",
+    "git.bulk-staging": "git add the files by name; git status lists them.",
+    "git.add-expansion": "name the files literally, without $ or backticks.",
+    "git.pathspec-file": "name the files on the command line.",
+    "docker.mount-sensitive": "mount the project or a directory under it "
+    "instead, for example -v .:/app.",
+    "docker.mount-variable": "write the mount source as a literal path.",
+    "fetch.pipe-to-shell": FETCH_STEP,
+    "fetch.substitution": FETCH_STEP,
+    "fetch.process-substitution": FETCH_STEP,
+}
+# The step of each ParseError that shellrun.py raises for something other than
+# the quoting. Its texts are here because that file is close to its size limit.
+PARSE_STEP = {
+    "a git argument list known only at run time cannot be checked": "write the "
+    'arguments out, or pass one quoted value such as "$1" to an option such as -m.',
+    "a clone setting known only at run time cannot be checked": "write the "
+    "setting out literally.",
+    "too many loop values to check": "run the command once per value, written out.",
+    "could not identify the here-document delimiter": "end the here-document "
+    "with a plain word such as EOF.",
+}
+CHECK_STEP = "run /kit to see what is broken, then run the command again."
+OWN_STEP = "run git in a command of its own; only the user sets that variable."
+LITERAL_STEP = "name the variable literally, without $, backticks or braces."
 
 
 # ---------------------------------------------------------------- never-stage
 
 
+DENY = "; default-deny"
+
+
 def load_patterns(path: str = NEVER_STAGE) -> list[str]:
+    """The patterns of the never-stage list. Only a regular file is read: the
+    open does not wait, so a named pipe at the path cannot hang the hook."""
     try:
-        with open(path, encoding="utf-8") as f:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with open(fd, encoding="utf-8") as f:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise Block(
+                    f"never-stage list at {path} is not a regular file{DENY}",
+                    "git.never-stage-missing",
+                )
             return [
                 ln.strip() for ln in f if ln.strip() and not ln.lstrip().startswith("#")
             ]
     except OSError:
         raise Block(
-            f"never-stage list missing at {path}; default-deny",
+            f"never-stage list missing at {path}{DENY}",
             "git.never-stage-missing",
         ) from None
 
@@ -207,7 +246,7 @@ def _match_one(path: str, pat: str) -> bool:
     """gitignore-style match of a repo-relative path against one pattern."""
     dir_only = pat.endswith("/")
     pat = pat.rstrip("/")
-    parts = path.split("/")
+    parts = path.rstrip("/").split("/")
     if pat.startswith("**/"):
         pat, anchored = pat[3:], False
     else:
@@ -218,8 +257,8 @@ def _match_one(path: str, pat: str) -> bool:
     for i in starts:
         # The pattern may match the path or any parent directory of it.
         for k in range(i + width, len(parts) + 1):
-            if dir_only and k == len(parts):
-                break  # dir pattern: something must live under the match
+            if dir_only and k == len(parts) and not path.endswith("/"):
+                break
             if fnmatch.fnmatchcase("/".join(parts[i:k]), pat):
                 return True
             if not anchored:
@@ -227,33 +266,118 @@ def _match_one(path: str, pat: str) -> bool:
     return False
 
 
-def never_stage(path: str, patterns: list[str]) -> str | None:
-    """Return the pattern that makes `path` protected, or None. `!pat` re-allows."""
+def never_stage(path: str, patterns: list[str], fold: bool = False) -> str | None:
+    """Return the pattern that makes `path` protected, or None. `!pat` re-allows.
+    With `fold`, case is ignored, as git ignores it with core.ignorecase set."""
     path = path.replace("\\", "/")
     path = path[2:] if path.startswith("./") else path
+    key = path.lower() if fold else path
     hit = None
     for pat in patterns:
-        if pat.startswith("!"):
-            if hit and _match_one(path, pat[1:]):
+        test = pat.lower() if fold else pat
+        if test.startswith("!"):
+            if hit and _match_one(key, test[1:]):
                 hit = None
-        elif _match_one(path, pat):
+        elif _match_one(key, test):
             hit = pat
     return hit
 
 
-# ---------------------------------------------------------------- git
+# ---------------------------------------------------------------- pre-commit
 
-GIT_GLOBAL_WITH_ARG = {
-    "-C",
-    "-c",
-    "--git-dir",
-    "--work-tree",
-    "--namespace",
-    "--config-env",
-    "--exec-path",
-    "--super-prefix",
-    "--list-cmds",
-}
+# The installed list: <kit>/config/never-stage.txt
+HOOK_LIST = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+    "config",
+    "never-stage.txt",
+)
+REFUSED = 3
+
+
+def staged_paths() -> list[str]:
+    """Paths the commit adds or changes. GIT_INDEX_FILE names the index it is
+    made from, also for `commit -a` and `commit <paths>`."""
+    p = subprocess.run(
+        ["git", "diff", "--cached", "--raw", "-z", "--no-renames"]
+        + ["--diff-filter=d", "--ignore-submodules=none"],
+        capture_output=True,
+        timeout=60,
+        check=True,
+    )
+    fields = iter(p.stdout.split(b"\0"))
+    return [
+        os.fsdecode(next(fields)) + ("/" if meta.split()[1] == b"160000" else "")
+        for meta in fields
+        if meta
+    ]
+
+
+def pre_commit(hook: str = "pre-commit") -> int:
+    """Exit 3 refuses the commit or merge, 0 allows it, others only warn."""
+    with contextlib.suppress(AttributeError):  # None: no stream
+        sys.stderr.reconfigure(errors="backslashreplace")
+    merge = hook == "pre-merge-commit"
+    try:
+        patterns = load_patterns(HOOK_LIST)
+        fold = ignores_case(os.getcwd())
+        hits = [
+            (p.rstrip("/"), pat)
+            for p in staged_paths()
+            if (pat := never_stage(p, patterns, fold))
+        ]
+    except Block as exc:
+        say(f"{hook}: {str(exc).removesuffix(DENY)}")
+        return 2
+    except Exception as exc:
+        say(f"{hook}: never-stage check failed ({type(exc).__name__})")
+        return 2
+    if not hits:
+        return 0
+    failed = ""
+    try:
+        import mergecheck
+
+        hits = mergecheck.beyond_base(hits, hook)
+    except Exception as exc:
+        failed = str(exc) or type(exc).__name__
+        reason = f"never-stage: cannot compare with the base branches: {failed}"
+        record("error", "pre-commit.never-stage-base-failed", reason, hook=hook)
+    if not hits:
+        return 0
+    done = "merge not recorded, it brings in" if merge else "commit refused, staged"
+    say(f"{hook}: {done} path(s) on the never-stage list ({HOOK_LIST}):")
+    for path, pat in hits:
+        say(f"  {shown(path)} (pattern '{pat}')")
+    if failed:
+        say(
+            f"{hook}: cannot tell whether these paths come from a base branch "
+            f"({shown(failed)}); run /kit"
+        )
+    paths = [path for path, _ in hits]
+    top = ":/" if os.environ.get("GIT_PREFIX") and not merge else ""
+    what = " ".join(as_word(top + p) for p in paths) if len(paths) <= 3 else "<path>..."
+    left = "the merge is left unfinished" if merge else "the files stay on disk"
+    say(
+        f"These must not be committed; {left}. Tracked on purpose? "
+        "Put !/<path> last in that list; it counts for every repository on this "
+        "machine. [pre-commit.never-stage]"
+    )
+    step = (
+        f"git merge --abort, take {what} out of the branch you merge, then merge again."
+        if merge
+        else f"git reset -q -- {what}, then commit without -a or "
+        f"{'that path' if len(paths) == 1 else 'those paths'}."
+    )
+    say(f"Next: {step}")
+    how = "merged" if merge else "staged"
+    reason = f"{how} '{paths[0]}' matches never-stage pattern '{hits[0][1]}'"
+    if len(hits) > 1:
+        reason += f"; {len(hits) - 1} more path(s)"
+    record("block", "pre-commit.never-stage", reason, hook=hook)
+    return REFUSED
+
+
+# ---------------------------------------------------------------- git
 
 
 def run_git(cwd: str, *args: str) -> tuple[int, str]:
@@ -266,142 +390,142 @@ def run_git(cwd: str, *args: str) -> tuple[int, str]:
         return 1, ""
 
 
-def split_git(argv: list[str], cwd: str) -> tuple[str, list[str], str]:
-    """Return (subcommand, args, effective cwd) after git's global options."""
-    i = 1
-    while i < len(argv) and argv[i].startswith("-"):
-        opt = argv[i]
-        key, eq, val = opt.partition("=")
-        if key in GIT_GLOBAL_WITH_ARG and not eq:
-            val = argv[i + 1] if i + 1 < len(argv) else ""
-            i += 1
-        if key in ("-c", "--config-env") and re.match(r"(?i)\s*core\.hookspath\b", val):
+def ignores_case(cwd: str) -> bool:
+    """Whether git in `cwd` takes paths that differ only in case as one."""
+    return run_git(cwd, "config", "--bool", "core.ignorecase")[1].strip() == "true"
+
+
+@contextlib.contextmanager
+def deeper(ctx: dict, alias: bool = True) -> Iterator[None]:
+    """Limit recursion through aliases, config values and nested shells."""
+    if ctx["depth"] >= 4:
+        if alias:
             raise Block(
-                "git -c core.hooksPath=... bypasses the git hooks",
-                "git.hookspath-option",
+                "a git alias or config value calls itself too deeply to be checked",
+                "git.config-indirect",
             )
-        if key == "-C" and val:
-            cwd = os.path.join(cwd, os.path.expanduser(val))
-        i += 1
-    sub = argv[i] if i < len(argv) else ""
-    return sub, argv[i + 1 :], cwd
-
-
-def check_git(argv: list[str], cwd: str, ctx: dict) -> None:
-    sub, args, gcwd = split_git(argv, cwd)
-    if "--no-verify" in args:
-        raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
-    if sub == "config":
-        check_git_config(args)
-    elif sub == "remote" and args and args[0] in ("add", "set-url"):
         raise Block(
-            f"git remote {args[0]} is not allowed; ask the user to change remotes",
-            "git.remote-change",
+            "the command nests shells too deeply to be checked", "parse.unparsable"
         )
+    ctx["depth"] += 1
+    try:
+        yield
+    finally:
+        ctx["depth"] -= 1
+
+
+def check_setting(
+    how: str, setting: str, cwd: str, ctx: dict, defs: dict[str, str]
+) -> None:
+    """A `-c key=value` or `--config-env key=VAR` given to git."""
+    if re.match(r"(?i)\s*core\.hookspath\b", setting):
+        raise Block(
+            "git -c core.hooksPath=... bypasses the git hooks", "git.hookspath-option"
+        )
+    key, value = read_setting(how, setting, ctx["vars"], Block)
+    if key == "core.ignorecase":
+        ctx["ignorecase"] = "=" not in setting or value.lower() not in (
+            "false",
+            "no",
+            "off",
+            "0",
+            "",
+        )
+    if PUSH_SETTING.fullmatch(key):
+        ctx.setdefault("push_settings", []).append((key, value))
+        return
+    if key.startswith("alias."):
+        defs[key[6:]] = value
+    check_config_value(key, value, cwd, ctx)
+
+
+def check_config_value(key: str, value: str, cwd: str, ctx: dict) -> None:
+    """Check a value that git runs: an alias, or a command such as core.editor."""
+    if key.startswith("alias."):
+        check_alias_def(value, cwd, ctx, deeper, check_setting, read_commit, Block)
+    elif CONFIG_COMMAND.fullmatch(key):
+        check_value(value, cwd, ctx, deeper, walk)
+
+
+def check_git(
+    argv: list[str], cwd: str, ctx: dict, defs: dict[str, str] | None = None
+) -> None:
+    ctx = dict(ctx, push_settings=list(ctx.get("push_settings", ())))
+    defs = dict(ctx["defs"]) if defs is None else defs
+    sub, args, gcwd = split_git(argv, cwd, ctx, defs, check_setting)
+    calls = git_fields(args, ctx, cwd, sub)
+    for fields in calls:
+        check_args(argv, sub, fields, gcwd, ctx, defs)
+
+
+def check_args(
+    argv: list[str], sub: str, args: list[str], gcwd: str, ctx: dict, defs: dict
+) -> None:
+    if skips_hooks(args):
+        raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
+    if runtime(sub) >= 0 or "$" in sub or "`" in sub or isinstance(sub, Glob):
+        raise Block(
+            "a git subcommand built at run time cannot be checked",
+            "parse.unparsable",
+            step="name the git subcommand literally.",
+        )
+    if globbed_option(argv, sub, args):
+        raise Block(
+            "a git option or refspec with *, ? or [ cannot be checked",
+            "parse.unparsable",
+            step="write it without *, ? or [, or quote it.",
+        )
+    arg = runtime_arg(sub, args) if sub in RUNTIME_VALUES else None
+    if arg is not None:
+        if isinstance(arg, Filled):  # name what the written words break first
+            known = [a for a in args if not isinstance(a, Filled)]
+            check_subcommand(sub, known, gcwd, ctx, defs)
+        raise Block(
+            f"a git {sub} argument known only at run time cannot be checked",
+            "parse.unparsable",
+            step="write the argument out literally.",
+        )
+    check_subcommand(sub, args, gcwd, ctx, defs)
+
+
+def check_subcommand(
+    sub: str, args: list[str], gcwd: str, ctx: dict, defs: dict[str, str]
+) -> None:
+    for text in run_by_git(sub, args):
+        with deeper(ctx, alias=False):
+            walk(pipelines(text), gcwd, ctx, text)
+    if sub == "config":
+        check_git_config(args, gcwd, ctx)
+    elif sub in ("clone", "init", "init-db"):
+        for setting in repository_settings(sub, args):
+            if setting is None:
+                raise Block(
+                    "a repository template can install hooks or config",
+                    "git.config-indirect",
+                    step="run it without --template (and without init.templateDir).",
+                )
+            check_setting("-c", setting, gcwd, ctx, defs)
+    elif sub == "remote" and args and args[0] in ("add", "set-url"):
+        raise Block(f"git remote {args[0]} is not allowed", "git.remote-change")
     elif sub == "push":
-        check_push(args, gcwd)
+        settings = ctx.get("push_settings", [])
+        check_push_settings(settings, gcwd, ctx, PROTECTED_BRANCHES, check_push, Block)
+        check_push(args, gcwd, ctx)
+    elif sub in ("send-pack", "http-push"):
+        raise Block(f"git {sub} skips the pre-push hook", "git.push-remote")
     elif sub in ("add", "stage"):
         check_add(args, gcwd, ctx)
     elif sub == "commit":
         check_commit(args, gcwd, ctx)
-
-
-def check_git_config(args: list[str]) -> None:
-    read_flags = {
-        "--get",
-        "--get-all",
-        "--get-regexp",
-        "--get-urlmatch",
-        "--list",
-        "-l",
-        "--get-color",
-        "--get-colorbool",
-    }
-    write_flags = {
-        "--unset",
-        "--unset-all",
-        "--add",
-        "--replace-all",
-        "--edit",
-        "-e",
-        "--rename-section",
-        "--remove-section",
-    }
-    scoped = any(a in ("--global", "--system") for a in args)
-    if args and args[0] in ("get", "list"):
-        return
-    positional = [a for a in args if not a.startswith("-")]
-    if args and args[0] in ("set", "unset", "edit", "rename-section", "remove-section"):
-        is_write, positional = True, positional[1:]
-    elif any(a in read_flags for a in args):
-        is_write = False
-    else:
-        is_write = any(a in write_flags for a in args) or len(positional) >= 2
-    if not is_write:
-        return
-    if any(p.lower() == "core.hookspath" for p in positional):
+    elif sub == "update-index":
+        check_update_index(args, gcwd, ctx)
+    elif sub in ("commit-tree", "fast-import"):
         raise Block(
-            "changing core.hooksPath bypasses the git hooks; ask the user",
-            "git.config-hookspath",
+            f"git {sub} makes commits without running the git hooks",
+            "git.hookless-commit",
         )
-    if scoped:
-        raise Block(
-            "git config --global/--system writes are not allowed; ask the user",
-            "git.config-global",
-        )
-
-
-REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-
-
-def check_push(args: list[str], cwd: str) -> None:
-    with_arg = {"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
-    positional: list[str] = []
-    remote = None
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a in ("--all", "--mirror", "--branches"):
-            raise Block(
-                f"git push {a} would push main/master too; push one branch",
-                "git.push-all",
-            )
-        if a.startswith("--repo="):
-            remote = a.split("=", 1)[1]
-        elif a in with_arg:
-            if a == "--repo" and i + 1 < len(args):
-                remote = args[i + 1]
-            i += 1
-        elif a == "--":
-            positional += args[i + 1 :]
-            break
-        elif not a.startswith("-"):
-            positional.append(a)
-        i += 1
-    if remote is None and positional:
-        remote = positional.pop(0)
-    if remote is not None and remote != "origin":
-        # A URL can carry a password: only the name of a remote is repeated.
-        named = REMOTE_NAME.fullmatch(remote)
-        where = f"remote '{remote}'" if named else "a URL or path"
-        raise Block(f"push to {where} is not allowed; only origin", "git.push-remote")
-    refspecs = positional
-    if not refspecs:
-        rc, out = run_git(cwd, "symbolic-ref", "--short", "-q", "HEAD")
-        refspecs = [out.strip()] if rc == 0 and out.strip() else []
-    for spec in refspecs:
-        dst = spec.split(":", 1)[1] if ":" in spec else spec
-        dst = dst.lstrip("+")
-        if dst == "HEAD":
-            rc, out = run_git(cwd, "symbolic-ref", "--short", "-q", "HEAD")
-            dst = out.strip()
-        if dst.startswith(("refs/heads/", "heads/")):
-            dst = dst.split("heads/", 1)[1]
-        if dst in PROTECTED_BRANCHES and not spec.startswith(":"):
-            raise Block(
-                f"direct push to {dst} is not allowed; push a branch and open a PR",
-                "git.push-protected",
-            )
+    elif sub and sub not in GIT_COMMON | {"difftool", "filter-branch"}:
+        check_alias(sub, args, gcwd, ctx, defs, run_git, deeper, walk, check_git)
 
 
 def in_worktree(cwd: str) -> bool:
@@ -418,87 +542,69 @@ def repo_rel(cwd: str, path: str) -> str:
     if rc == 0 and top.strip():
         rel = os.path.relpath(absp, top.strip())
         if not rel.startswith(".."):
-            return rel
-    return path
+            path = rel
+    return path + "/" if os.path.isdir(absp) and not os.path.islink(absp) else path
 
 
-def check_paths(paths: list[str], ctx: dict, how: str) -> None:
+def check_paths(paths: list[str], ctx: dict, how: str, cwd: str) -> None:
+    if not paths:
+        return
     if "patterns" not in ctx:
         ctx["patterns"] = load_patterns()
-    pats = ctx["patterns"]
+    folds = ctx.setdefault("fold", {})
+    if cwd not in folds:
+        folds[cwd] = ignores_case(cwd)
     for p in paths:
-        hit = never_stage(p, pats)
+        hit = never_stage(p, ctx["patterns"], ctx.get("ignorecase", folds[cwd]))
         if hit:
             raise Block(
                 f"{how} '{p}' matches never-stage pattern '{hit}' "
                 f"({NEVER_STAGE}); it must not be committed",
                 "git.never-stage",
+                step=f"leave '{p}' out and git add the other files by name; "
+                "the file stays on disk."
+                if how == "staging"
+                else f"leave '{p}' out: git add the other files by name, "
+                "then git commit without -a or that path.",
             )
-
-
-BULK_PATHSPECS = {
-    ".",
-    "./",
-    ":/",
-    ":",
-    "*",
-    "-A",
-    "--all",
-    "-u",
-    "--update",
-    "--no-ignore-removal",
-}
 
 
 def check_add(args: list[str], cwd: str, ctx: dict) -> None:
-    flags = [a for a in args if a.startswith("-") and a != "--"]
-    after_dd = args[args.index("--") + 1 :] if "--" in args else []
-    specs = after_dd + [
-        a for a in args[: len(args) - len(after_dd)] if not a.startswith("-")
-    ]
+    flags, specs = add_words(args)
     for s in specs:
-        if "$" in s or "`" in s:
+        if runtime(s) >= 0 or "$" in s or "`" in s:
             raise Block(
-                f"git add path '{s}' uses shell expansion; name the files literally",
+                f"git add path '{s}' is known only at run time",
                 "git.add-expansion",
             )
-    if any(f.startswith("--pathspec-from-file") for f in flags):
+    if "--pathspec-from-file" in flags:
         raise Block(
-            "git add --pathspec-from-file can't be checked; name the files",
+            "git add --pathspec-from-file can't be checked",
             "git.pathspec-file",
         )
     bulk = [
-        a
+        getattr(a, "pattern", a)
         for a in flags + specs
-        if a in BULK_PATHSPECS
+        if bulk_spec(a)
         or a.startswith(":(")
         or (a.startswith("-") and not a.startswith("--") and set(a[1:]) & {"A", "u"})
     ]
     if bulk and not in_worktree(cwd):
         raise Block(
-            f"bulk staging ({bulk[0]}) may stage protected files; "
-            "git add specific paths instead",
+            f"bulk staging ({bulk[0]}) may stage protected files",
             "git.bulk-staging",
         )
     check_paths(
-        [repo_rel(cwd, s) for s in specs if not s.startswith(":")], ctx, "staging"
+        [repo_rel(cwd, s) for s in specs if not s.startswith(":")],
+        ctx,
+        "staging",
+        cwd,
     )
     # Ask git what the command would actually stage (covers dirs, globs, -A, -u).
     safe_flags = [
         f
         for f in flags
-        if f
-        in (
-            "-A",
-            "--all",
-            "-u",
-            "--update",
-            "-f",
-            "--force",
-            "--no-ignore-removal",
-            "--sparse",
-        )
-        or (f.startswith("-") and not f.startswith("--") and set(f[1:]) <= set("Auf"))
+        if f in ADD_SAFE or (f[1:2] != "-" and set(f[1:]) <= set("Auf"))
     ]
     rc, out = run_git(
         cwd,
@@ -512,27 +618,12 @@ def check_add(args: list[str], cwd: str, ctx: dict) -> None:
         *specs,
     )
     staged = [m.group(1) for m in re.finditer(r"^add '(.*)'$", out, re.M)]
-    check_paths(staged, ctx, "staging")
+    check_paths(staged, ctx, "staging", cwd)
 
 
-COMMIT_WITH_ARG = set("mFcCt")
-COMMIT_LONG_WITH_ARG = {
-    "--message",
-    "--file",
-    "--reuse-message",
-    "--reedit-message",
-    "--template",
-    "--author",
-    "--date",
-    "--fixup",
-    "--squash",
-    "--trailer",
-    "--cleanup",
-    "--pathspec-from-file",
-}
-
-
-def check_commit(args: list[str], cwd: str, ctx: dict) -> None:
+def read_commit(args: list[str]) -> tuple[bool, list[str]]:
+    """(whether git commit -a is given, the pathspecs) of git commit's
+    arguments; refuses -n and --pathspec-from-file."""
     all_flag = False
     specs: list[str] = []
     i = 0
@@ -542,15 +633,16 @@ def check_commit(args: list[str], cwd: str, ctx: dict) -> None:
             specs += args[i + 1 :]
             break
         if a.startswith("--"):
-            key = a.split("=", 1)[0]
-            if key == "--all":
+            key, eq, _ = a.partition("=")
+            name = pick(key, COMMIT_LONG)
+            if name == "all":
                 all_flag = True
-            if key == "--pathspec-from-file":
+            if name == "pathspec-from-file":
                 raise Block(
-                    "git commit --pathspec-from-file can't be checked; name the files",
+                    "git commit --pathspec-from-file can't be checked",
                     "git.pathspec-file",
                 )
-            if key in COMMIT_LONG_WITH_ARG and "=" not in a:
+            if name in COMMIT_VALUE and not eq:
                 i += 1
         elif a.startswith("-") and len(a) > 1:
             for j, ch in enumerate(a[1:]):
@@ -561,6 +653,8 @@ def check_commit(args: list[str], cwd: str, ctx: dict) -> None:
                     )
                 if ch == "a":
                     all_flag = True
+                if ch in "Su":  # the rest of the word is the optional value
+                    break
                 if ch in COMMIT_WITH_ARG:
                     if j == len(a) - 2:  # argument is the next token
                         i += 1
@@ -568,28 +662,161 @@ def check_commit(args: list[str], cwd: str, ctx: dict) -> None:
         else:
             specs.append(a)
         i += 1
+    return all_flag, specs
+
+
+def check_commit(args: list[str], cwd: str, ctx: dict) -> None:
+    all_flag, specs = read_commit(args)
     if all_flag:
         if not in_worktree(cwd):
             raise Block(
-                "git commit -a may commit protected files; "
-                "git add specific paths first",
+                "git commit -a may commit protected files",
                 "git.bulk-staging",
+                step=f"git add the files by name, {COMMIT_NAMED}",
             )
         rc, out = run_git(cwd, "-c", "core.quotepath=off", "diff", "--name-only")
-        check_paths(out.split("\n") if out else [], ctx, "committing")
+        check_paths(out.split("\n") if out else [], ctx, "committing", cwd)
     if specs:
-        if any(
-            s in BULK_PATHSPECS or s.startswith(":") for s in specs
-        ) and not in_worktree(cwd):
+        if any(bulk_spec(s) or s.startswith(":") for s in specs) and not in_worktree(
+            cwd
+        ):
             raise Block(
                 "git commit with a bulk pathspec may commit protected files",
                 "git.bulk-staging",
+                step=f"git add the files by name, {COMMIT_NAMED}",
             )
         check_paths(
             [repo_rel(cwd, s) for s in specs if not s.startswith(":")],
             ctx,
             "committing",
+            cwd,
         )
+
+
+def check_update_index(args: list[str], cwd: str, ctx: dict) -> None:
+    """git update-index stages each path it is given, and --cacheinfo puts
+    any object in the index under a path: both get the never-stage check."""
+    found = IndexPaths(args)
+    if found.stdin:
+        raise Block(
+            f"git update-index --{found.stdin} reads the paths from stdin, "
+            "so they can't be checked",
+            "git.pathspec-file",
+        )
+    if found.unknown():
+        raise Block(
+            f"git update-index path '{found.unknown()}' uses shell expansion",
+            "git.add-expansion",
+        )
+    check_paths(
+        [repo_rel(cwd, p) for p in found.paths] + [p for p in found.named if p],
+        ctx,
+        "staging",
+        cwd,
+    )
+
+
+def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
+    global_write, setting = read_config(args, PROTECTED_BRANCHES, Block, cwd)
+    if global_write:
+        raise Block(
+            "writes to the global or system git config are not allowed",
+            "git.config-global",
+        )
+    if setting:
+        key, value = setting
+        if key.startswith("alias."):  # for a later use
+            ctx["defs"][key[6:].removesuffix(".command")] = value
+        check_config_value(key, value, cwd, ctx)
+
+
+REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def check_push(args: list[str], cwd: str, ctx: dict) -> None:
+    positional: list[str] = []
+    remote = None
+    delete = False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            positional += args[i + 1 :]
+            break
+        if a.startswith("--"):
+            key, eq, val = a.partition("=")
+            name = pick(key, PUSH_LONG)
+            if name in ("all", "branches", "mirror"):
+                raise Block(
+                    f"git push --{name} would push main/master too",
+                    "git.push-all",
+                )
+            if name in PUSH_VALUE and not eq:
+                val = args[i + 1] if i + 1 < len(args) else ""
+                i += 1
+            if name == "repo":
+                remote = val
+            delete = delete or name == "delete"
+        elif a.startswith("-") and len(a) > 1:
+            delete = delete or "d" in a.partition("o")[0]
+            if a.find("o") == len(a) - 1:  # -o takes the next word
+                i += 1
+        else:
+            positional.append(a)
+        i += 1
+    if remote is None and positional:
+        remote = positional.pop(0)
+    head = (*in_repository(ctx), "symbolic-ref", "--short", "-q", "HEAD")
+    branch = run_git(cwd, *head)[1].strip()
+    config = push_config(cwd, ctx, run_git)
+    if config is None and (remote is None or ctx.get("push_settings")):
+        raise ParseError(
+            "cannot tell where this git push goes: its repository is not known",
+            "cd to a literal path first, or name both: git push origin <branch>.",
+        )
+    config = config or {}
+    step = ""
+    if remote is None:
+        remote = push_remote(branch, config)
+        # `.` is this repository itself; what the push changes is checked below.
+        remote = "origin" if remote == "." else remote
+        step = "name the remote: git push origin <branch>."
+    if remote != "origin":
+        # A URL can carry a password: only the name of a remote is repeated.
+        named = REMOTE_NAME.fullmatch(remote)
+        where = f"remote '{remote}'" if named else "a URL or path"
+        why = " (git takes it from its config when none is named)" if step else ""
+        raise Block(
+            f"push to {where}{why} is not allowed; only origin",
+            "git.push-remote",
+            step=step,
+        )
+    refspecs = positional or ([branch] if branch else [])
+    for spec in refspecs:
+        dst = spec.split(":", 1)[1] if ":" in spec else spec
+        if ":" not in spec and not delete:
+            dst = push_target(spec, config)
+        dst = dst.lstrip("+")
+        if "*" in dst or spec.lstrip("+") == ":":
+            raise Block(
+                "git push with a wildcard or : refspec may push main/master too",
+                "git.push-all",
+            )
+        if dst in ("HEAD", "@"):
+            dst = branch
+        if dst.startswith(("refs/heads/", "heads/")):
+            dst = dst.split("heads/", 1)[1]
+        if dst in PROTECTED_BRANCHES and (delete or spec.lstrip("+")[:1] == ":"):
+            raise Block(
+                f"deleting {dst} on the remote is not allowed",
+                "git.push-protected",
+                step="ask the user to delete it, or name another branch.",
+            )
+        if dst in PROTECTED_BRANCHES:
+            raise Block(
+                f"direct push to {dst} is not allowed",
+                "git.push-protected",
+            )
 
 
 # ---------------------------------------------------------------- docker
@@ -639,7 +866,7 @@ def host_path(src: str, cwd: str) -> str | None:
     src = re.sub(r"^\$\{?PWD\}?|^\$\(pwd\)", cwd, src)
     if "$" in src or "`" in src:
         raise Block(
-            f"docker mount source '{src}' has an unresolved variable; spell it out",
+            f"docker mount source '{src}' has an unresolved variable",
             "docker.mount-variable",
         )
     return os.path.realpath(os.path.join(cwd, os.path.expanduser(src)))
@@ -701,29 +928,6 @@ def mount_source(flag: str, val: str) -> str:
 # ---------------------------------------------------------------- fetch / sql
 
 
-def reads_stdin_code(argv: list[str]) -> bool:
-    name = name_of(argv)
-    if name in SHELLS:
-        for a in argv[1:]:
-            if a == "-c":
-                return False
-            if a in ("-s", "--"):
-                return True
-            if not a.startswith("-"):
-                return False
-        return True
-    if re.match(r"^(python3?(\.\d+)?|perl|ruby|node)$", name):
-        for a in argv[1:]:
-            if a in ("-c", "-e", "-m", "-E", "--eval", "-p"):
-                return False
-            if a == "-":
-                return True
-            if not a.startswith("-"):
-                return False
-        return True
-    return name == "source" or name == "."
-
-
 FETCH_SUBST = re.compile(r"(\$\(|`)\s*(\S*/)?(curl|wget)\b")
 PROC_SUBST = re.compile(
     r"(^|[;&|(\s])(source|\.|eval|(ba|z|da|k)?sh|python3?|perl|ruby|node)"
@@ -739,7 +943,7 @@ def check_fetch(pipeline: list[list[str]], raw: str) -> None:
             seen_fetch = True
         elif seen_fetch and argv and reads_stdin_code(argv):
             raise Block(
-                "piping a download into a shell or interpreter; download, inspect, run",
+                "piping a download into a shell or interpreter",
                 "fetch.pipe-to-shell",
             )
         # bash -c "$(curl ...)", eval "$(curl ...)", python3 -c "$(curl ...)"
@@ -749,13 +953,13 @@ def check_fetch(pipeline: list[list[str]], raw: str) -> None:
             and any(FETCH_SUBST.search(t) for t in argv[1:])
         ):
             raise Block(
-                "running downloaded code via substitution; download, inspect, then run",
+                "running downloaded code via substitution",
                 "fetch.substitution",
             )
     # bash <(curl ...), source <(wget ...): the tokenizer splits `<(`; match text.
     if PROC_SUBST.search(raw):
         raise Block(
-            "running downloaded code via process substitution; download, inspect, run",
+            "running downloaded code via process substitution",
             "fetch.process-substitution",
         )
 
@@ -775,232 +979,245 @@ def check_sql(pipes: list[list[list[str]]], raw: str) -> None:
         )
 
 
-# ---------------------------------------------------------------- wait (warn only)
-
-# A waiting loop: a `while`/`until` loop that sleeps, spins idle on a command or
-# breaks out of `while true`/`until false`, or a `for` loop that sleeps and breaks.
-EXITS = {"break", "exit", "return"}
-LOOP_KEYWORDS = {"if", "then", "elif", "else", "fi", "{", "}", "!"}
-IDLE = {":", "true", "echo", "printf"}
-FOREVER = {"while": {"true", ":"}, "until": {"false"}}
-WAIT_ENTRIES = ("sleep", "while", "until", "for")
-MASK = str.maketrans("$`", "\x01\x02")
-UNMASK = str.maketrans("\x01\x02", "$`")
-WAIT_NOTE = (
-    "Warning only, the command runs. This command is a waiting loop (a sleep"
-    " or polling loop), which holds the tool call or spends a call on every"
-    " check. The foreground alternative: run the long command itself (the test"
-    " suite, the build, `gh run watch`) in the foreground with a timeout of at"
-    " most 10 minutes (600000 ms). If it needs longer, run the same blocking"
-    " command again rather than sleeping. [wait.poll-loop]"
-)
-
-
-def mask_single_quoted(cmd: str) -> str:
-    """Hide `$` and backticks inside single quotes, where nothing is substituted."""
-    out: list[str] = []
-    quote = ""
-    i = 0
-    while i < len(cmd):
-        c = cmd[i]
-        if quote == "'":
-            quote = "" if c == "'" else quote
-            out.append(c.translate(MASK))
-        elif c == "\\":
-            out.append(cmd[i : i + 2])
-            i += 1
-        else:
-            if c == '"' or (c == "'" and not quote):
-                quote = "" if quote else c
-            out.append(c)
-        i += 1
-    return "".join(out)
-
-
-def segments(
-    cmd: str, bodies: list[tuple[str, bool]]
-) -> list[tuple[list[str], list[str], list[str]]]:
-    """The simple commands of a line in order, keywords kept, redirects dropped.
-
-    Each comes with the text a heredoc or here-string feeds to its stdin, and
-    the bodies of its unquoted heredocs, whose substitutions this shell runs.
-    `bodies` holds the heredocs of the outer lines, whose markers a
-    substitution keeps; this line's heredocs are added to it.
-    """
-
-    def keep(m: re.Match) -> str:
-        head, _, rest = m.group(0).partition("\n")
-        bodies.append((rest.rsplit("\n", 1)[0], m.group(1) == ""))
-        tail = head[re.match(r"<<-?\s*(['\"]?)\w+\1", head).end() :]
-        return f"<<\x03{len(bodies) - 1}{tail}\n"
-
-    out = []
-    seg: list[str] = []
-    fed: list[str] = []
-    expanded: list[str] = []
-    redirect = ""
-    for t in tokenize(mask_single_quoted(HEREDOC.sub(keep, cmd))):
-        if redirect == "<<<":
-            fed.append(t)
-        elif redirect == "<<" and re.fullmatch("\x03\\d+", t):
-            body, unquoted = bodies[int(t[1:])]
-            fed.append(body)
-            expanded += [body] if unquoted else []
-        if redirect:
-            redirect = ""
-        elif t in SEPARATORS or (set(t) <= set(";&|\n()") and t):
-            if seg:
-                out.append((seg, fed, expanded))
-            seg, fed, expanded = [], [], []
-        elif set(t) <= set("<>&") and t:
-            redirect = t
-        else:
-            seg.append(t)
-    return out + [(seg, fed, expanded)] if seg else out
-
-
-def waits(kind: str, cond: list[str], body: list[str]) -> bool:
-    """Whether a loop is a waiting loop (see above); `while read` loops do work."""
-    if kind == "for":
-        return "sleep" in body and bool(EXITS & set(body))
-    if "read" in cond:
-        return False
-    if "sleep" in cond + body:
-        return True
-    if cond and set(cond) <= FOREVER[kind]:
-        return bool(EXITS & set(body)) and "read" not in body
-    return set(body) <= IDLE and bool(set(cond) - {"true", "false", ":"})
-
-
-def poll_loop(cmd: str, depth: int = 0, outer: tuple = ()) -> str:
-    """The `if` entry that owns the first waiting loop of the line, or "".
-
-    The loop may sit in text the line hands to a shell: `sh -c`, `eval`, a
-    heredoc or here-string fed to a shell's stdin, or a substitution outside
-    single quotes (an unquoted heredoc body included). The owner is the first
-    of `sleep`, `while`, `until` and `for` that starts a command of the line
-    itself, in reading order, and `sleep` when none does. Each open loop is a
-    frame [kind, part, {part: command names}]; `do` moves from the condition
-    (or a for head) to the body, `done` judges it, and its exits stay with it.
-    """
-    if depth > 5:
-        return ""
-    frames: list[list] = []
-    first = ""
-    found = False
-    bodies = list(outer)
-    for seg, fed, expanded in segments(cmd, bodies):
-        if found and first:
-            return first
-        inner = [
-            m.group(1) or m.group(2) or ""
-            for t in seg + expanded
-            for m in SUBST.finditer(t)
-        ]
-        while seg:
-            word = seg[0]
-            if depth == 0 and not first and word in WAIT_ENTRIES:
-                first = word
-            if word in ("while", "until"):
-                frames.append([word, "cond", {"cond": [], "head": [], "body": []}])
-            elif word in ("for", "select"):
-                frames.append(["for", "head", {"cond": [], "head": [], "body": []}])
-                seg = []
-                break
-            elif word == "do" and frames:
-                frames[-1][1] = "body"
-            elif word == "done" and frames:
-                kind, _, parts = frames.pop()
-                found = found or waits(kind, parts["cond"], parts["body"])
-                if frames:
-                    names = [n for n in parts["cond"] + parts["body"] if n not in EXITS]
-                    frames[-1][2][frames[-1][1]] += names
-            elif word not in LOOP_KEYWORDS:
-                break
-            seg = seg[1:]
-        argv = strip_wrappers(seg)
-        name = name_of(argv)
-        if name and frames:
-            frames[-1][2][frames[-1][1]].append(name)
-        if name == "eval":
-            inner.append(" ".join(argv[1:]))
-        elif name in SHELLS and "-c" in argv[1:-1]:
-            inner.append(argv[argv.index("-c") + 1])
-        elif name in SHELLS and reads_stdin_code(argv):
-            inner += fed
-        if not found and any(
-            poll_loop(text.translate(UNMASK), depth + 1, tuple(bodies))
-            for text in inner
-        ):
-            found = True
-    return (first or "sleep") if found else ""
-
-
-def polls(cmd: str) -> str:
-    """poll_loop that never fails: a line it cannot read gets no warning."""
-    try:
-        return poll_loop(cmd)
-    except Exception:
-        return ""
-
-
 # ---------------------------------------------------------------- main
 
 
-def check_env(seg: list[str], argv: list[str]) -> None:
-    """Assignments in front of a command (or exported) that disable the git hooks."""
-    assigned = seg[: len(seg) - len(argv)]
-    if name_of(argv) in ("export", "declare", "typeset"):
-        assigned += argv[1:]
-    for t in assigned:
-        if OVERRIDE_VARS.match(t):
-            raise Block(
-                f"{t.split('=')[0]} is a human-only override", "git.override-variable"
-            )
-        if re.match(r"(?i)GIT_CONFIG_\w*=.*hookspath", t):
-            raise Block(
-                "setting core.hooksPath through GIT_CONFIG_* bypasses the git hooks",
-                "git.config-hookspath",
-            )
+def check_shell_env(
+    words: list[str], cmd: Command, cwd: str, ctx: dict, gitrun: bool, keyword: bool
+) -> bool:
+    """Check overrides and git config variables. Return the new set -k state."""
+    argv = cmd.argv
+    name = name_of(argv)
+    extra = [w for w in argv[1:] if ASSIGN.match(w)] if keyword else []
+    assigned = cmd.prefix + extra
+    if name in SETTERS:
+        assigned += [w for w in argv[1:] if ASSIGN.match(w)]
+    shell_values(cmd, assigned, cwd, ctx)
+    for w in assigned:
+        value = w.partition("=")[2]
+        if name != "read" or var_name(w) != "IFS":
+            ctx["vars"][var_name(w)] = Expands(value) if runtime(w) >= 0 else value
+        if GIT_RUNS.fullmatch(var_name(w)):
+            check_git_runs(value, cwd, ctx, gitrun)
+    named = [var_name(w) for w in cmd.prefix + extra]
+    setters = names_changed(words, cmd, ctx)
+    aliases = aliases_set(assigned, ctx["aliases"])
+    if any(not alias or re.search(r"[$`]", alias) for alias, _ in aliases) or (
+        "BASH_ALIASES" in setters and name not in ("declare", "typeset", "unset")
+    ):
+        raise Block(
+            "a shell alias set this way cannot be checked",
+            "parse.unparsable",
+            step="run the command itself instead of an alias.",
+        )
+    for alias, text in aliases:
+        check_shell_alias(alias, text, cwd, ctx)
+    isgit = not argv or runs(argv, {"git"}, cwd)
+    hit = next((n for n in named + setters if OVERRIDE_NAME.fullmatch(n)), "")
+    step = ""
+    if gitrun and (not hit or not isgit):
+        texts = written(words, argv if isgit else None)
+        found = (m.group() for w in texts if (m := OVERRIDE_NAME.search(w)))
+        hit, step = hit or next(found, ""), OWN_STEP
+    if hit:
+        raise Block(
+            f"{hit} is a human-only override", "git.override-variable", step=step
+        )
+    built = argv[:1] and "=" in argv[0] and re.search(r"[$`]", var_name(argv[0]))
+    if built or dynamic_setter(setters, gitrun, ctx):
+        raise Block(
+            "a variable name built at run time cannot be checked",
+            "git.override-variable",
+            step=LITERAL_STEP,
+        )
+    if any(re.match(r"(?i)GIT_CONFIG_\w*=.*hookspath", w) for w in assigned):
+        raise Block(
+            "setting core.hooksPath through GIT_CONFIG_* bypasses the git hooks",
+            "git.config-hookspath",
+        )
+    keyword = keyword_mode(argv, keyword)
+    why = ""
+    config = [n for n in named if CONFIG_NAME.fullmatch(n)]
+    changed = [n for n in setters if CONFIG_NAME.fullmatch(n)]
+    if config and ((isgit and gitrun) or (argv and config_call(argv, ctx, cwd))):
+        why = f"{config[0]} is set for git"
+    elif not gitrun:
+        return keyword
+    elif isgit and (cmd.cleared or any(CONFIG_NAME.fullmatch(n) for n in cmd.unset)):
+        why = "HOME is cleared or unset for git"
+    elif (
+        argv
+        and isgit
+        and (set(cmd.wrappers) & {"sudo", "doas", "pkexec"} or name in SU)
+    ):
+        why = "git runs as another user"
+    elif changed:
+        why = f"{changed[0]} is changed in a command that runs git"
+    if why:
+        raise Block(
+            f"{why}: git then reads another config, without the git hooks",
+            "git.config-environment",
+        )
+    return keyword
+
+
+def check_git_runs(value: str, cwd: str, ctx: dict, gitrun: bool) -> None:
+    """The value of a variable such as GIT_EDITOR, which git runs, is checked
+    as core.editor is. On a line without git, one it cannot read is left."""
+    try:
+        check_value(value, cwd, ctx, deeper, walk)
+    except (Block, ParseError) as exc:
+        if gitrun or getattr(exc, "rule", "parse.unparsable") != "parse.unparsable":
+            raise
+
+
+def check_shell_alias(alias: str, text: str, cwd: str, ctx: dict) -> None:
+    """alias name='text' or BASH_ALIASES[name]='text': the text is checked as
+    the command it stands for, and again with the arguments of each use."""
+    with deeper(ctx, alias=False):
+        walk(pipelines(text), cwd, ctx, text, gitrun=True)
+    ctx["aliases"][alias] = text
+
+
+def walk(
+    pipes: list[list[list[str]]], cwd: str, ctx: dict, raw: str, gitrun: bool = False
+) -> None:
+    """Check each command of `pipes`, and the commands inside them that a
+    shell, eval or su runs. `gitrun`: an outer command runs git."""
+    groups = ctx["groups"]
+    gitrun = gitrun or any(
+        runs(Command(expand(s, cwd)).argv, {"git"}, cwd) for p in pipes for s in p
+    )
+    if "(" in raw or "function" in raw:
+        ctx.setdefault("functions", {}).update(functions(raw))
+    keyword = False
+    run_cwd = cwd
+    stack = []
+    for pipe in pipes:
+        if "fetch" in groups:
+            check_fetch(pipe, raw if pipe is pipes[0] else "")  # raw: once
+        for seg in pipe:
+            words = expand(seg, run_cwd)
+            cmd = Command(words)
+            argv = cmd.argv
+            if argv and isinstance(argv[0], Glob):
+                raise Block(
+                    "a command name with *, ? or [ cannot be checked",
+                    "parse.unparsable",
+                    step="write the command name out in full.",
+                )
+            name = name_of(argv)
+            if "git" in groups:
+                keyword = check_shell_env(words, cmd, run_cwd, ctx, gitrun, keyword)
+                for word in argv[1:] if name == "alias" else []:
+                    alias, eq, text = word.partition("=")
+                    if eq and alias[:1] != "-":
+                        check_shell_alias(alias, text, run_cwd, ctx)
+                text = ctx["aliases"].pop(argv[0], None) if argv else None
+                if text is not None:  # an alias does not stand for itself
+                    with deeper(ctx, alias=False):
+                        calls = with_args(text, argv, ctx["aliases"])
+                        walk(calls, run_cwd, ctx, text, gitrun)
+                    ctx["aliases"].setdefault(argv[0], text)
+            if argv and runtime(argv[0]) >= 0:
+                raise Block(
+                    "a command name known only at run time cannot be checked",
+                    "parse.unparsable",
+                    step="write the command name out in full.",
+                )
+            if name in ("cd", "pushd", "popd"):
+                run_cwd = directories(argv, run_cwd, stack, ctx)
+            elif name == "git" and "git" in groups:
+                where, local = command_context(cmd, run_cwd, ctx)
+                check_git(argv, where, local)
+            elif name in ("docker", "podman") and "docker" in groups:
+                check_docker(argv, run_cwd)
+            inner = inner_command(argv)
+            if inner is not None:
+                with deeper(ctx, alias=False):
+                    where, local = command_context(cmd, run_cwd, ctx, inner)
+                    walk(pipelines(inner), where, local, inner, gitrun)
+    if "sql" in groups:
+        check_sql(pipes, raw)
 
 
 def guard(cmd: str, cwd: str, groups: set[str]) -> None:
-    pipes = pipelines(cmd)
-    ctx: dict = {}
-    run_cwd = cwd
-    for pipe in pipes:
-        if "fetch" in groups:
-            check_fetch(pipe, cmd)
-        for seg in pipe:
-            argv = strip_wrappers(seg)
-            name = name_of(argv)
-            if "git" in groups:
-                check_env(seg, argv)
-            if name == "cd" and len(argv) > 1:
-                run_cwd = os.path.join(run_cwd, os.path.expanduser(argv[1]))
-            elif name == "git" and "git" in groups:
-                check_git(argv, run_cwd, ctx)
-            elif name in ("docker", "podman") and "docker" in groups:
-                check_docker(argv, run_cwd)
-    if "sql" in groups:
-        check_sql(pipes, cmd)
+    # The parser reads past a NUL, but a shell may not: refuse what can't be
+    # checked as it would run.
+    if "\0" in cmd:
+        raise Block(
+            "the command holds a NUL character, so it cannot be checked",
+            "parse.unparsable",
+            step="take the NUL character out and run the command again.",
+        )
+    ctx: dict = {"groups": groups, "vars": {}, "depth": 0, "defs": {}, "aliases": {}}
+    try:
+        ctx["lookups"] = {}
+        ctx["line"] = cmd
+        walk(pipelines(cmd), cwd, ctx, cmd)
+    except ParseError as exc:
+        raise Block(
+            str(exc), "parse.unparsable", step=exc.step or PARSE_STEP.get(str(exc), "")
+        ) from None
 
 
 ALL_GROUPS = {"git", "docker", "fetch", "sql", "wait"}
 
 
-def record(kind: str, rule: str, reason: str, data: object = None) -> None:
+def record(
+    kind: str, rule: str, reason: str, data: object = None, hook: str = "bash-guard"
+) -> None:
     """One line in the kit's event log. A missing or failing log changes nothing."""
     try:
         sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
         import kitlog
 
-        kitlog.log("bash-guard", kind, rule, reason, data, "/".join(sys.argv[1:3]))
+        kitlog.log(hook, kind, rule, reason, data, "/".join(sys.argv[1:3]))
     except Exception:
         pass
 
 
+def say(text: str) -> None:
+    """Print to stderr. A stream that is closed or full must not change the
+    exit code, also not when Python flushes it at the end."""
+    try:
+        if sys.stderr:
+            print(text, file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        sys.stderr = None
+
+
+def polls(cmd: str) -> str:
+    """waitloop.polls(): the entry owning a waiting loop; "" without waitloop.py."""
+    try:
+        import waitloop
+
+        return waitloop.polls(cmd)
+    except Exception:
+        return ""
+
+
+def utf8_io() -> None:
+    """Claude Code sends and reads UTF-8, whatever the locale or
+    PYTHONIOENCODING would make of these streams."""
+    for stream, errors in (
+        (sys.stdin, "strict"),
+        (sys.stdout, "strict"),
+        (sys.stderr, "backslashreplace"),
+    ):
+        with contextlib.suppress(AttributeError, ValueError, OSError):
+            stream.reconfigure(encoding="utf-8", errors=errors)  # None: no stream
+
+
 def main() -> int:
+    if sys.argv[1:] in (["pre-commit"], ["pre-merge-commit"]):
+        hook = sys.argv[1]
+        if not LOAD_ERROR:
+            return pre_commit(hook)
+        record("error", "internal.crash", f"cannot load {LOAD_ERROR}", hook=hook)
+        say(f"{hook}: bash-guard cannot load {LOAD_ERROR} [internal.crash]")
+        return 2
+    utf8_io()
     groups = set(sys.argv[1:]) & ALL_GROUPS or ALL_GROUPS
     cmd = ""
     try:
@@ -1009,10 +1226,15 @@ def main() -> int:
         data = None
     if not isinstance(data, dict):
         record("error", "input.invalid", "invalid hook input")
-        print(
-            "BLOCKED: bash-guard got invalid hook input [input.invalid]",
-            file=sys.stderr,
+        say(
+            "BLOCKED: bash-guard got invalid hook input [input.invalid]\n"
+            f"Next: {CHECK_STEP}"
         )
+        return 2
+    if LOAD_ERROR:
+        reason = f"bash-guard cannot load {LOAD_ERROR}"
+        record("error", "internal.crash", reason, data)
+        say(f"BLOCKED: {reason} [internal.crash]\nNext: {CHECK_STEP}")
         return 2
     try:
         tool_input = data.get("tool_input")
@@ -1022,7 +1244,7 @@ def main() -> int:
             guard(cmd, str(data.get("cwd") or os.getcwd()), groups - {"wait"})
     except Block as exc:
         record("block", exc.rule, str(exc), data)
-        print(f"BLOCKED: {exc} [{exc.rule}]", file=sys.stderr)
+        say(f"BLOCKED: {shown(str(exc))} [{exc.rule}]\nNext: {shown(exc.step)}")
         return 2
     except Ask as exc:
         record("ask", exc.rule, str(exc), data)
@@ -1042,18 +1264,18 @@ def main() -> int:
         # A bug in the guard refuses the command; it does not crash.
         name = type(exc).__name__
         record("error", "internal.crash", f"bash-guard failed ({name})", data)
-        print(
+        say(
             f"BLOCKED: bash-guard failed ({name}); the command was not checked"
-            " [internal.crash]",
-            file=sys.stderr,
+            f" [internal.crash]\nNext: {CHECK_STEP}"
         )
         return 2
     owner = polls(cmd) if "wait" in groups else ""
     entry = sys.argv[2:3] if sys.argv[1:2] == ["wait"] else []
     if owner and entry in ([], [owner]):
+        note = sys.modules["waitloop"].WAIT_NOTE
         record("warn", "wait.poll-loop", "a waiting loop", data)
-        hook = {"hookEventName": "PreToolUse", "additionalContext": WAIT_NOTE}
-        print(json.dumps({"systemMessage": WAIT_NOTE, "hookSpecificOutput": hook}))
+        hook = {"hookEventName": "PreToolUse", "additionalContext": note}
+        print(json.dumps({"systemMessage": note, "hookSpecificOutput": hook}))
     return 0
 
 

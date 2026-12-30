@@ -37,9 +37,9 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 |------|-------|--------------|
 | `permissions.deny` | settings | Claude can't read or edit `.env*` (not `.env.example`), keys, `~/.ssh`, `~/.aws`, `~/.kube/config`, `~/.config/gh/hosts.yml`, credentials files. serena's `serena_repl` tool (`mcp__serena__serena_repl`), which runs arbitrary Python, is denied too. Holds in bypass mode |
 | `permissions.ask` | settings | Prompts before editing Claude settings/hooks or `~/.gitconfig`, and before `reset --hard`, `clean -f`, force push, `branch -D`, `checkout/restore .`, `gh pr merge --admin`. Prompts in bypass mode too |
-| `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, sleep, while, until, for) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify`, `core.hooksPath`), staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before `docker --privileged` and DROP/TRUNCATE. Warns on waiting loops (sleep and polling loops) |
+| `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, sleep, while, until, for) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify`, `core.hooksPath`), staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, `curl \| sh`, and git commands whose name, arguments or config are [only known at run time](documentation/hooks.html#what-bash-guard-py-checks). Asks before `docker --privileged` and DROP/TRUNCATE. Warns on waiting loops (sleep and polling loops) |
 | `block-bare-repo-markers.py` | PreToolUse `Edit`/`Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down |
-| `post-edit-format.sh` | PostToolUse `Edit`/`Write` | Runs the project's own prettier on ts/js/json/yaml |
+| `post-edit-format.py` | PostToolUse `Edit`/`Write` | Runs the project's own prettier on ts/js/json/yaml |
 | `session-check.py` | SessionStart `startup`, `resume` | On startup, runs the quick self-check. A healthy install stays silent. Problems get one line naming `/kit`. In a project whose last `/garden` run is more than 30 days old, a one-line reminder, at most once in 7 days (`Garden reminder: off` in the project's `CLAUDE.md` or `PIPELINEKIT_GARDEN=0` turns it off). When something waits in the checkout, one more line counts it: judge loops that stopped for you, loops on hold (waiting for their judges or a usage reset), items waiting for your answer and branches whose last ship round failed (`openwork.py`); a count that runs out of time says what it found so far; `PIPELINEKIT_OPEN_WORK=0` turns that line off. On resume, sends Claude a reminder about finished [side sessions](documentation/sessions.html). Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches it all off |
 
 ### Git hooks
@@ -49,8 +49,8 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 | Hook | What it does |
 |------|--------------|
 | `commit-msg` | Conventional commits (`feat fix refactor docs test chore perf style build ci revert`, scopes, `!`). Rejects wip (outside `.claude/worktrees/`), AI attribution and emoji. Lets `Merge`, `Revert "`, `fixup!`/`squash!`/`amend!` through |
-| `pre-commit` | `gitleaks` scan of staged changes. Warns and allows if gitleaks is missing. `PIPELINEKIT_ALLOW_SECRET=1` skips one commit. Refuses a commit that adds a hand-written file over 1,500 lines or 50,000 bytes or takes one past that; a file already over only warns. A project exempts paths in `.file-size-exempt`; see [File size limit](documentation/file-size.html) |
-| `pre-merge-commit` | Run by `git merge` before it records a merge it made without conflicts: the same file size limit as `pre-commit` |
+| `pre-commit` | Refuses a commit that adds or changes a path on `config/never-stage.txt`. Then a `gitleaks` scan of staged changes. Warns and allows if gitleaks is missing. `PIPELINEKIT_ALLOW_SECRET=1` lets one commit through a finding or a failed scan. Refuses a commit that adds a hand-written file over 1,500 lines or 50,000 bytes or takes one past that; a file already over only warns. A project exempts paths in `.file-size-exempt`; see [File size limit](documentation/file-size.html) |
+| `pre-merge-commit` | Run by `git merge` before it records a merge it made without conflicts: the same never-stage list, `gitleaks` scan and file size limit as `pre-commit` |
 | `pre-push` | Refuses pushes to `main`/`master`. `ALLOW_MAIN_PUSH=1` overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged; skipped, and says so, when `gh` is missing or fails, or the remote is an ssh alias that does not resolve to GitHub. `ALLOW_PR_MERGE_PUSH=1` overrides (humans only; bash-guard refuses it for Claude) |
 
 A repo with its own local `core.hooksPath` (husky, pre-commit framework, or a manual setting) bypasses these. Run `git config --show-origin core.hooksPath` inside it to check.
@@ -58,8 +58,10 @@ A repo with its own local `core.hooksPath` (husky, pre-commit framework, or a ma
 Every refusal names its rule in square brackets, for example `[git.no-verify]`,
 and is recorded without the command text in
 `~/.local/state/pipelinekit/events.jsonl`. `/kit` lists what the hooks blocked,
-asked about or failed on in the last days. `PIPELINEKIT_LOG=0` switches the log
-off. Every rule id is in
+asked about or failed on in the last 7 days; `/kit --days N` looks back 1 to
+365 days, and `python3 ~/.claude/skills/kit/check.py --session ID` shows one
+Claude Code session.
+`PIPELINEKIT_LOG=0` switches the log off. Every rule id is in
 [Hooks and rule ids](documentation/hooks.html#rule-ids-and-the-event-log).
 
 ### Skills

@@ -54,6 +54,9 @@ import sys
 import time
 from datetime import datetime, timezone
 
+# With PYTHONSAFEPATH set, Python leaves this folder out of sys.path.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
 HOOK = "session-check"
 TIMEOUT = 4  # seconds; settings.json gives the hook 5
 WORK_UNTIL = 4.0  # seconds after the start by which the open-work count ends
@@ -96,6 +99,18 @@ def record(rule, reason, data=None, kind="error"):
         kitlog.log(HOOK, kind, rule, reason, data)
     except Exception:
         pass
+
+
+def utf8_io() -> None:
+    """Claude Code sends and reads UTF-8, whatever the locale or
+    PYTHONIOENCODING would make of these streams."""
+    for stream, errors in (
+        (sys.stdin, "strict"),
+        (sys.stdout, "strict"),
+        (sys.stderr, "backslashreplace"),
+    ):
+        with contextlib.suppress(AttributeError, ValueError, OSError):
+            stream.reconfigure(encoding="utf-8", errors=errors)  # None: no stream
 
 
 class TooMuchOutput(Exception):
@@ -335,9 +350,10 @@ def reminded_recently(root, now):
     }
     seen[key] = int(now)
     try:
-        os.makedirs(folder, mode=0o700, exist_ok=True)
+        kitlog.private_dir(folder)
         tmp = f"{path}.{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(seen, f)
         os.replace(tmp, path)
     except OSError:
@@ -437,6 +453,7 @@ def run_checker(checker, env):
 def main():
     if os.environ.get("PIPELINEKIT_SESSION_CHECK") == "0":
         return
+    utf8_io()
     for name in STOP_SIGNALS:
         signal.signal(getattr(signal, name), on_stop_signal)
     started = time.monotonic()
@@ -483,7 +500,7 @@ def kit_check(out, data):
             data,
         )
         return
-    env = dict(os.environ)
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")  # its report is read as UTF-8
     if not env.get("CLAUDE_HOME") and os.path.isfile(
         os.path.join(home, "settings.json")
     ):

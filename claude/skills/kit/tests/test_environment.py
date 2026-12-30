@@ -349,8 +349,9 @@ def test_check_py_runs_without_check_tools(tmp_path):
     # An install that lost check_tools.py still gets its report.
     alone = tmp_path / "kit"
     alone.mkdir()
-    for name in ("check.py", "check_base.py", "check_core.py", "check_project.py"):
-        (alone / name).write_text((KIT / name).read_text())
+    for script in KIT.glob("*.py"):
+        if script.name != "check_tools.py":
+            (alone / script.name).write_text(script.read_text())
     env = isolated(tmp_path)
     p = subprocess.run(
         [sys.executable, str(alone / "check.py"), "--quick", "--json", "--exit-zero"],

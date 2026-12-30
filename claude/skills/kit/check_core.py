@@ -3,7 +3,6 @@
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
-import calendar
 import importlib.util
 import json
 import os
@@ -12,9 +11,9 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import time
 
 from check_base import *
+from check_events import *
 
 try:  # which file a hook command runs; the installer reads commands with it too
     import hook_command
@@ -243,6 +242,7 @@ def check_install(c: Check) -> None:
                 "install",
                 "fail",
                 f"hook helper missing: {h} ({HELPER_LOSS[h]})",
+                fix=REPAIR_FIX,
             )
     for g in GIT_HOOKS:
         check_script(c, "git hook", f"git-hooks/{g}")
@@ -504,7 +504,10 @@ def check_drift(c: Check) -> None:
 # A file the pre-commit probe stages: over the limit by lines and by bytes.
 PROBE_BIG = "kit-probe-big.txt"
 PROBE_BIG_TEXT = "x = 1  # a line of the kit's file size probe\n" * 2000
-SIZE_PROBE_TIMEOUT = 10  # seconds the file size probe may take per hook
+# A path on the never-stage list, which the pre-commit probe stages too.
+PROBE_LISTED = ".env"
+# Seconds a probe that stages a file may take per hook.
+SIZE_PROBE_TIMEOUT = 10
 
 
 SIZE_CHECK = "hooks/filesize.py"
@@ -563,11 +566,13 @@ def check_file_sizes(c: Check, files: dict) -> None:
                 continue
             if fs.exempt(rel, patterns):
                 continue
+            if not os.path.isfile(c.path(rel)):
+                continue  # reported as missing; a named pipe would never answer
             try:
                 with open(c.path(rel), "rb") as f:
                     blob = f.read()
             except OSError:
-                continue  # a missing file is reported as missing
+                continue
             if other and rel in HOME_SKILLS:
                 blob = blob.replace(os.fsencode(other), b"~/.claude/")
             size = fs.measure(blob)
@@ -688,6 +693,7 @@ def probe(c: Check) -> None:
         )
         for k in (
             "ALLOW_MAIN_PUSH",
+            "ALLOW_PR_MERGE_PUSH",
             "PIPELINEKIT_ALLOW_SECRET",
             "PIPELINEKIT_LOG",
             "PIPELINEKIT_SESSION_CHECK",
@@ -711,7 +717,11 @@ def probe(c: Check) -> None:
                 return
             events = read_events(env["PIPELINEKIT_STATE_DIR"])
             logged = {(e["hook"], e["rule"]) for e in events}
-            silent = [hook for hook, rule in expected if (hook, rule) not in logged]
+            silent = list(  # a hook probed for two rules is named once
+                dict.fromkeys(
+                    hook for hook, rule in expected if (hook, rule) not in logged
+                )
+            )
             if silent:
                 c.add(
                     "probe",
@@ -770,11 +780,11 @@ def probe(c: Check) -> None:
             if probe_results(c, "block-bare-repo-markers.py", results):
                 expected.append(("block-bare-repo-markers", "bare-repo.marker"))
 
-        rel = "hooks/post-edit-format.sh"
+        rel = "hooks/post-edit-format.py"
         if rel not in c.broken:
             probe_results(
                 c,
-                "post-edit-format.sh",
+                "post-edit-format.py",
                 [("empty input", "allow", hook(rel, [], "{}", plain))],
             )
 
@@ -828,15 +838,16 @@ def probe(c: Check) -> None:
             rc, _, _ = run([c.path(rel), *args], stdin=stdin, env=env, cwd=repo)
             return "cannot start" if rc is None else "accept" if rc == 0 else "reject"
 
-        def size_hook(rel: str) -> str:
-            """git_hook() for the file size limit: a refusal counts only when
-            it names its rule, and a hook that hangs is told apart."""
+        def refusing_hook(rel: str, rule: str) -> str:
+            """git_hook() for a check that refuses a staged file: a refusal
+            counts only when it names its rule, and a hook that hangs is told
+            apart."""
             try:
                 p = subprocess.run(
                     [c.path(rel)],
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
-                    text=True,
+                    encoding="utf-8",
                     errors="replace",
                     env=env,
                     cwd=repo,
@@ -848,9 +859,9 @@ def probe(c: Check) -> None:
                 return "cannot start"
             if p.returncode == 0:
                 return "accept"
-            if "[pre-commit.file-size]" in p.stderr:
+            if f"[{rule}]" in p.stderr:
                 return "reject"
-            return "reject without [pre-commit.file-size]"
+            return f"reject without [{rule}]"
 
         rel = "git-hooks/commit-msg"
         if rel not in c.broken:
@@ -861,33 +872,55 @@ def probe(c: Check) -> None:
             if probe_results(c, "commit-msg", results):
                 expected.append(("commit-msg", "commit-msg.format"))
         # pre-commit and pre-merge-commit (run by `git merge`) both hold the
-        # file size limit: each lets an empty commit through, then refuses one
-        # that adds a file over the limit.
-        sized = {
+        # never-stage list and the file size limit: each lets an empty commit
+        # through, then refuses a staged .env, and, with only that file staged,
+        # a file over the limit.
+        staged = {
             n: [("nothing staged", "accept", git_hook(f"git-hooks/{n}", []))]
             for n in ("pre-commit", "pre-merge-commit")
             if f"git-hooks/{n}" not in c.broken
         }
-        if sized and "hooks/filesize.py" not in c.broken:
-            with open(os.path.join(repo, PROBE_BIG), "w", encoding="utf-8") as f:
-                f.write(PROBE_BIG_TEXT)
-            rc, _, err = run(["git", "add", "-f", PROBE_BIG], env=env, cwd=repo)
+        cases = []  # (file, content, label, what is probed, rule)
+        if not {"hooks/bash-guard.py", "config/never-stage.txt"} & c.broken:
+            listed = "a path on the never-stage list"
+            rule = "pre-commit.never-stage"
+            cases.append((PROBE_LISTED, "PROBE=1\n", listed, "never-stage list", rule))
+        if "hooks/filesize.py" not in c.broken:
+            big = "a file over the size limit"
+            rule = "pre-commit.file-size"
+            cases.append((PROBE_BIG, PROBE_BIG_TEXT, big, "file size limit", rule))
+        probed: list[str] = []  # the rules each hook was made to refuse
+        for name, text, label, what, rule in cases if staged else ():
+            rc, _, err = run(["git", "read-tree", "--empty"], env=env, cwd=repo)
+            step = "read-tree"
             if rc == 0:
-                for n, results in sized.items():
-                    over = size_hook(f"git-hooks/{n}")
-                    results.append(("a file over the size limit", "reject", over))
-            else:
+                with open(os.path.join(repo, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+                rc, _, err = run(["git", "add", "-f", name], env=env, cwd=repo)
+                step = "add"
+            # Git supplies GITHEAD_<id> before MERGE_HEAD exists. The size
+            # check reads its tree, so the staged tree can stand in for it.
+            if rc == 0 and name == PROBE_BIG and "pre-merge-commit" in staged:
+                step = "write-tree"
+                rc, tree, err = run(["git", step], env=env, cwd=repo)
+                if rc == 0:
+                    env[f"GITHEAD_{tree.strip()}"] = "incoming"
+            if rc != 0:
                 why = (err.strip().splitlines() or ["no message"])[0]
                 c.add(
                     "probe",
                     "warn",
-                    f"file size limit not probed: git add failed in a temp dir ({why})",
+                    f"{what} not probed: git {step} failed in a temp dir ({why})",
                     fix="run /kit again; if it stays, check that git can write to "
                     "the temp directory",
                 )
-        for n, results in sized.items():
-            if probe_results(c, n, results) and len(results) > 1:
-                expected.append((n, "pre-commit.file-size"))
+                continue
+            probed.append(rule)
+            for n, results in staged.items():
+                results.append((label, "reject", refusing_hook(f"git-hooks/{n}", rule)))
+        for n, results in staged.items():
+            if probe_results(c, n, results):
+                expected.extend((n, rule) for rule in probed)
         rel = "git-hooks/pre-push"
         if rel not in c.broken:
             a, z = "1" * 40, "0" * 40
@@ -902,64 +935,6 @@ def probe(c: Check) -> None:
             if probe_results(c, "pre-push", results):
                 expected.append(("pre-push", "pre-push.protected-branch"))
         log_check()
-
-
-# ---------------------------------------------------------------- event log
-
-
-def state_dir() -> str:
-    """Where the hooks keep their event log (the same rule as kitlog.py)."""
-    explicit = os.environ.get("PIPELINEKIT_STATE_DIR")
-    if explicit:
-        return explicit
-    base = os.environ.get("XDG_STATE_HOME") or os.path.join(
-        os.path.expanduser("~"), ".local", "state"
-    )
-    return os.path.join(base, "pipelinekit")
-
-
-def event_time(ts: object) -> int | None:
-    if not isinstance(ts, str):
-        return None
-    try:
-        return calendar.timegm(time.strptime(ts, "%Y-%m-%dT%H:%M:%SZ"))
-    except ValueError:
-        return None
-
-
-def read_events(directory: str) -> list[dict]:
-    """Every well-formed event in the log, older file first. Never raises."""
-    events = []
-    for name in ("events.jsonl.1", "events.jsonl"):
-        path = os.path.join(directory, name)
-        if not os.path.isfile(path):
-            continue
-        try:
-            with open(path, "rb") as f:
-                raw = f.read(MAX_LOG_BYTES)
-        except OSError:
-            continue
-        for line in raw.split(b"\n"):
-            try:
-                e = json.loads(line.decode("utf-8", "replace"))
-            except (ValueError, RecursionError):
-                continue
-            if not isinstance(e, dict):
-                continue
-            kind, hook, rule = e.get("kind"), e.get("hook"), e.get("rule")
-            when = event_time(e.get("ts"))
-            if (
-                isinstance(kind, str)
-                and kind in EVENT_KINDS
-                and isinstance(hook, str)
-                and EVENT_HOOK.match(hook)
-                and isinstance(rule, str)
-                and EVENT_RULE.match(rule)
-                and when is not None
-            ):
-                e["when"] = when
-                events.append(e)
-    return events
 
 
 def repair_hint(c: Check) -> str:

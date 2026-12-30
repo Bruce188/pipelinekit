@@ -23,12 +23,22 @@ SCHEMA = 1
 HOOKS = (
     "bash-guard.py",
     "block-bare-repo-markers.py",
-    "post-edit-format.sh",
+    "post-edit-format.py",
     "session-check.py",
 )
 # Imported or called by the hooks; not wired into settings.json themselves.
 # Each with what goes missing without it.
-HELPERS = ("kitlog.py", "filesize.py", "openwork.py", "pr_merge_guard.py")
+HELPERS = (
+    "kitlog.py",
+    "filesize.py",
+    "mergecheck.py",
+    "shellwords.py",
+    "shellrun.py",
+    "gitconfigguard.py",
+    "waitloop.py",
+    "openwork.py",
+    "pr_merge_guard.py",
+)
 HELPER_LOSS = {
     "kitlog.py": "the hooks still decide, but nothing is recorded",
     "openwork.py": (
@@ -39,6 +49,23 @@ HELPER_LOSS = {
         "pre-commit and pre-merge-commit let commits and merges through "
         "without the file size limit"
     ),
+    "mergecheck.py": (
+        "a merge into a repository with gitleaks rules of its own is refused, and "
+        "so is one that brings in a listed path the base branch has"
+    ),
+    "shellwords.py": (
+        "bash-guard.py cannot start, so the commands it checks are refused, "
+        "and commits and merges are not checked against the never-stage list"
+    ),
+    "shellrun.py": (
+        "bash-guard.py cannot start, so the commands it checks are refused, "
+        "and commits and merges are not checked against the never-stage list"
+    ),
+    "gitconfigguard.py": (
+        "bash-guard.py cannot start, so the commands it checks are refused, "
+        "and commits and merges are not checked against the never-stage list"
+    ),
+    "waitloop.py": "bash-guard.py gives no note about a waiting loop",
     "pr_merge_guard.py": (
         "pre-push lets pushes through without the open pull request check"
     ),
@@ -98,6 +125,8 @@ PLAIN_COMMIT = re.compile(r"[0-9a-f]{7,64}")
 PLAIN_TIME = re.compile(r"[0-9TZ:.+-]{1,32}")
 # The fix of a line that the installer repairs: the command is shown once.
 REPAIR_FIX = "run the repair command at the end of the report"
+# The last line of a report that found a problem.
+NEXT_REPAIR = "run the Repair command above, then /kit again."
 SAFE_REL = re.compile(r"[A-Za-z0-9._@+-]+(/[A-Za-z0-9._@+-]+)*")
 WSL_NOTE = (
     "WSL: in Claude Code Desktop pick the WSL environment; "
@@ -406,9 +435,20 @@ def as_list(value: object) -> list:
     return value if isinstance(value, list) else []
 
 
+# What a remote URL can carry as a secret, removed by the rules kitlog.py
+# uses for the event log (a test holds that): user:password@, also with a
+# slash in the password, a user in front of the host, a query string or a
+# fragment, also written as %3F or %23, and path parameters after a ;.
 def without_credentials(url: str) -> str:
-    """A remote URL can carry a token; keep scheme, host and path."""
-    return re.sub(r"://[^/@]*@", "://", url)
+    """The manifest holds one remote, so the last @ ends any credentials."""
+    before, at, host = url.rpartition("@")
+    if at:
+        scheme = re.match(r"(?:[a-zA-Z][\w+.-]*://?|//)", before)
+        if scheme:
+            url = scheme[0] + host
+        elif ":" in before:
+            url = host
+    return re.split(r"[?#&;]|%(?:25)?(?:3[BbFf]|23|26)", url, maxsplit=1)[0]
 
 
 def shown_path(value: object) -> str:
