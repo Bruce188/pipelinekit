@@ -235,3 +235,15 @@ def test_the_merge_rule_leads_to_its_section_on_the_rendered_pages():
     for page in ("shipping.html", "upgrading.html"):
         text = (pages / page).read_text("utf-8")
         assert "hooks.html#merges-and-github-writes" in text, page
+
+
+def test_unknown_rule_counts_one_refusal_across_hooks(tmp_path):
+    (tmp_path / "events.jsonl").write_text(
+        event(1, "same", rule="old.rule") + event(2, "same", "other", "old.rule")
+    )
+    assert "1 event with rule" in report(tmp_path).stdout
+
+
+def test_report_loads_its_helpers_with_safe_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONSAFEPATH", "1")
+    assert "stop.quick-check" in report(tmp_path).stdout

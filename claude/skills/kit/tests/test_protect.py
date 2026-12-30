@@ -123,6 +123,7 @@ def test_apply_refuses_a_different_repository(gh):
     gh.set(table())
     rc, out = run("apply", "other/repo")
     assert rc == 1 and out.startswith("Cannot protect:")
+    assert f"Next: run python3 {shlex.quote(str(PROTECT))} plan" in out
     assert "other/repo" in out and "o/r" in out
     assert gh.writes() == []
 
@@ -514,7 +515,8 @@ def test_post_lost_response(gh, confirmed):
         assert run("apply", "o/r")[1].startswith("Already protected:")
     else:
         assert last.count("Next:") == 1
-        assert rc == 1 and "unknown" in last and "protect.py plan" in last
+        assert rc == 1 and "unknown" in last
+        assert f"Next: run python3 {shlex.quote(str(PROTECT))} plan" in last
     assert len(gh.writes()) == 1
 
 

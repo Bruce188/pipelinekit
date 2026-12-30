@@ -2,6 +2,7 @@
 
 import io
 import stat
+import sys
 import time
 from pathlib import Path
 
@@ -47,6 +48,7 @@ session-check.timeout 2026-11-10 review Slow checks should not stall startup.
 session-check.failed 2026-11-10 review A missing self-check can hide install problems.
 session-check.late 2026-12-24 review Partial counts can hide unfinished work.
 session-check.stopped 2026-11-24 review Interrupted checks can look like success.
+stop.quick-check 2026-12-30 review Failed tests can go unreported at turn end.
 format.timeout 2026-12-29 review Stalled formatters leave files unchecked.
 format.untrusted 2026-12-29 review Project executables can run arbitrary code.
 commit-msg.format 2026-11-10 review Consistent subjects make changes searchable.
@@ -76,8 +78,9 @@ pre-push.pr-check-skipped 2026-12-12 keep Partial checks can miss a silent merge
 
 
 def events(notes):
-    from check_base import EVENT_RULE
-    from check_events import LOG_MAX_LINE, MAX_LOG_BYTES, parse_event, state_dir
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from check_base import MAX_LOG_BYTES
+    from check_events import LOG_MAX_LINE, parse_event, state_dir
 
     directory = Path(state_dir())
     for name in ("events.jsonl.1", "events.jsonl"):
@@ -111,11 +114,7 @@ def events(notes):
                     event = parse_event(line)
                 except UnicodeDecodeError:
                     pass
-            if (
-                event is None
-                or not EVENT_RULE.fullmatch(event["rule"])
-                or not isinstance(event.get("tool_use_id", ""), str)
-            ):
+            if event is None or not isinstance(event.get("tool_use_id", ""), str):
                 skipped += 1
             else:
                 yield event
@@ -140,16 +139,16 @@ def main():
         rule, when = event["rule"], event["when"]
         first = when if first is None else min(first, when)
         last[rule] = max(last.get(rule, when), when)
-        if rule not in counts:
-            unknown += 1
-            if len(ids) < 10 and rule not in ids:
-                ids.append(rule)
-            continue
         call = event.get("tool_use_id")
         if call:
             if (rule, call) in seen:
                 continue
             seen.add((rule, call))
+        if rule not in counts:
+            unknown += 1
+            if len(ids) < 10 and rule not in ids:
+                ids.append(rule)
+            continue
         counts[rule] += 1
 
     if first is None:
@@ -178,7 +177,8 @@ def main():
     for note in notes:
         print(note)
     if unknown:
-        print(f"{unknown} events with rule ids unknown to this kit:", ", ".join(ids))
+        noun = "event" if unknown == 1 else "events"
+        print(f"{unknown} {noun} with rule ids unknown to this kit:", ", ".join(ids))
 
 
 if __name__ == "__main__":
