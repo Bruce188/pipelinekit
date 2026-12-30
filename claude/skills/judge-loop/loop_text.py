@@ -618,6 +618,8 @@ def question_answer(value, forms):
     body = body.strip()
     if separator and tag.casefold() == "user":
         answered, _ = answer_choice(body)
+        if body.casefold() == "<reply>":
+            answered = False
         return False, answered, "", "" if answered else "missing a user reply"
     if not separator or tag.casefold() != "default":
         # Preserve the specific diagnostic for an empty, decorated template.
@@ -637,11 +639,12 @@ def question_answer(value, forms):
     literal = re.match(r"""(["']|`+).*?\1(?=,|$)""", body)
     tail = body[literal.end() :] if literal else body
     why = re.search(r",\s+because\s+(.+)", tail, re.I)
+    explanation = " ".join(word_line(normalized_answer(why[1])).split()) if why else ""
     if (
         not reason
-        or not why
+        or not explanation
         or why[1].casefold() == "<reason>"
-        or not word_line(normalized_answer(why[1])).strip()
+        or UNDECIDED_WORDS.fullmatch(explanation.casefold())
     ):
         return True, False, "", "this default needs a reason after ', because '"
     return True, True, body, ""

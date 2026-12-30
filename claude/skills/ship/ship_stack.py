@@ -290,19 +290,29 @@ def stack_gate(repo, pr, gate):
         left = open_at_or_below(st, set(numbers[: k + 1]))
         outcome, new = st.get("outcome"), st["schema"] == 2
         unread = new and outcome in UNFINISHED and t3_left(st)
-        if new and outcome in ("blocked", "spent") and (left or unread):
-            result = gate(
-                NAME,
-                "fail",
-                f"the stack loop in {where} is waiting for the user: loop.py status",
-                stop=True,
-            )
+        waiting = new and outcome in ("blocked", "spent")
+        if waiting or unread:
+            name = f"the judge loop {path.parent.parent.name} of its stack"
+            if waiting:
+                detail = (
+                    f"the stack loop in {where} is waiting for the user: loop.py status"
+                )
+                reason = f"{name} is waiting for the user"
+                why = stop_why(st)
+            else:
+                step = "brief" if outcome == "open" else "status"
+                detail = (
+                    "the strongest judge was called and has not read the stack: "
+                    f"loop.py {step} in {where}"
+                )
+                if k == len(entries) - 1:
+                    return gate(NAME, "fail", detail)
+                reason = f"{name} is waiting for the strongest judge"
+                why = "The strongest judge was called and has not read the work."
+            result = gate(NAME, "fail", detail, stop=True)
             # The owner's issue is public: it names the loop, never a local path.
-            result["owner_reason"] = (
-                f"the judge loop {path.parent.parent.name} of its stack is waiting "
-                "for the user"
-            )
-            result["owner_findings"], result["owner_why"] = left, stop_why(st)
+            result["owner_reason"] = reason
+            result["owner_findings"], result["owner_why"] = left, why
             return result
         if left:
             shown = ", ".join(left[:SHOWN]) + (", ..." if len(left) > SHOWN else "")
@@ -312,14 +322,6 @@ def stack_gate(repo, pr, gate):
                 f"{plural(len(left), 'item')} open at or below #{number} ({shown}): "
                 f"fix each on its pull request's branch, merge it up with "
                 f"ship_stack.py update <top>, then {again}",
-            )
-        if unread:
-            step = "brief" if outcome == "open" else "status"
-            return gate(
-                NAME,
-                "fail",
-                "the strongest judge was called and has not read the stack: loop.py "
-                f"{step} in {where}",
             )
     base = pr.get("baseRefName") or ""
     below = owner_below(states, path, entries, k, base)

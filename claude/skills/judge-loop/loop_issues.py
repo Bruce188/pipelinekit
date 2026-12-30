@@ -108,7 +108,7 @@ def defaults_of(text, forms=False):
         choice = entry.get("default")
         if choice and entry["answered"] and Q_LINE.fullmatch(line):
             question = line.partition(":")[2].strip()
-            out.append(clean(f"{question} {choice}", marks=True))
+            out.append(f"{clean(question, marks=True)} {clean(choice, marks=True)}")
     return out
 
 

@@ -349,11 +349,10 @@ def test_a_stalled_plan_names_the_accept_that_works(sb, about):
     lines += [sb.run(name, *which).last for name in ("round", "brief", "status")]
     lines.append(json.loads(sb.run("status", "--json", *which).out)["next"])
     lines.append(sb.run("diagnosed", "--note", "x", *which).last)
-    ways = TAKE_IT if about == "money" else "accept or abandon"
+    assert sb.run("accept", "--note", "x", *which).code == 3
     for line in lines:
-        assert line.rstrip(".").endswith(ways), line
-    flags = ("--user-ok",) if about == "money" else ()
-    assert sb.run("accept", "--note", "x", *flags, *which).code == 0
+        assert line.rstrip(".").endswith(TAKE_IT), line
+    assert sb.run("accept", "--note", "x", "--user-ok", *which).code == 0
 
 
 def test_a_used_token_budget_names_the_accept_that_works(sb):

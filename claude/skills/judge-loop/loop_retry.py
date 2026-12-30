@@ -289,11 +289,19 @@ def salvage(text, about, rel, known=None):
     object, and whether all the rest of it can be read as clean."""
     out, parts, last, clean_items = [], [], 0, True
     text = SCORES.sub('"dimensions": ', text)
+    blocking = False
     for start, end, value in objects_in(text):
-        parts.append(text[last:start])
+        gap = text[last:start]
+        parts.append(gap)
+        # A cut outer object leaves its list members as standalone objects.
+        # Keep the list's severity even if a member carries the wrong label.
+        if gap.strip() != ",":
+            blocking = bool(re.search(r'"blocking"\s*:\s*\[\s*\Z', gap))
         last = end
         scope = "result"
-        if is_serious(value, about) or is_sorted(value, about):
+        if blocking:
+            value = {"blocking": [value]}
+        elif is_serious(value, about) or is_sorted(value, about):
             scope = "item"
         elif set(value) == ANSWERS:
             scope = "answers"
@@ -475,9 +483,10 @@ def spots(named):
 
 
 def apart(one, two):
-    """True when both name the same kind of place and share none."""
+    """A shared file cannot cancel conflicting steps, or vice versa."""
     one, two = spots(one), spots(two)
-    return one.isdisjoint(two) and not {k for k, _ in one}.isdisjoint(k for k, _ in two)
+    common = {k for k, _ in one} & {k for k, _ in two}
+    return bool(common - {k for k, _ in one & two})
 
 
 def match_of(role, entry, item, same_id, exact):
@@ -1065,9 +1074,13 @@ def refused_lines(st):
         f"Refused answers: {len(listed)}, each a judge run in the cost so far "
         "(references/refused-answers.md)"
     ]
-    for entry in listed:
-        used = f"{entry['tokens']} tokens" if "tokens" in entry else "tokens estimated"
-        held = "".join(f", holds [{x['role']} {x['id']}]" for x in entry["items"])
+    for entry in refused_data(st):
+        used = (
+            f"{entry['tokens']} tokens"
+            if entry["tokens"] is not None
+            else "tokens estimated"
+        )
+        held = "".join(f", holds {item_tag(key)}" for key in entry["items"])
         lines.append(
             f"  r{entry['round']} {entry['judge']}, answer {entry['answer']}: "
             f"{clean(entry['reason'])}; {used}{held}"
