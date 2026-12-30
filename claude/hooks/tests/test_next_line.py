@@ -75,7 +75,7 @@ def git(cwd: Path, *args: str, env: dict | None = None) -> subprocess.CompletedP
 # ---------------------------------------------------------------- bash-guard
 
 SHIP = (
-    "run `python3 ~/.claude/skills/ship/ship.py merge <pr>`: it checks the "
+    f"run `python3 {KIT}/skills/ship/ship.py merge <pr>`: it checks the "
     "gates and CI, then merges. Release pull requests stay with the owner: "
     "leave those to the user."
 )
@@ -84,6 +84,49 @@ GH_RULES = (
     "on GitHub (/kit protect only adds the default-branch ruleset, after asking)."
 )
 GUARD_CASES = [
+    (
+        "gh pr $SUB 7",
+        "parse.unparsable",
+        "write the gh command out in full, without $, backticks, "
+        "globs (* ? [) or xargs.",
+    ),
+    (
+        "gh alias import a.yml",
+        "parse.unparsable",
+        "define the alias with gh alias set, written out in full.",
+    ),
+    (
+        "gh alias set p pr",
+        "gh.pr-merge",
+        "give the alias its whole subcommand, such as `pr checkout`.",
+    ),
+    (
+        "wget --post-file=m.json https://api.github.com/graphql",
+        "parse.unparsable",
+        "write the URL and the body out in full, or use gh api "
+        "with the query written out.",
+    ),
+    (
+        "base64 -d x | bash",
+        "parse.unparsable",
+        "write the code out in full: no printf formats, $(...) or decoders, and "
+        "quote the heredoc delimiter (<<'EOF').",
+    ),
+    (
+        "gh api -X PATCH $E",
+        "parse.unparsable",
+        "write the endpoint, the method and the GraphQL query out in full.",
+    ),
+    (
+        "gh --help=false api -X DELETE x",
+        "parse.unparsable",
+        "write `gh api ...` with no flag between gh and api.",
+    ),
+    (
+        "echo x | xargs gh api -X DELETE",
+        "parse.unparsable",
+        "run gh api itself, with every argument written out, not through xargs.",
+    ),
     (
         "git log 'open",
         "parse.unparsable",
@@ -1037,7 +1080,15 @@ def test_every_refusing_rule_has_a_next_case():
 def test_every_block_in_the_guard_has_a_next_step():
     """A Block without its own step falls back to NEXT_STEP[rule]; a rule
     missing there would turn the refusal into a crash."""
-    trees = [ast.parse(f.read_text()) for f in (GUARD, HOOKS / "gitconfigguard.py")]
+    trees = [
+        ast.parse(f.read_text())
+        for f in (
+            GUARD,
+            HOOKS / "gitconfigguard.py",
+            HOOKS / "ghguard.py",
+            HOOKS / "mergeguard.py",
+        )
+    ]
     rules = {
         call.args[1].value
         for tree in trees
@@ -1045,6 +1096,7 @@ def test_every_block_in_the_guard_has_a_next_step():
         if isinstance(node, ast.Raise)
         and isinstance(call := node.exc, ast.Call)
         and getattr(call.func, "id", "") == "Block"
+        and not any(k.arg == "step" for k in call.keywords)
     }
     assert len(rules) > 15, rules
     missing = rules - set(load(GUARD, "bash_guard_steps").NEXT_STEP)

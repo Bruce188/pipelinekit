@@ -221,7 +221,7 @@ CONFIG_WRITE = [
     ("git config remote.origin.push HEAD:main", "git.push-all"),
     ("git config remote.origin.push '+refs/heads/*'", "git.push-all"),
     ("git config remote.origin.push heads/main", "git.push-all"),
-    ("git config remote.origin.push HEAD:feat", "allow"),
+    ("git config remote.origin.push HEAD:feat", "git.push-remote"),
     ("git config remote.origin.mirror true", "git.push-all"),
     ("git config branch.feat.pushRemote up", "git.push-remote"),
     ("git config remote.pushDefault up", "git.push-remote"),

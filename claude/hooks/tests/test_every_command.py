@@ -8,6 +8,7 @@ does not run for those. These tests run the hook as the template wires it.
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -63,6 +64,10 @@ WRAPPED = {
     "find -exec": lambda c: f"find . -maxdepth 0 -exec sh -c {dq(c)} ';'",
 }
 BY_NAME = [
+    ("$X/git push -uf origin feat", "block parse.unparsable"),
+    ("mariadb -e 'DROP TABLE t'", "ask sql.destructive"),
+    ("mysql -e 'DROP TABLE t'", "ask sql.destructive"),
+    ("for i in 1 2; do sleep 1; break; done", "warn wait.poll-loop"),
     ("/usr/bin/git push -uf origin feat", "ask git.force-push"),
     ("find . -maxdepth 0 -exec git push -uf origin feat ';'", "ask git.force-push"),
     ("$HOME/bin/git push -uf origin feat", "ask git.force-push"),
@@ -77,6 +82,9 @@ BY_NAME = [
 ]
 # What no entry looked at before, so it must not be refused now.
 QUIET = [
+    "$ANDROID_HOME/platform-tools/adb devices",
+    '"$VIRTUAL_ENV/bin/python" -m pytest',
+    '"${JAVA_HOME}/bin/java" -version',
     "ls",
     "ls *.md | wc -l",
     "$HOME/bin/tool x",
@@ -184,3 +192,40 @@ def test_a_command_no_entry_looked_at_before_still_passes(cmd, tmp_path):
 )
 def test_a_name_that_could_be_anything_is_still_refused(cmd, tmp_path):
     assert run(cmd, tmp_path) == ["block parse.unparsable"]
+
+
+def test_fast_path(tmp_path):
+    guard = shutil.copy(HOOKS / "bash-guard.py", tmp_path)
+    for cmd in (
+        "ls -la",
+        "npm test",
+        "git status",
+        "gh",
+        "mysql",
+        "mariadb",
+        "psql",
+        "sqlite3",
+        "curl",
+        "wget",
+        "docker",
+        "podman",
+        "merge",
+        "graphql",
+        "enqueue",
+        "alias",
+        "ALLOW_TEST=1",
+        "for",
+        "while",
+        "select",
+        "until",
+    ):
+        p = subprocess.run(
+            [guard],
+            input=json.dumps({"tool_input": {"command": cmd}}),
+            capture_output=True,
+            text=True,
+        )
+        if cmd in ("ls -la", "npm test"):
+            assert (p.returncode, p.stdout, p.stderr) == (0, "", "")
+        else:
+            assert p.returncode == 2 and "[internal.crash]" in p.stderr, cmd

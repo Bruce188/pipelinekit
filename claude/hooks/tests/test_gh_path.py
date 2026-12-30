@@ -17,6 +17,9 @@ import ghguard  # noqa: E402
 
 R = "repos/o/r"
 WRITES = [
+    (f"{R}/contents/../pulls/5/merge", "gh.pr-merge"),
+    (f"{R}/x/%2e%2e/pulls/5/merge", "gh.pr-merge"),
+    (f"{R}/pulls/5%252Fmerge", "gh.pr-merge"),
     (f"{R}/git%2Frefs/heads/main", "gh.refs-write"),
     (f"{R}/git%2frefs%2Fheads%2Fmain", "gh.refs-write"),
     (f"{R}/git//refs/heads/main", "gh.refs-write"),
@@ -99,8 +102,6 @@ def test_an_encoded_graphql_endpoint_is_read_as_graphql(tmp_path):
     assert rule(f"gh api graph%71l -f {query}", tmp_path) == "gh.refs-write"
 
 
-def test_both_guards_share_one_reading_of_a_path():
-    assert "ghguard.path_of(" in (HOOKS / "mergeguard.py").read_text()
-    assert "unquote(endpoint)" not in (HOOKS / "mergeguard.py").read_text()
+def test_path_of():
     assert ghguard.path_of("https://h/api/v3//a/./b%2Fc/?q=1#x") == "a/b/c"
     assert ghguard.path_of("") == ""

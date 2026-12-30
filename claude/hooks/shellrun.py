@@ -1012,7 +1012,7 @@ def bodies(
     cmd: str, i: int, pending: list, subs: list[str] | None, docs: list[str]
 ) -> int:
     """Read pending bodies in order, joining unquoted lines before comparing."""
-    from shellwords import prepare
+    from shellwords import DYN, prepare
 
     original = len(cmd)
     for delim, quoted, dash, at in pending:
@@ -1039,8 +1039,11 @@ def bodies(
                 raise ParseError("could not identify the here-document delimiter")
         docs[at] = "\n".join(lines)
         if not quoted and subs is not None:
-            subs += prepare(docs[at], here=True)[1]
+            text, inner, _ = prepare(docs[at], here=True)
+            subs += inner
             docs[at] = re.sub(r"\\([\\$`])", r"\1", docs[at])
+            if DYN in text:
+                docs[at] = Expands(docs[at])
     pending.clear()
     return i + original - len(cmd)
 

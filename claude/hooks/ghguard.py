@@ -9,8 +9,7 @@ read in full is refused as unparsable: a flag before `api`, a write whose
 endpoint or method is known only at run time, a GraphQL query known only at
 run time, and words xargs adds.
 
-bash-guard.py calls check() for a `gh` command and hands it its Block class.
-mergeguard.py imports this file for every command it checks. Stdlib only.
+mergeguard.py calls check() for gh commands and their alias expansions. Stdlib only.
 """
 
 from __future__ import annotations
@@ -18,6 +17,8 @@ from __future__ import annotations
 import posixpath
 import re
 from urllib.parse import unquote
+
+from shellwords import DYN, runtime
 
 # gh api flags that take a value: the next word, `--flag=value` or `-Xvalue`.
 VALUE_LONG = {
@@ -55,7 +56,21 @@ STEP_FLAGS = "write `gh api ...` with no flag between gh and api."
 STEP_XARGS = "run gh api itself, with every argument written out, not through xargs."
 
 
-def read_api(args: list[str]) -> tuple[str, str, list[str], bool]:
+def splits(word: str) -> bool:
+    """An unquoted expansion can supply another option."""
+    raw = getattr(word, "raw", "")
+    return DYN + "$" in raw or DYN + "`" in raw
+
+
+def unknown_argument(word: str, field: bool = False) -> bool:
+    # gh treats the value of a named field as data.
+    key, eq, _ = word.partition("=")
+    if field and eq and key and not UNKNOWN.search(key):
+        return False
+    return splits(word)
+
+
+def read_api(args: list[str], Block: type) -> tuple[str, str, list[str], bool]:
     """(method, endpoint, field values, body from a file) of `gh api ARGS`.
     The method is "" when gh would pick it: GET, or POST with fields."""
     method, endpoint, fields, body = "", "", [], False
@@ -63,6 +78,14 @@ def read_api(args: list[str]) -> tuple[str, str, list[str], bool]:
     while i < len(args):
         a = args[i]
         i += 1
+        if unknown_argument(
+            a, bool(re.match(r"^(--(?:raw-)?field=|-[i]*[fF]=?)[\w.-]+=", a))
+        ):
+            raise Block(
+                "a gh api argument can expand to options",
+                "parse.unparsable",
+                step=STEP_UNKNOWN,
+            )
         if a == "--":
             endpoint = endpoint or (args[i] if i < len(args) else "")
             break
@@ -90,6 +113,12 @@ def read_api(args: list[str]) -> tuple[str, str, list[str], bool]:
         else:
             endpoint = endpoint or a
             continue
+        if unknown_argument(value, name in FIELDS):
+            raise Block(
+                "a gh api value can expand to options",
+                "parse.unparsable",
+                step=STEP_UNKNOWN,
+            )
         if name in ("--method", "-X"):
             method = value.upper()
         elif name in FIELDS:
@@ -128,10 +157,26 @@ def unresolved(field: str) -> bool:
     )
 
 
-def check(argv: list[str], Block: type, wrappers: list[str] | None = None) -> None:  # noqa: N803
+def check(
+    argv: list[str],
+    Block: type,
+    wrappers: list[str] | None = None,
+    merge_step: str = "",
+    protect: bool = True,
+) -> tuple[str, bool, list[str]] | None:  # noqa: N803
     """Refuse a gh api write to a ref, a ruleset or branch protection, and a
     call that cannot be read. `wrappers`: what gh runs under, such as xargs."""
-    args = [str(a) for a in argv[1:]]
+    args = argv[1:]
+    if (
+        protect
+        and args[:2] == ["repo", "sync"]
+        and any(a in ("--force", "--force=true") for a in args[2:])
+    ):
+        raise Block(
+            "gh repo sync --force can overwrite a branch",
+            "gh.refs-write",
+            step=STEP_REFS,
+        )
     if args[:1] != ["api"]:
         # cobra looks past leading flags for the command: `gh --help=false api`
         if args[:1] and args[0].startswith("-") and "api" in args:
@@ -140,8 +185,8 @@ def check(argv: list[str], Block: type, wrappers: list[str] | None = None) -> No
                 "parse.unparsable",
                 step=STEP_FLAGS,
             )
-        return
-    method, endpoint, fields, body = read_api(args[1:])
+        return None
+    method, endpoint, fields, body = read_api(args[1:], Block)
     path = path_of(endpoint)
     graphql = path.lower().rstrip("/") in GRAPHQL
     write = bool(method) and method not in READS
@@ -153,49 +198,75 @@ def check(argv: list[str], Block: type, wrappers: list[str] | None = None) -> No
             "parse.unparsable",
             step=STEP_XARGS,
         )
-    if not write:
-        return
-    if not endpoint or UNKNOWN.search(method + endpoint) or "{}" in method + endpoint:
+    if write and (
+        not endpoint or UNKNOWN.search(method + endpoint) or "{}" in method + endpoint
+    ):
         raise Block(
             "a gh api write whose endpoint or method is known only at run time "
             "cannot be checked",
             "parse.unparsable",
             step=STEP_UNKNOWN,
         )
+    queries = [v for v in fields if v.startswith("query=")] if graphql else []
+    if graphql and (
+        body
+        or any(UNKNOWN.search(v.partition("=")[0]) for v in fields)
+        or any(
+            v.startswith("query=@") or unresolved(v) or runtime(v) >= 0 for v in queries
+        )
+    ):
+        step = STEP_UNKNOWN
+        if body and merge_step:
+            step = f"To merge, {merge_step} Otherwise, {step}"
+        raise Block(
+            "a GraphQL query read from a file or known only at run time "
+            "cannot be checked",
+            "parse.unparsable",
+            step=step,
+        )
+    result = path, write, queries
+    if not write or not protect:
+        return result
     if graphql:
-        if (
-            body
-            or any(v.partition("=")[2].startswith("@") for v in fields)
-            or any(unresolved(v) for v in fields)
-        ):
-            raise Block(
-                "a GraphQL query read from a file or known only at run time "
-                "cannot be checked",
-                "parse.unparsable",
-                step=STEP_UNKNOWN,
-            )
-        found = MUTATION.search(" ".join(fields))
+        query = " ".join(queries)
+        if re.search(r"\bcreateCommitOnBranch\s*\(", query):
+            for branch in re.findall(
+                r'\bbranchName\s*:\s*("(?:main|master)"|\$\w+)', query
+            ):
+                if branch.startswith('"') or any(
+                    f"{branch[1:]}={target}" in fields for target in ("main", "master")
+                ):
+                    check_path("git/refs", Block)
+        found = MUTATION.search(query)
         if not found:
-            return
+            return result
         target = found.group(1).lower()
         path = {"ref": "git/refs", "refs": "git/refs"}.get(target, target)
+    if CONTENTS.search(path) and {"branch=main", "branch=master"}.intersection(fields):
+        path = "git/refs"
+    check_path(path, Block)
+    return result
+
+
+def check_path(path: str, Block: type) -> None:  # noqa: N803
+    """Apply the same rules to a normalized API write from any client."""
     if CONTENTS.search(path):
         return
     if REFS.search(path):
         raise Block(
-            "gh api may not change a branch or tag ref on GitHub",
+            "an API call may not change a branch or tag ref on GitHub",
             "gh.refs-write",
             step=STEP_REFS,
         )
     if RULESETS.search(path) or path == "repositoryruleset":
         raise Block(
-            "gh api may not change a ruleset on GitHub",
+            "an API call may not change a ruleset on GitHub",
             "gh.ruleset-write",
             step=STEP_RULES,
         )
     if PROTECTION.search(path) or path == "branchprotectionrule":
         raise Block(
-            "gh api may not change branch protection on GitHub",
+            "an API call may not change branch protection on GitHub",
             "gh.protection-write",
             step=STEP_RULES,
         )

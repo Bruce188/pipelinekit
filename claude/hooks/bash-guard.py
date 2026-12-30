@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""PreToolUse guard for the Bash tool. One process, one parse, seven check groups.
+"""PreToolUse guard for the Bash tool. One process, one parse, six check groups.
 
-Usage: bash-guard.py [git|docker|fetch|sql|gh|merge|wait]   (no argument = all groups)
+Usage: bash-guard.py [git|docker|fetch|sql|gh|wait]   (no argument = all groups)
        bash-guard.py pre-commit        (run by the global pre-commit git hook)
        bash-guard.py pre-merge-commit  (run by the global pre-merge-commit hook)
 
@@ -49,7 +49,7 @@ import re
 import sys
 
 sys.dont_write_bytecode = True
-if __name__ == "__main__" and sys.argv[1:] in ([], ["merge"]):
+if __name__ == "__main__" and not sys.argv[1:]:
     # This runs for every Bash command: most need no parse at all.
     import io
 
@@ -868,16 +868,12 @@ MERGE_TEXT = re.compile(r"(?i)gh|merge|graphql|enqueue")
 
 
 def name_checked(ctx: dict, argv: list[str]) -> bool:
-    """Is a command name known only at run time refused? Under all groups, not
-    when the line shows what it is; under group merge alone, only when
-    mergeguard.py finds the arguments could make up a merge."""
-    if ctx["groups"] not in ({"merge"}, ALL_GROUPS - {"wait"}):
+    """Under all groups allow a runtime name when the line shows it."""
+    if ctx["groups"] != ALL_GROUPS - {"wait"}:
         return True
-    import mergeguard
+    from mergeguard import name_shown
 
-    if ctx["groups"] == {"merge"}:
-        return mergeguard.name_checked(argv)
-    return not mergeguard.name_shown(argv[0], ctx["raw"], ctx["vars"])
+    return not name_shown(argv[0], ctx["raw"], ctx["vars"])
 
 
 FETCHERS = {"curl", "wget"}
@@ -1051,6 +1047,13 @@ def walk(
     keyword = False
     run_cwd = cwd
     stack = []
+    text_check = groups & MERGES and (
+        "<(" in raw or MERGE_TEXT.search(re.sub(r"['\"\\]", "", raw))
+    )
+    if text_check:
+        from mergeguard import check_text
+
+        check_text([seg for pipe in pipes for seg in pipe], Block)
     for pipe in pipes:
         if "fetch" in groups:
             check_fetch(pipe, raw if fetched and pipe is pipes[0] else "")
@@ -1061,23 +1064,16 @@ def walk(
                 for i, a in enumerate(argvs)
                 if fed_code(a) and not via_xargs(pipe[i], a)
             ]
-            if (
-                fed
-                or "<(" in raw
-                or any(INTERP.match(name_of(a)) for a in argvs)
-                or MERGE_TEXT.search(re.sub(r"['\"\\]", "", raw))
-            ):
-                import mergeguard  # beside this file, as ghguard.py
+            if fed or "<(" in raw or any(INTERP.match(name_of(a)) for a in argvs):
+                from mergeguard import check_fed
 
                 try:
-                    mergeguard.check_fed(raw, argvs, fed[0] if fed else -1, Block)
+                    check_fed(argvs, fed, Block)
                 except Block as exc:
                     if exc.rule != "parse.unparsable":
                         raise
                     # A refusal further on names the command, so it wins.
                     ctx["found"].setdefault("unread", exc)
-                else:
-                    mergeguard.check_text(raw, argvs, Block)
         for seg in pipe:
             words = expand(seg, run_cwd)
             cmd = Command(words)
@@ -1115,16 +1111,26 @@ def walk(
             elif name in ("docker", "podman") and "docker" in groups:
                 later(ctx, check_docker, argv, run_cwd)
             elif name in ("gh", "gh.exe") and groups & MERGES:
-                import ghguard  # beside this file; mergeguard.py loads it too
-                import mergeguard
+                from mergeguard import check
 
-                mergeguard.check("gh", argv, Block, cmd.wrappers)
-                if "gh" in groups:
-                    ghguard.check(argv, Block, cmd.wrappers)
+                check(
+                    "gh",
+                    argv,
+                    Block,
+                    cmd.wrappers,
+                    config_changed=bool(
+                        {"GH_CONFIG_DIR", "XDG_CONFIG_HOME"} & set(ctx["vars"])
+                    )
+                    or any(
+                        w.startswith(("GH_CONFIG_DIR=", "XDG_CONFIG_HOME="))
+                        for w in cmd.prefix
+                    ),
+                    gh="gh" in groups,
+                )
             elif name in ("curl", "wget") and groups & MERGES:
-                import mergeguard
+                from mergeguard import check
 
-                mergeguard.check(name, argv, Block, cmd.wrappers)
+                check(name, argv, Block, cmd.wrappers)
             inner = inner_command(argv)
             if inner is not None:
                 with deeper(ctx, alias=False):
@@ -1173,8 +1179,8 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
             raise ctx["found"][kind]
 
 
-ALL_GROUPS = {"git", "docker", "fetch", "sql", "gh", "merge", "wait"}
-MERGES = {"gh", "fetch", "merge"}  # the groups that run mergeguard.py
+ALL_GROUPS = {"git", "docker", "fetch", "sql", "gh", "wait"}
+MERGES = {"gh", "fetch"}  # the groups that run mergeguard.py
 
 
 def record(
@@ -1273,6 +1279,16 @@ def main() -> int:
             )
         )
         return 0
+    except (ImportError, SyntaxError) as exc:
+        filename = (
+            f"{exc.name}.py"
+            if isinstance(exc, ImportError)
+            else os.path.basename(exc.filename or "")
+        )
+        reason = f"bash-guard cannot load {filename}"
+        record("error", "internal.crash", reason, data)
+        say(f"BLOCKED: {reason} [internal.crash]\nNext: {CHECK_STEP}")
+        return 2
     except Exception as exc:
         # A bug in the guard refuses the command; it does not crash.
         name = type(exc).__name__

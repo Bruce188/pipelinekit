@@ -173,7 +173,9 @@ def check_push_write(key: str, value: str, Block: type) -> None:
         raise Block(
             "this git config setting changes the URL of a remote", "git.remote-change"
         )
-    if not PUSH_MANY.fullmatch(key) and not harmless(key, value):
+    if (key.endswith(".push") and value) or (
+        not PUSH_MANY.fullmatch(key) and not harmless(key, value)
+    ):
         raise Block(
             "this git config setting changes the push destination", "git.push-remote"
         )
@@ -202,7 +204,7 @@ def check_push_settings(settings: list, more: tuple) -> Exception | None:
     if any(
         v not in PUSH_ONE if k == "push.default" else not harmless(k, v)
         for k, v in settings
-        if not re.fullmatch(r"remote\..+\.(?:push|mirror)", k)
+        if not k.endswith(".mirror") and not (k.endswith(".push") and v.startswith("+"))
     ):
         raise Block("git config overrides the push destination", "git.push-remote")
     return held
