@@ -305,13 +305,15 @@ def plan_lines(data):
     ]
 
 
-def plan_change(loop, n):
+def plan_change(loop, rnd):
     """A change beyond issue marks, only when both plans can be read."""
     folder = loop.path()
     try:
         live = read_plain(folder / "plan.md", MAX_TEXT_FILE)
-        judged = read_plain(folder / f"plan.r{n}.md", MAX_TEXT_FILE)
-        if live and judged and plan_lines(judged) != plan_lines(live):
+        judged = read_plain(folder / f"plan.r{rnd['n']}.md", MAX_TEXT_FILE)
+        if not judged or sha256(judged) != rnd["plan_sha256"]:
+            return ""
+        if live and plan_lines(judged) != plan_lines(live):
             return "plan.md changed since that result"
     except (OSError, UnicodeDecodeError):
         return ""
@@ -388,7 +390,7 @@ def rejudge_check(args, old, loop, base, base_ref):
         reason = build_change(old, loop.ctx, head, base, base_ref)
     else:
         head = ""
-        reason = plan_change(loop, old["rounds"][-1]["n"])
+        reason = plan_change(loop, old["rounds"][-1])
     earlier = earlier_result(old, kind, head, reason)
     if text or reason:
         return text or reason, earlier
