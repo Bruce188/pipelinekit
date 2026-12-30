@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 # The same installed list, case folding, exceptions and path display as pre-commit.
 guard = importlib.import_module("bash-guard")
 REFUSE = 3

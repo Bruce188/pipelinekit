@@ -48,7 +48,7 @@ done <<<"$HOOK_STDIN"
 
 if [ "$updates" = 1 ]; then
   rc=0
-  printf '%s' "$HOOK_STDIN" | python3 "$(dirname "$(realpath "$0")")/../hooks/outgoing.py" "${1:-}" || rc=$?
+  printf '%s' "$HOOK_STDIN" | python3 -I "$(dirname "$(realpath "$0")")/../hooks/outgoing.py" "${1:-}" || rc=$?
   case $rc in
     0) ;;
     3) exit 1 ;;
