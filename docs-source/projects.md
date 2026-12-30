@@ -18,9 +18,9 @@ A [cloud environment](https://code.claude.com/docs/en/cloud-environments) has a 
 
 ```bash
 PIPELINEKIT_REF=main # the version: a branch, a tag or a full commit id
-curl -fsSL "https://raw.githubusercontent.com/Bruce188/pipelinekit/$PIPELINEKIT_REF/scripts/cloud/setup.sh" -o /tmp/pipelinekit-setup.sh &&
-  bash /tmp/pipelinekit-setup.sh "$PIPELINEKIT_REF" ||
-  echo 'pipelinekit setup: step "download the setup script" failed: see the line of curl. The session still starts. Run /kit to check any existing install.'
+( file=$(mktemp) && trap 'rm -f -- "$file"' EXIT && curl -fsSL "https://raw.githubusercontent.com/Bruce188/pipelinekit/$PIPELINEKIT_REF/scripts/cloud/setup.sh" -o "$file" &&
+  bash "$file" "$PIPELINEKIT_REF" ) ||
+  echo 'pipelinekit setup: step "download the setup script" failed: check the temporary folder and network. The session still starts. Run /kit to check any existing install.'
 ```
 
 It gets the kit into `~/.local/share/pipelinekit` and runs its installer without serena and with the global git hooks. It asks nothing, needs no login and handles no secret. Do not put one into the field either: everyone who can use the environment can read it.
