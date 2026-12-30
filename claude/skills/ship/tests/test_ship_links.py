@@ -686,7 +686,7 @@ def test_a_word_that_only_starts_like_a_keyword_is_not(word):
 # ---------------------------------------------------------------- odd answers from gh
 
 
-def test_merge_survives_odd_types_in_the_answer(sb):
+def test_merge_refuses_an_unreadable_body(sb):
     odd = [{"number": 4, "repository": {"owner": "x"}}]
     pr = {"body": 5, "closingIssuesReferences": odd}
     sb.on_main("CLAUDE.md", "Acceptance test: off\n")  # the branch names no issue
@@ -696,14 +696,9 @@ def test_merge_survives_odd_types_in_the_answer(sb):
         issues={"4": "CLOSED"},
     )
     sb.passed()
-    done = sb.ship("merge", "--stay")
-    assert done.returncode == 0, done.stdout + done.stderr
+    done = refused(sb, "linked", 1)
+    assert "cannot read the pull request body" in last_line(done)
     assert "Traceback" not in done.stderr
-    assert last_line(done).startswith("Merged #7 ")
-    lines = done.stdout.strip().splitlines()
-    first = next(i for i, x in enumerate(lines) if x.startswith("Merged #7 "))
-    assert lines[first].endswith("; checking its issues...")
-    assert lines[first + 1 :] == ["Closed: #4.", last_line(done)]
 
 
 @pytest.mark.parametrize(
@@ -884,3 +879,45 @@ def test_carry_says_when_it_cannot_read_back(monkeypatch, reply, why):
         "any of these that are missing:",
         "  Closes #1",
     ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Closes <https://github.com/o/r/issues/4>",
+        "Closes [#4](https://github.com/o/r/issues/4)",
+        "**Closes:** #4",
+        "**Closes** #4",
+        "Closes **#4**",
+        "Closes https://github.com/o/r/pull/4",
+    ],
+)
+def test_linked_shows_the_plain_repair(sb, line):
+    pr = {
+        "body": "Summary\n\n" + line,
+        "headRefName": "fix/4-work",
+        "closingIssuesReferences": [],
+    }
+    state, why = linked(sb, pr)
+    assert state == "fail" and "line 3" in why and line in why
+    assert "Closes #4" in why
+    if "/pull/" in line:
+        assert "not an issue" in why
+    pr.update(body="Summary\n\nCloses #4", closingIssuesReferences=[ref(4)])
+    assert linked(sb, pr)[0] == "pass"
+
+
+def test_linked_explains_an_unclosed_comment(sb):
+    state, why = linked(sb, {"body": "<!-- note\n\nCloses #1"})
+    assert state == "fail" and "close the open HTML comment" in why
+    assert linked(sb, {"body": "<!-- note -->\n\nCloses #1"})[0] == "pass"
+
+
+def test_release_comment_stops_the_merge_before_any_edit(sb):
+    body = "- <!-- note"
+    sb.state(pr=sb.pr(**onto(sb, TEAM, {})), release_prs=[release(body=body)])
+    passed(sb, TEAM)
+    assert "close the open HTML comment" in last_line(refused(sb, "linked", 1))
+    assert sb.edits() == []
+    merged(sb, base=TEAM, release_prs=[release(body=body + " -->")])
+    assert sb.edits() == [{"number": "12", "body": body + " -->\n\nCloses #1\n"}]

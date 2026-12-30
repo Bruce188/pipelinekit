@@ -66,7 +66,7 @@ PART = re.compile(r"(?<![\w-])(?:part[ \t]+of|refs?)(?:[ \t]*:)?[ \t]+" + ISSUE,
 HIDDEN = re.compile(
     r"^ {0,3}(?P<ticks>`{3,})[^`\n]*$(?:.*?^ {0,3}(?P=ticks)`*[ \t]*$|.*)"
     r"|^ {0,3}(?P<tildes>~{3,})[^\n]*$(?:.*?^ {0,3}(?P=tildes)~*[ \t]*$|.*)"
-    r"|<!--.*?(?:-->|\Z)"
+    r"|<!--.*?(?:-->|(?P<open_comment>\Z))"
     r"|(?<!`)(?<!(?<!\\)\\)(?P<span>`+)(?!`)"
     r"(?:(?!\n[ \t]*\n|\n[ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]).)*?(?<!`)(?P=span)(?!`)",
     re.M | re.S,
@@ -114,6 +114,43 @@ def prose(body, *, keep_inline=False):
         # A code span can cross lines without starting a new list item.
         return HIDDEN.sub(lambda m: m[0].replace("\n", " ") if m["span"] else " ", text)
     return HIDDEN.sub(" ", text)
+
+
+FORMATTED = re.compile(
+    r"\s*(?:\*\*)?(?P<word>close[sd]?|fix(?:e[sd])?|resolve[sd]?|part of|refs?)"
+    r":?(?:\*\*)?\s+(?:\*\*#(?P<bold>\d+)\*\*|#(?P<plain>\d+)"
+    r"|(?:<|\[#\d+\]\()?https://(?P<repo>[^/ ]+/[^/ ]+/[^/ ]+)/"
+    r"(?P<kind>issues|pull)/(?P<link>\d+)[>)]?)\s*",
+    re.I,
+)
+
+
+def declaration_problem(body, here):
+    """Diagnose unsupported spellings without counting hidden examples."""
+    if not isinstance(body, str):
+        return "cannot read the pull request body"
+    text = body.replace("\r\n", "\n").replace("\r", "\n")
+    for match in HIDDEN.finditer(text):
+        if match["open_comment"] is not None:
+            line = text.count("\n", 0, match.start()) + 1
+            return f"close the open HTML comment on line {line} with '-->'"
+    visible = HIDDEN.sub(lambda m: " " + "\n" * m[0].count("\n"), text)
+    local = (os.environ.get("GH_HOST") or "github.com") + "/" + here
+    for i, line in enumerate(visible.split("\n"), 1):
+        m = FORMATTED.fullmatch(line)
+        if not m or (m["plain"] and "**" not in line):
+            continue
+        lead = f"line {i} ({clean(line.strip())})"
+        if m["repo"] and m["repo"].lower() != local.lower():
+            return f"{lead} is not local; check the repository and issue number"
+        n = m["plain"] or m["bold"] or m["link"]
+        if (m["kind"] or "").lower() == "pull":
+            return (
+                f"{lead} names a pull request, not an issue. Use the actual issue "
+                f"number in place of #{n} in '{m['word']} #{n}'"
+            )
+        return f"{lead}. Write '{m['word']} #{n}' for issue #{n}"
+    return ""
 
 
 def listed_issues(body, name_with_owner):
@@ -220,6 +257,10 @@ def read_links(repo, number):
         data.get("closingIssuesReferences", []), list
     ):
         return {}, "unreadable answer from gh pr view"
+    if problem := declaration_problem(
+        data.get("body"), repo.info().get("nameWithOwner") or ""
+    ):
+        return {}, problem
     return data, ""
 
 
@@ -251,7 +292,14 @@ def release_pr(repo, base, default):
         and not p.get("isCrossRepository")
     ]
     home = [p for p in found if p["baseRefName"] == default] or found
-    return (min(home, key=lambda p: p["number"]) if home else None), ""
+    if not home:
+        return None, ""
+    other = min(home, key=lambda p: p["number"])
+    if problem := declaration_problem(
+        other.get("body"), repo.info().get("nameWithOwner") or ""
+    ):
+        return None, f"pull request #{other['number']}: {problem}"
+    return other, ""
 
 
 def why_not(n, how):

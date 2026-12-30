@@ -52,7 +52,7 @@ try:
     from ship_combined import cmd_combined
     from ship_gates import *
     from ship_judged import clean
-    from ship_links import after_merge, links
+    from ship_links import after_merge, default_of, links
     from ship_open_work import (
         park,
         park_judge_stop,
@@ -531,7 +531,7 @@ def finish(args, repo, pr, head_due=False, followups=()):
     before, _ = links(repo, number)
     repo.__dict__.pop("_links", None)
     now, error = links(repo, number)
-    if error or now != before:
+    if error or now != before or base != default_of(repo):
         for check in (
             linked_gate(repo, pr, followups),
             criteria_gate(repo, pr),
