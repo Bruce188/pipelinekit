@@ -370,9 +370,6 @@ def out_of_git(repo):
             "the branch tracks files under docs/loops or docs/uat: a record is never "
             "part of a branch (git rm -r --cached on them, then commit)"
         )
-    problem = ensure_ignored(repo) or ensure_ignored(repo, "docs/loops/")
-    if problem:
-        raise Refused(problem)
     for rel in ("docs", "docs/loops", "docs/uat"):
         if os.path.islink(repo.root / rel):
             raise Refused(f"{rel} is a link: replace it with a plain folder")
@@ -380,6 +377,17 @@ def out_of_git(repo):
     for path in (folder.parent, folder):
         if os.path.islink(path):
             raise Refused("the loop's folder is a link: replace it with a plain one")
+
+
+def exclude_records(repo):
+    for folder in ("docs/uat/", "docs/loops/"):
+        problem = ensure_ignored(repo, folder)
+        if problem:
+            raise Refused(problem)
+        if repo.try_git("check-ignore", "-q", folder)[0]:
+            raise Refused(
+                f"git does not ignore {folder}: check the project's .gitignore"
+            )
 
 
 def tracked_tests(repo):
@@ -392,6 +400,7 @@ def tracked_tests(repo):
 def export(args, repo):
     on_a_work_branch(repo)
     out_of_git(repo)
+    exclude_records(repo)
     hub = Hub(repo)
     login = repo.user()
     hub.writes(login)
@@ -532,6 +541,17 @@ class Writes:
 
     def __init__(self):
         self.done = []
+        self.exclusion = None
+
+    def exclude(self, repo):
+        path = repo.root / repo.git("rev-parse", "--git-path", "info/exclude")
+        old = path.read_bytes() if path.exists() else None
+        try:
+            exclude_records(repo)
+        finally:
+            current = path.read_bytes() if path.exists() else None
+            if current != old:
+                self.exclusion = path, old, current
 
     def move(self, path):
         target = aside(path)
@@ -556,6 +576,14 @@ class Writes:
                             sub.rmdir()
                     path.rmdir()
                 os.replace(moved, path)
+        if self.exclusion:
+            path, old, current = self.exclusion
+            with contextlib.suppress(OSError):
+                if path.read_bytes() == current:
+                    if old is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(old)
 
 
 def rolled_back(repo, sha, data):
@@ -639,6 +667,7 @@ def bring(args, repo):
             rounds = None if len(rounds) == len(had) else rounds
     writes, moved = Writes(), []
     try:
+        writes.exclude(repo)
         if take_loop:
             folder = loop_folder(repo)
             if os.path.lexists(folder):
