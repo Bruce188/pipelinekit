@@ -238,3 +238,62 @@ def test_the_final_scan_knows_the_same_rules(monkeypatch):
     ):  # fmt: skip
         assert ship_private.left("note", text.encode(), hider=hider), text
     assert not ship_private.left("note", rb"C:\dev\app\a.py", hider=hider)
+
+
+# "zork" is a login that this machine does not know.
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("#!/home/zork/bin/sh", "#!~/bin/sh"),
+        ("+#!/home/zork/bin/python", "+#!~/bin/python"),
+        ("> #!/Users/zork/.venv/bin/python", "> #!~/.venv/bin/python"),
+        (r"\\srv\Users\zork\a.txt", r"~\a.txt"),
+        (r"\\srv\C$\Users\zork\a.txt", r"~\a.txt"),
+        (r"\\srv\Users\zork", "~"),
+        ("+cd /c/Users/zork/dev", "+cd ~/dev"),
+        ("/cygdrive/c/Users/zork/x", "~/x"),
+        ("/c/Users/zork", "~"),
+        ("+LDFLAGS=-L/home/zork/lib", "+LDFLAGS=-L~/lib"),
+        ("app.py-12-/home/zork/a.py", "app.py-12-~/a.py"),
+        (r"C:\Users\zork\Temp\pytest-of-zork", r"~\Temp\[path]"),
+        (r"C:\Users\zork\Temp\pytest-of-zork\a", r"~\Temp\[path]\a"),
+        ("/Users/Anna Vesterby", "~"),
+        ("HOME=/home/Anna Vesterby\nnext", "HOME=~\nnext"),
+        ('cd "/Users/Anna Vesterby"', 'cd "~"'),
+        ("/c/Users/Anna Vesterby", "~"),
+    ],
+)
+def test_a_home_folder_of_a_login_the_machine_does_not_know(hide, text, shown):
+    assert hide(text) == shown
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "#!/usr/bin/env python3",
+        r"\\srv\share\a.txt",
+        "src-1/home/page.py",
+        "https://example.org/c/Users/list",
+        "see pytest-of and pytest-offline",
+    ],
+)
+def test_what_only_looks_like_such_a_folder_stays(hide, text):
+    assert hide(text) == text
+
+
+def test_words_after_a_home_folder_stay(hide):
+    assert hide("/Users/zork Then more words") == "~ Then more words"
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "สมศรี@example.org",
+        "somchai@ตัวอย่าง.ไทย",
+        "မောင်@example.org",
+        "សុខ@example.org",
+        "𑄌𑄋𑄴𑄟𑄳𑄦@example.org",
+    ],
+)
+def test_an_address_with_the_marks_of_any_script(hide, address):
+    assert hide(f"mail {address} now") == "mail [mail] now"

@@ -105,24 +105,33 @@ PART = r"[^\\/\s\"'`<>|:*?,;()\[\]{}]+"
 REST = rf"(?:[\\/]+{PART})*"
 # file:///x is the path /x.
 FILE_URL = re.compile(r"\bfile:(?://)?(?=[\\/])", re.I)
-# A mark of a diff or a comment right before a path, at the start of a line.
+# A mark of a diff, a comment or a script's first line right before a path, at the
+# start of a line.
 MARKED = re.compile(
-    rf"^(?=\S){LEAD}(?:(?<=[+\-<>#*|])(?<!\*\*)(?=[\\/])|(?=[A-Za-z]:[\\/]))", re.M
+    rf"^(?=\S){LEAD}(?:(?<=[+\-<>#*|!])(?<!\*\*)(?=[\\/])|(?=[A-Za-z]:[\\/]))", re.M
 )
+# \\server or \\server\C$, the hidden share of a drive.
+SHARE = rf"\\{{2,}}{PART}(?:\\+[A-Za-z]\$)?"
+DRIVE = "(?:(?:cygdrive/)?[a-z]/)?"
+CAPITAL = r"(?!_)[^\W\da-z]"
 # Unknown names require a filesystem signal. In particular, lowercase
 # /users/ is common in API routes, and prose after a path is not a name.
 HOME = re.compile(
-    # A compiler include flag and a remote editor authority also introduce
-    # absolute paths. Ordinary repository components never do.
-    r"""(?=[\\/v]|[A-Za-z]:)(?:(?<![^\s=:("'<>|\x60\[{,;])|(?<=-I)|(?<=[\s"'][+-])|vscode-remote://[^/\s]+)"""
+    # A compiler flag, the line number of a grep and a remote editor authority also
+    # introduce absolute paths. Ordinary repository components never do.
+    r"""(?=[\\/v]|[A-Za-z]:)(?:(?<![^\s=:("'<>|\x60\[{,;])|(?<=-[IL])|(?<=[0-9]-)|(?<=[\s"'][+-])|vscode-remote://[^/\s]+)"""
     r"(?P<path>"
-    rf"(?:[\\/]+(?:wsl\$|wsl\.localhost)[\\/]+{PART})?"
+    rf"(?:[\\/]+(?:wsl\$|wsl\.localhost)[\\/]+{PART}|{SHARE})?"
     r"(?:(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])[\\/]+(?i:Users|Documents and Settings)"
-    r"|[\\/]+(?:home|Users))[\\/]+(?![\\/])"
+    # /c/Users in Git Bash, /cygdrive/c/Users in Cygwin.
+    r"|[\\/]+(?:home|(?:(?:cygdrive[\\/]+)?[a-z][\\/]+)?Users))[\\/]+(?![\\/])"
     r"(?:\\+[^\w/\\\r\n]|[^\\/\r\n,;]|,(?!\s))+?"
     r"(?<!\s)(?=/|\\+\w)"
-    r"|/(?:home|Users)/[\w.-]+"
-    r"|[A-Za-z]:\\+Users\\+[^\\\r\n,;]+"
+    # A name with a space at the end of a path: both words start with a capital, and
+    # a quote or the end of the line follows.
+    rf"|/(?:home|{DRIVE}Users)/(?:{CAPITAL}[\w.-]*(?: {CAPITAL}[\w.-]*){{1,2}}"
+    r"(?=[\"'\x60]|[ \t]*(?:[\r\n]|\Z))|[\w.-]+)"
+    rf"|(?:[A-Za-z]:|{SHARE})\\+Users\\+[^\\\r\n,;]+"
     r")"
 )
 # A second separator can introduce a local path after a repository
@@ -155,9 +164,25 @@ PLACE = re.compile(
     rf"(?:{LOCAL_NAMES})[\\/]+{PART}{REST}",
     re.M,
 )
+
+
+def marks():
+    """The marks of every script, as ranges for a set of characters: they belong to
+    the letter before them, but \\w does not match them. Above U+FFFF each range
+    costs time on every character, so two wide ones hold the scripts there."""
+    ranges = []
+    for code in range(0x300, 0x10000):
+        if unicodedata.category(chr(code))[0] == "M":
+            if ranges and ranges[-1][1] == code - 1:
+                ranges[-1][1] = code
+            else:
+                ranges.append([code, code])
+    return "".join(f"{chr(first)}-{chr(last)}" for first, last in ranges)
+
+
 # A letter of any script, with marks and joiners behind it.
-MARK = r"\u0300-\u036f\u0483-\u0487\u0591-\u05c7\u0610-\u061a\u064b-\u065f\u0900-\u0dff"
-MARK += r"\xad\u200b-\u200d\u2060\ufeff"
+MARK = marks() + r"\xad\u200b-\u200d\u2060\ufeff"
+MARK += r"\U00010a01-\U00011fff\U0001e000-\U0001e94a"
 EMAIL = re.compile(
     rf"(?<![\w.+%{MARK}-])[\w.+%{MARK}-]+@"
     rf"(?:[\w{MARK}{''.join(map(chr, HYPHENS))}-]+\.)+(?:[^\W\d_][{MARK}]*){{2,}}"
@@ -170,6 +195,8 @@ SECRET = re.compile(
 )
 SECRET_START = re.compile(r"gh[pousr]_|github_pat_|sk-|xox|AKIA|AIza|-----BEGIN")
 LOCAL_WORD = re.compile(rf"[\\/](?:root|{LOCAL_NAMES})[\\/]")
+# The folder that pytest names after the login.
+PYTEST = re.compile(r"pytest-of-[\w.-]*\w")
 CREDENTIALS = (
     ("a token", SECRET, "[token]"),
     ("an e-mail address", EMAIL, "[mail]"),
@@ -200,6 +227,7 @@ WEB_WITH_PORT = re.compile(
 FOLDERS = (
     ("a home folder", ROOT_HOME, "~"),
     ("a local folder", PLACE, "[path]"),
+    ("a local folder", PYTEST, "[path]"),
 )
 # A normal Windows path: from a drive, a share, a home folder that is hidden
 # already or the checkout, or relative with several parts. No part holds a line
