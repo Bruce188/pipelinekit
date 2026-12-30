@@ -41,7 +41,9 @@ def work_id(pending):
 
 
 def read_meta(loop, n, role):
-    data = loop.read(f"judge/r{n}_{role}.meta", MAX_TEXT_FILE)
+    # Refusals accumulate here before they enter state.json. JSON escapes can
+    # take several times the space of the original UTF-8 answers.
+    data = loop.read(f"judge/r{n}_{role}.meta", MAX_STATE)
     if not data:
         return None
     try:
