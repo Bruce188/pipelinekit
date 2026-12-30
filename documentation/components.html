@@ -619,6 +619,7 @@ footer {
     <ul>
       <li class="lvl-2"><a href="#overview">Overview</a></li>
       <li class="lvl-2"><a href="#pages">Pages</a></li>
+      <li class="lvl-2"><a href="#limits-of-merge-checks">Limits of merge checks</a></li>
       <li class="lvl-2"><a href="#claude-md-template">CLAUDE.md template</a></li>
       <li class="lvl-2"><a href="#mcp-servers">MCP servers</a></li>
       <li class="lvl-2"><a href="#what-is-not-included">What is not included</a></li>
@@ -904,6 +905,33 @@ footer {
 <p><code>bash-guard.py</code> blocks <code>git send-pack</code> and <code>git http-push</code> under <code>git.push-remote</code> because both skip the <code>pre-push</code> hook. Use <code>git push origin &lt;branch&gt;</code> to run the hook.</p>
 <p><code>pre-push</code> checks each outgoing commit, including commits made by <code>git cherry-pick</code> or pushed after <code>git update-ref</code>. It refuses a path on the <a href="hooks.html#the-never-stage-list">never-stage list</a> under <code>pre-push.never-stage</code> and a secret found by <code>gitleaks</code> under <code>pre-push.secret</code>. Deleting the file in a later commit still leaves the earlier commit in the push.</p>
 <p>Every refusal and question of the hooks carries a rule id, such as <code>git.force-push</code> or <code>git.config-indirect</code>; <a href="hooks.html#rule-ids-and-the-event-log">the rule id list</a> names them all.</p>
+<h2 id="limits-of-merge-checks">Limits of merge checks</h2>
+<p>The <a href="hooks.html#what-bash-guard-py-checks">Bash guard</a> reads the command line.
+It can follow literal input through a pipe, a here-document, a here-string or
+a file the line writes and then runs. It checks PHP <code>-r</code>, Lua <code>-e</code>, <code>trap</code>,
+and commands it can read inside <code>parallel</code>. It also recognizes
+<code>gh pr --repo o/r -- merge 7</code>. The following cases can still escape the check.</p>
+<ul>
+<li>A script run by path can contain a merge. The guard does not open scripts.
+  An interpreter can assemble a command at run time, and a program can write
+  code the guard cannot reconstruct to a file and run it. The guard can read
+  simple literal output such as <code>printf 'gh pr m%sge' er &gt; f; . f</code>.</li>
+<li>A gh extension or another HTTP client can merge a pull request. A curl or
+  wget URL supplied at run time can go undetected without a GitHub host, API
+  path or token. The guard refuses curl <code>-K</code> and <code>--config</code> options it
+  recognizes. It does not read config files or expand curl URL globbing.</li>
+<li>The guard normalizes URL dot segments and recognizes JSON <code>\u</code> escapes in
+  literal GraphQL requests. It cannot decode every spelling of a request or
+  YAML escapes and flow style in gh’s <code>config.yml</code>. It refuses possible aliases
+  under a command-local <code>GH_CONFIG_DIR</code>, but cannot predict changes that a
+  separate program makes to the configuration.</li>
+<li>Commands inside <code>tmux</code>, <code>screen</code>, <code>at</code>, <code>chronic</code> or <code>busybox</code> may go
+  unchecked. Renamed binaries, <code>hash -p</code> and aliases from shell profiles can
+  hide the program name.</li>
+<li>Pushing to the base branch of a stacked pull request can make GitHub mark
+  it merged. The separate <a href="hooks.html#git-hooks">pre-push check</a> depends on
+  identifying the GitHub remote and reading the open pull requests.</li>
+</ul>
 <h2 id="claude-md-template">CLAUDE.md template</h2>
 <p><code>claude/CLAUDE.md.template</code> is 102 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>
 <ul>

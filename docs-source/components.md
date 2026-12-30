@@ -65,6 +65,34 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
 
 Every refusal and question of the hooks carries a rule id, such as `git.force-push` or `git.config-indirect`; [the rule id list](hooks.html#rule-ids-and-the-event-log) names them all.
 
+## Limits of merge checks
+
+The [Bash guard](hooks.html#what-bash-guard-py-checks) reads the command line.
+It can follow literal input through a pipe, a here-document, a here-string or
+a file the line writes and then runs. It checks PHP `-r`, Lua `-e`, `trap`,
+and commands it can read inside `parallel`. It also recognizes
+`gh pr --repo o/r -- merge 7`. The following cases can still escape the check.
+
+- A script run by path can contain a merge. The guard does not open scripts.
+  An interpreter can assemble a command at run time, and a program can write
+  code the guard cannot reconstruct to a file and run it. The guard can read
+  simple literal output such as `printf 'gh pr m%sge' er > f; . f`.
+- A gh extension or another HTTP client can merge a pull request. A curl or
+  wget URL supplied at run time can go undetected without a GitHub host, API
+  path or token. The guard refuses curl `-K` and `--config` options it
+  recognizes. It does not read config files or expand curl URL globbing.
+- The guard normalizes URL dot segments and recognizes JSON `\u` escapes in
+  literal GraphQL requests. It cannot decode every spelling of a request or
+  YAML escapes and flow style in gh’s `config.yml`. It refuses possible aliases
+  under a command-local `GH_CONFIG_DIR`, but cannot predict changes that a
+  separate program makes to the configuration.
+- Commands inside `tmux`, `screen`, `at`, `chronic` or `busybox` may go
+  unchecked. Renamed binaries, `hash -p` and aliases from shell profiles can
+  hide the program name.
+- Pushing to the base branch of a stacked pull request can make GitHub mark
+  it merged. The separate [pre-push check](hooks.html#git-hooks) depends on
+  identifying the GitHub remote and reading the open pull requests.
+
 ## CLAUDE.md template
 
 `claude/CLAUDE.md.template` is 102 lines of English with no imported rule files. The installer fills in `${USER_NAME}`, `${USER_EMAIL}` and `${CLAUDE_HOME}` and writes the result to `~/.claude/CLAUDE.md`. It covers:
