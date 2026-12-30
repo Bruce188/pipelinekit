@@ -18,6 +18,8 @@ from check_base import (
     PLAIN_BRANCH,
     PLAIN_NAME,
     SESSION,
+    as_dict,
+    as_list,
     git_value,
     plural,
     run,
@@ -26,7 +28,7 @@ from check_base import (
 from check_core import state_dir
 
 SECTION = "parts"
-HOOKS = "settings hooks and permission rules"
+HOOKS = "settings hooks"
 
 
 def git_hooks_problem(c) -> str:
@@ -55,23 +57,41 @@ def check_hooks(c, git_hooks: bool) -> None:
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     marker = os.path.join(state_dir(), "cloud-sessions", session)
     off = os.environ.get("PIPELINEKIT_SESSION_CHECK") == "0"
+    held = (
+        "the git hooks refuse a bad commit message, a file over the size "
+        "limit and a push to main; for the rest"
+        if git_hooks
+        else "only"
+    )
     if not SESSION.fullmatch(session) or off:
         why = "PIPELINEKIT_SESSION_CHECK=0" if off else "this session has no id"
         c.add(SECTION, "info", f"{HOOKS}: not known ({why})")
     elif not os.path.islink(marker) and os.path.isfile(marker):
         c.add(SECTION, "pass", f"{HOOKS}: active, the session-start hook ran")
     else:
-        held = (
-            "the git hooks refuse a bad commit message, a file over the size "
-            "limit and a push to main; for the rest"
-            if git_hooks
-            else "only"
-        )
         c.add(
             SECTION,
             "warn",
             f"{HOOKS}: not active, the session-start hook did not run in this "
             f"session. Instead: {held} CI and branch protection",
+        )
+
+    permissions = as_dict(as_dict(c.settings).get("permissions"))
+    if c.settings is not None and not any(
+        as_list(permissions.get(kind)) for kind in ("deny", "ask")
+    ):
+        c.add(
+            SECTION,
+            "warn",
+            "permission rules: not active, no deny or ask rules in settings.json. "
+            f"Instead: {held} CI and branch protection",
+        )
+    else:
+        c.add(
+            SECTION,
+            "info",
+            "permission rules: not known, the hook cannot confirm enforcement. "
+            f"Instead: {held} CI and branch protection",
         )
 
 

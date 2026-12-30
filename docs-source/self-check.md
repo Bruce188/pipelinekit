@@ -87,7 +87,8 @@ A kit that a [setup script](projects.html#set-up-the-environment) wrote to `~/.c
 
 | Part | How the check knows | What holds the rule when it is not active |
 |------|---------------------|-------------------------------------------|
-| Settings hooks and permission rules | `session-check.py` leaves an empty file named after the session when it starts, in `cloud-sessions/` next to the event log. Without that file for this session they are not active | The git hooks for commits and pushes, CI and branch protection for the rest |
+| Settings hooks | `session-check.py` leaves an empty file named after the session when it starts, in `cloud-sessions/` next to the event log. It shows that the session-start hook ran | The git hooks for commits and pushes, CI and branch protection for the rest |
+| Permission rules | Missing deny and ask rules are reported. The session-start hook cannot confirm whether the session enforces configured rules | Git hooks, CI and branch protection |
 | Git hooks | git's `core.hooksPath`, as it counts in the current folder | CI and branch protection |
 | Skills | `/kit` itself is one | The project's `CLAUDE.md` and its instructions |
 | Agents, `CLAUDE.md` | The program cannot see them; Claude looks at what its session was given | `--agents fallback` for the judge loop; the project's `CLAUDE.md` and its instructions |

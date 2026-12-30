@@ -725,9 +725,14 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 </thead>
 <tbody>
 <tr>
-<td>Settings hooks and permission rules</td>
-<td><code>session-check.py</code> leaves an empty file named after the session when it starts, in <code>cloud-sessions/</code> next to the event log. Without that file for this session they are not active</td>
+<td>Settings hooks</td>
+<td><code>session-check.py</code> leaves an empty file named after the session when it starts, in <code>cloud-sessions/</code> next to the event log. It shows that the session-start hook ran</td>
 <td>The git hooks for commits and pushes, CI and branch protection for the rest</td>
+</tr>
+<tr>
+<td>Permission rules</td>
+<td>Missing deny and ask rules are reported. The session-start hook cannot confirm whether the session enforces configured rules</td>
+<td>Git hooks, CI and branch protection</td>
 </tr>
 <tr>
 <td>Git hooks</td>

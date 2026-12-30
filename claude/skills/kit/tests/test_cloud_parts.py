@@ -77,21 +77,21 @@ def test_a_project_that_stays_local_gets_no_advice_to_move(kit, repo):
 def test_hooks_that_ran_in_this_session_are_active(kit):
     start_session(kit)
     text = part(check(kit, "--quick", env=CLOUD)[1])
-    assert "[pass] settings hooks and permission rules: active" in text
+    assert "[pass] settings hooks: active" in text
 
 
 @pytest.mark.parametrize("source", ["resume", "clear", "compact"])
 def test_every_start_of_a_session_counts(kit, source):
     start_session(kit, source=source)
     text = part(check(kit, "--quick", env=CLOUD)[1])
-    assert "[pass] settings hooks and permission rules: active" in text
+    assert "[pass] settings hooks: active" in text
 
 
 def test_hooks_that_did_not_run_are_not_active_and_the_git_hooks_hold(kit):
     start_session(kit, "another-session")
     code, out = check(kit, "--quick", env=CLOUD)
     text = part(out)
-    assert "[warn] settings hooks and permission rules: not active" in text
+    assert "[warn] settings hooks: not active" in text
     assert "[pass] git hooks: active" in text
     assert "Instead: the git hooks" in text
     assert code == 0  # a warning: nothing is broken
@@ -99,13 +99,13 @@ def test_hooks_that_did_not_run_are_not_active_and_the_git_hooks_hold(kit):
 
 def test_without_a_session_id_nothing_is_claimed(kit):
     text = part(check(kit, "--quick", env=dict(CLOUD, CLAUDE_CODE_SESSION_ID=""))[1])
-    assert "[info] settings hooks and permission rules: not known" in text
+    assert "[info] settings hooks: not known" in text
 
 
 def test_a_switched_off_session_check_proves_nothing(kit):
     env = dict(CLOUD, PIPELINEKIT_SESSION_CHECK="0")
     text = part(check(kit, "--quick", env=env)[1])
-    assert "[info] settings hooks and permission rules: not known" in text
+    assert "[info] settings hooks: not known" in text
 
 
 def test_git_hooks_that_are_off_leave_ci_and_branch_protection(kit, repo):
@@ -207,3 +207,15 @@ def test_a_marker_link_is_neither_written_nor_counted(kit, tmp_path):
     start_session(kit)
     assert notes.read_text() == "mine"
     assert "session-start hook ran" not in part(check(kit, "--quick", env=CLOUD)[1])
+
+
+def test_session_start_does_not_prove_permission_enforcement(kit):
+    start_session(kit)
+    assert "permission rules: not known" in part(check(kit, "--quick", env=CLOUD)[1])
+    settings = kit["home"] / "settings.json"
+    data = json.loads(settings.read_text())
+    del data["permissions"]
+    settings.write_text(json.dumps(data))
+    text = part(check(kit, "--quick", env=CLOUD)[1])
+    assert "permission rules: active" not in text
+    assert "permission rules: not active" in text
