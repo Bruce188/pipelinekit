@@ -63,3 +63,10 @@ def test_split_name(hider, text):
     sent = hider.hide(text)
     assert "Zoe" not in sent and "wist" not in sent
     assert hider.hide("by Zoe\nanother line") == "by Zoe\nanother line"
+
+
+@pytest.mark.parametrize("prefix", ["https://x.example/a|", "src/a+"])
+def test_adjacent_file_url(hider, prefix):
+    assert hider.hide(prefix + "file:///home/zork/x") == prefix + "~/x"
+    url = "https://x.example/home/a/b"
+    assert hider.hide(url) == url

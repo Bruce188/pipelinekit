@@ -29,7 +29,15 @@ from itertools import accumulate, product
 from ship_edits import place, rewrite
 from ship_name_views import name_views
 from ship_records import Refused
-from ship_source import BARE_URL, FILE_URL, SOURCE, SOURCE_URL, WORD_BOUNDARY, decorator
+from ship_source import (
+    BARE_URL,
+    FILE_URL,
+    SOURCE,
+    SOURCE_URL,
+    WORD_BOUNDARY,
+    adjacent_homes,
+    decorator,
+)
 from ship_withheld import field_name, fields, withheld
 
 
@@ -1026,6 +1034,10 @@ class Hider:
             lines[i] = self.marked(lines[i], [*found, *self.scan(lines[i], names)])
 
     def once(self, text, names, sources=False):
+        # Keep the explicit file boundary until homes beside a route or +
+        # have been recognised. Stripping the scheme loses that boundary.
+        if "file:" in text.lower():
+            text = self.marked(text, adjacent_homes(text, HOME))
         text = (SOURCE_URL if sources else FILE_URL).sub("", text)
         for root in self.roots:
             whole = r"\\?/" * root.startswith("/") + spelling(root.lstrip("/"))
