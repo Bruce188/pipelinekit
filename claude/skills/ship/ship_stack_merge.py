@@ -28,18 +28,27 @@ class Failed(Exception):
 # ---------------------------------------------------------------- worktrees
 
 
-def checked_out(cwd):
-    """{branch: path} of every worktree with a branch checked out; a worktree
-    whose folder is gone (prunable) does not count."""
-    rc, out, err = git("worktree", "list", "--porcelain", cwd=cwd)
+def checked_out(cwd, branches):
+    """Map stack branches to worktrees, refusing missing folders."""
+    rc, out, err = git("worktree", "list", "--porcelain", "-z", cwd=cwd)
     if rc:
         raise Stop(f"git worktree list failed: {why(err, rc)}", 2)
     trees, path = {}, None
-    for line in out.splitlines():
-        if line.startswith("worktree "):
-            path = line[len("worktree ") :]
-        elif line.startswith("branch refs/heads/") and path and os.path.isdir(path):
-            trees[line[len("branch refs/heads/") :]] = path
+    for field in out.split("\0"):
+        if field.startswith("worktree "):
+            path = field.removeprefix("worktree ")
+        elif field.startswith("branch refs/heads/") and path:
+            branch = field.removeprefix("branch refs/heads/")
+            if branch not in branches:
+                continue
+            if not os.path.isdir(path):
+                raise Stop(
+                    f"{name(branch)} is checked out in missing folder {path}. "
+                    "If temporarily unavailable, restore the folder or remount the drive. "
+                    f"If deleted for good, run git worktree remove {shlex.quote(path)}. "
+                    "Then run the update again."
+                )
+            trees[branch] = path
     return trees
 
 
@@ -250,7 +259,7 @@ def merge_step(repo, pr, trees):
         new = merge_in(tmp, message, base_tip, temporary=True)
         doing = busy(repo, head) or (
             f"{name(head)} was checked out in a worktree during the run"
-            if head in checked_out(repo.cwd)
+            if head in checked_out(repo.cwd, {head})
             else ""
         )
         if doing:

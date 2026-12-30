@@ -870,19 +870,34 @@ def test_a_base_holding_the_heads_remote_branch_is_the_wrong_direction(st, capsy
     assert st.refs() == refs
 
 
-def test_a_worktree_whose_folder_is_gone_is_merged_in_a_temporary_one(st, capsys):
+@pytest.mark.parametrize("deleted", [False, True])
+def test_missing_worktree_stops_until_restored_or_unregistered(st, capsys, deleted):
     import shutil
 
     st.fix_on_main()
-    wt = st.tmp / "wt-b"
+    wt = st.tmp / "wt b"
     git(st.work, "worktree", "add", "-q", str(wt), "feat/b")
-    shutil.rmtree(wt)
-    before = st.worktrees()
-    rc, out = update(capsys, "feat/c")
+    away = wt.rename(st.tmp / "away")
+    if deleted:
+        shutil.rmtree(away)
+    before = st.heads(), st.pushed(), st.worktrees()
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 1, out
+    assert (st.heads(), st.pushed(), st.worktrees()) == before
+    assert f"STOP: feat/b is checked out in missing folder {wt}" in out
+    assert "restore the folder" in out
+    assert f"deleted for good, run git worktree remove '{wt}'" in out
+
+    if deleted:
+        git(st.work, "worktree", "remove", str(wt))
+    else:
+        away.rename(wt)
+        assert not git(wt, "status", "--porcelain")
+    rc, out = update(capsys, "feat/c", "--push")
     assert rc == 0, out
-    assert st.worktrees() == before  # keep the missing worktree registered
-    assert "uncommitted changes" not in out
     assert st.holds("feat/b", "main") and st.holds("feat/c", "main")
+    if not deleted:
+        assert not git(wt, "status", "--porcelain")
 
 
 def test_a_long_lived_branch_in_the_middle_is_the_bottom_and_said(st, capsys):
