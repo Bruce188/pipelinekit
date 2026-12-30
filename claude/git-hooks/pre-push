@@ -23,7 +23,7 @@ chain() {
 }
 
 kitlog() { # kitlog <kind> <rule> <reason>: one line in the kit's event log; never fails
-  python3 "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" pre-push "$@" </dev/null >/dev/null 2>&1 || true
+  python3 -I "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" pre-push "$@" </dev/null >/dev/null 2>&1 || true
 }
 
 HOOK_STDIN=$(cat; echo x)
@@ -60,7 +60,7 @@ if [ "$updates" = 1 ]; then
 fi
 
 guard=0
-printf '%s' "$HOOK_STDIN" | python3 "$(dirname "$(realpath "$0")")/../hooks/pr_merge_guard.py" "$@" || guard=$?
+printf '%s' "$HOOK_STDIN" | python3 -I "$(dirname "$(realpath "$0")")/../hooks/pr_merge_guard.py" "$@" || guard=$?
 case $guard in
   0) ;;
   3) exit 1 ;;   # refused; the guard said why

@@ -6,17 +6,23 @@ from pathlib import Path
 
 import pytest
 
+# Keyword arguments that Python 3.10 added.
+PYTHON_310 = {("zip", "strict"), ("glob", "root_dir"), ("iglob", "root_dir")}
 HOOKS = sorted(Path(__file__).resolve().parents[1].glob("*.py"))
+
+
+def called(node):
+    return getattr(node.func, "id", "") or getattr(node.func, "attr", "")
 
 
 @pytest.mark.parametrize("hook", HOOKS, ids=lambda p: p.name)
 def test_a_hook_uses_nothing_newer_than_python_39(hook):
     tree = ast.parse(hook.read_text(encoding="utf-8"), feature_version=(3, 9))
-    strict = [
-        node.lineno
+    newer = [
+        f"{k.arg}= on line {node.lineno}"
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        and getattr(node.func, "id", "") == "zip"
-        and any(k.arg == "strict" for k in node.keywords)
+        for k in node.keywords
+        if (called(node), k.arg) in PYTHON_310
     ]
-    assert not strict, f"{hook.name}: zip(strict=) on line {strict} needs Python 3.10"
+    assert not newer, f"{hook.name}: {newer} needs Python 3.10"

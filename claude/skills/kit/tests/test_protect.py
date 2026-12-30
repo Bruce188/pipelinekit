@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -14,16 +15,22 @@ from check_fixtures import KIT, check, check_py
 
 protect = check_py.protect
 PROTECT = KIT / "protect.py"
-REPO_VIEW = "repo view --json nameWithOwner,defaultBranchRef"
+REPO_VIEW = "repo view --json nameWithOwner,defaultBranchRef,viewerPermission"
 LIST = "api repos/o/r/rulesets?includes_parents=true&per_page=100"
 FAKE = r"""#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 table = json.load(open(os.environ["FAKE_GH"]))
 args = sys.argv[1:]
 body = sys.stdin.read() if "--input" in args else ""
 with open(os.environ["FAKE_GH"] + ".log", "a") as f:
     f.write(json.dumps({"args": args, "stdin": body}) + "\n")
 answer = table.get(" ".join(args), {"rc": 1, "err": "HTTP 404: Not Found"})
+if "after" in answer:
+    with open(os.environ["FAKE_GH"], "w") as f:
+        json.dump(answer["after"], f)
+time.sleep(answer.get("sleep", 0))
+if "raw" in answer:
+    print(answer["raw"])
 if "out" in answer:
     print(json.dumps(answer["out"]))
 sys.stderr.write(answer.get("err", ""))
@@ -41,7 +48,11 @@ def ruleset(**change):
 def table(*, rulesets=None, created=None, rules=None, **more):
     t = {
         REPO_VIEW: {
-            "out": {"nameWithOwner": "o/r", "defaultBranchRef": {"name": "main"}}
+            "out": {
+                "nameWithOwner": "o/r",
+                "defaultBranchRef": {"name": "main"},
+                "viewerPermission": "ADMIN",
+            }
         }
     }
     found = rulesets or []
@@ -94,21 +105,31 @@ def run(*args: str) -> tuple[int, str]:
     return p.returncode, p.stdout + p.stderr
 
 
-def test_plan_on_an_open_branch_says_what_would_change(gh):
+def test_plan_on_an_open_branch_says_what_would_change(gh, tmp_path):
+    script = tmp_path / "kit's protect.py"
+    script.write_bytes(PROTECT.read_bytes())
     gh.set(table())
-    rc, out = run("plan")
-    assert rc == 0
-    assert (
-        out.splitlines()[-1]
-        == "Not protected: o/r (main). Apply with: protect.py apply"
-    )
+    out = subprocess.check_output([sys.executable, script, "plan"], text=True)
+    prefix, command = out.splitlines()[-1].split("Apply with: ")
+    assert prefix == "No ruleset doing all of this on o/r (main). "
+    assert command == f"python3 {shlex.quote(str(script))} apply o/r"
     assert "Would create the ruleset 'Protect default branch' on o/r" in out
+    assert gh.writes() == []
+    subprocess.run(["sh", "-c", command], check=True)
+    assert len(gh.writes()) == 1
+
+
+def test_apply_refuses_a_different_repository(gh):
+    gh.set(table())
+    rc, out = run("apply", "other/repo")
+    assert rc == 1 and out.startswith("Cannot protect:")
+    assert "other/repo" in out and "o/r" in out
     assert gh.writes() == []
 
 
 def test_apply_creates_the_ruleset(gh):
     gh.set(table())
-    rc, out = run("apply")
+    rc, out = run("apply", "o/r")
     assert rc == 0, out
     assert out.startswith(
         "Created ruleset 'Protect default branch' (id 42) on o/r (main)"
@@ -127,10 +148,10 @@ def test_apply_creates_the_ruleset(gh):
     assert pr["parameters"]["required_approving_review_count"] == 0
 
 
-@pytest.mark.parametrize("step", ["plan", "apply"])
+@pytest.mark.parametrize("step", [("plan",), ("apply", "o/r")])
 def test_running_it_again_changes_nothing_and_says_so(gh, step):
     gh.set(table(rulesets=[ruleset(name="Protect main branch")]))
-    rc, out = run(step)
+    rc, out = run(*step)
     assert rc == 0
     assert out.startswith("Already protected: ruleset 'Protect main branch' on o/r")
     assert "Nothing to change." in out or "Nothing changed." in out
@@ -168,14 +189,14 @@ def test_running_it_again_changes_nothing_and_says_so(gh, step):
 def test_a_ruleset_that_does_less_is_not_taken_for_it(gh, change):
     assert not protect.covers(ruleset(**change), "main")
     gh.set(table(rulesets=[ruleset(name="Other", **change)]))
-    rc, out = run("apply")
+    rc, out = run("apply", "o/r")
     assert rc == 0 and out.startswith("Created ruleset"), out
 
 
-@pytest.mark.parametrize("step", ["plan", "apply"])
+@pytest.mark.parametrize("step", [("plan",), ("apply", "o/r")])
 def test_the_kits_own_ruleset_disabled_is_said_and_nothing_written(gh, step):
     gh.set(table(rulesets=[ruleset(name=protect.NAME, enforcement="disabled")]))
-    rc, out = run(step)
+    rc, out = run(*step)
     assert (rc, out.strip()) == (
         1,
         "Cannot protect: ruleset 'Protect default branch' exists but is disabled "
@@ -209,11 +230,13 @@ def test_an_error_from_github_is_said_and_nothing_written(gh):
     t = table()
     t[LIST] = {"rc": 1, "err": "gh: Upgrade to GitHub Pro to use rulesets (HTTP 403)\n"}
     gh.set(t)
-    rc, out = run("apply")
+    rc, out = run("apply", "o/r")
     assert rc == 1
     assert out.strip() == (
         "Cannot protect: gh api failed: "
-        "gh: Upgrade to GitHub Pro to use rulesets (HTTP 403)"
+        "gh: Upgrade to GitHub Pro to use rulesets (HTTP 403). "
+        "Next: run gh auth login as a repository admin or check that your plan "
+        "includes rulesets."
     )
     assert gh.writes() == []
 
@@ -234,11 +257,12 @@ def test_without_gh(tmp_path):
     )
     assert (p.returncode, p.stdout.strip()) == (
         1,
-        "Cannot protect: gh is not installed",
+        "Cannot protect: gh is not installed. Next: install gh from "
+        "https://cli.github.com/.",
     )
 
 
-@pytest.mark.parametrize("args", [[], ["delete"], ["plan", "apply"]])
+@pytest.mark.parametrize("args", [[], ["delete"], ["plan", "apply"], ["apply"]])
 def test_usage(args):
     rc, out = run(*args)
     assert rc == 2 and "usage: protect.py plan | apply" in out
@@ -258,7 +282,7 @@ def test_a_branch_name_goes_into_the_path_encoded(gh):
     t["api repos/o/r/rules/branches/rel%2F1"] = {"out": []}
     t["api repos/o/r/branches/rel%2F1"] = {"out": {"protected": False}}
     gh.set(t)
-    assert protect.state() == ("open", "o/r", "rel/1")
+    assert protect.state() == ("open", "o/r", "rel/1", False)
 
 
 # ------------------------------------------------------------- state() / check
@@ -267,7 +291,6 @@ def test_a_branch_name_goes_into_the_path_encoded(gh):
 @pytest.mark.parametrize(
     "rules,branch,protection,expected",
     [
-        ([{"type": "deletion"}, {"type": "non_fast_forward"}], None, None, "protected"),
         ([{"type": "deletion"}], None, None, "open"),
         ([], None, None, "open"),
         (
@@ -298,7 +321,7 @@ def test_state(gh, rules, branch, protection, expected):
         with pytest.raises(protect.Refused):
             protect.state()
         return
-    assert protect.state() == (expected, "o/r", "main")
+    assert protect.state() == (expected, "o/r", "main", True)
 
 
 def test_check_says_when_branch_protection_cannot_be_read(gh, github_repo):
@@ -343,23 +366,53 @@ def test_check_warns_on_an_open_default_branch(gh, github_repo):
     check_py.check_protection(c)
     ((level, msg, fix),) = c.items
     assert level == "warn"
-    assert "force push to main on o/r" in msg
+    assert msg == (
+        "GitHub does not refuse both a force push to main on o/r and its deletion"
+    )
     assert "/kit protect" in fix
 
 
-def test_check_is_quiet_on_a_protected_branch(gh, github_repo):
-    gh.set(
-        table(
-            rules=[
-                {"type": "deletion"},
-                {"type": "non_fast_forward"},
-                {"type": "pull_request"},
-            ]
-        )
-    )
+BOTH = [{"type": kind, "ruleset_id": 7} for kind in ("deletion", "non_fast_forward")]
+
+
+@pytest.mark.parametrize(
+    "bypass,state,level",
+    [
+        ("always", "open", "warn"),
+        ("never", "protected", "pass"),
+        (None, "protected", "pass"),
+    ],
+)
+def test_state_checks_current_user_bypass(gh, github_repo, bypass, state, level):
+    r = ruleset(current_user_can_bypass=bypass)
+    if bypass is None:
+        del r["current_user_can_bypass"]
+    gh.set(table(rules=BOTH, rulesets=[r]))
+    assert protect.state() == (state, "o/r", "main", True)
+    assert len([c for c in gh.calls() if c["args"][-1].endswith("/rulesets/7")]) == 1
     c = Lines()
     check_py.check_protection(c)
-    assert [level for level, _, _ in c.items] == ["pass"]
+    assert [item[0] for item in c.items] == [level]
+
+
+def test_unreadable_ruleset_is_not_a_pass(gh, github_repo):
+    gh.set(table(rules=BOTH))
+    c = Lines()
+    check_py.check_protection(c)
+    ((level, msg, _),) = c.items
+    assert level == "info" and "not checked" in msg
+    assert "HTTP 404" in msg and "gh auth login" in msg and "plan" in msg
+
+
+def test_non_admin_gets_a_warning_without_protect_advice(gh, github_repo):
+    t = table()
+    t[REPO_VIEW]["out"]["viewerPermission"] = "WRITE"
+    gh.set(t)
+    c = Lines()
+    check_py.check_protection(c)
+    ((level, msg, fix),) = c.items
+    assert level == "warn" and "only an admin of the repository" in fix
+    assert "force push to main" in msg and "/kit protect" not in msg + fix
 
 
 def test_check_says_when_it_cannot_tell(gh, github_repo):
@@ -401,3 +454,107 @@ def test_the_report_shows_it_and_stays_offline_when_asked(kit, gh, github_repo):
     assert "force push to main" not in out
     _, out = check(kit, "--no-remote", cwd=github_repo, env=on)
     assert "force push to main" not in out
+
+
+@pytest.mark.parametrize(
+    "answer,message",
+    [
+        ({"raw": "oops"}, "gh repo gave no JSON"),
+        ({"out": []}, "gh repo view gave no repository"),
+        ({"out": {"nameWithOwner": "bad"}}, "gh repo view gave no repository name"),
+        ({"sleep": 5}, "gh did not answer (TimeoutExpired). Next: try again."),
+    ],
+)
+def test_bad_repo_response(gh, answer, message):
+    gh.set({REPO_VIEW: answer})
+    with pytest.raises(protect.Refused) as exc:
+        protect.state(timeout=1)
+    assert str(exc.value) == message
+
+
+def test_gh_cannot_start(gh, monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    with pytest.raises(protect.Refused) as exc:
+        protect.state()
+    assert str(exc.value) == "gh did not answer (OSError). Next: try again."
+
+
+def test_check_timeout(gh, github_repo, monkeypatch):
+    gh.set({REPO_VIEW: {"sleep": 5}})
+    monkeypatch.setattr(check_py, "UPDATE_TIMEOUT", 1)
+    c = Lines()
+    check_py.check_protection(c)
+    assert c.items == [
+        (
+            "info",
+            "default branch protection not checked: gh did not answer "
+            "(TimeoutExpired). Next: try again.",
+            "",
+        )
+    ]
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_post_lost_response(gh, confirmed):
+    t = table()
+    after = table(rulesets=[ruleset()]) if confirmed else {LIST: {"rc": 1}}
+    t["api --method POST repos/o/r/rulesets --input -"] = {
+        "rc": 1,
+        "err": "gh: Bad Gateway (HTTP 502)",
+        "after": after,
+    }
+    gh.set(t)
+    rc, out = run("apply", "o/r")
+    last = out.splitlines()[-1]
+    if confirmed:
+        assert rc == 0 and last.startswith("Created ruleset 'Protect default branch'")
+        assert run("apply", "o/r")[1].startswith("Already protected:")
+    else:
+        assert last.count("Next:") == 1
+        assert rc == 1 and "unknown" in last and "protect.py plan" in last
+    assert len(gh.writes()) == 1
+
+
+def test_post_refused_by_github(gh):
+    t = table()
+    t["api --method POST repos/o/r/rulesets --input -"] = {
+        "rc": 1,
+        "err": "gh: Resource not accessible (HTTP 403)",
+    }
+    gh.set(t)
+    rc, out = run("apply", "o/r")
+    last = out.splitlines()[-1]
+    assert rc == 1 and last.startswith("Cannot protect: ") and "HTTP 403" in last
+    assert "gh auth login" in last and "unknown" not in last
+    assert len(gh.writes()) == 1
+
+
+@pytest.mark.parametrize(
+    "bypass,expected", [("never", "protected"), ("always", "open")]
+)
+def test_each_rule_must_bind_the_viewer(gh, bypass, expected):
+    rules = [BOTH[0], dict(BOTH[1], ruleset_id=8)]
+    other = ruleset(id=8, current_user_can_bypass=bypass)
+    gh.set(table(rules=rules, rulesets=[ruleset(), other]))
+    assert protect.state()[0] == expected
+
+
+def test_unreadable_second_ruleset_is_not_reported_as_open(gh):
+    rules = [BOTH[0], dict(BOTH[1], ruleset_id=8)]
+    gh.set(table(rules=rules, rulesets=[ruleset(current_user_can_bypass="always")]))
+    with pytest.raises(protect.Refused, match="HTTP 404"):
+        protect.state()
+
+
+@pytest.mark.parametrize("step", [("plan",), ("apply", "o/r")])
+def test_rare_stricter_approval_rule(gh, step):
+    r = ruleset()
+    r["rules"][-1]["parameters"]["required_approving_review_count"] = 2
+    gh.set(table(rulesets=[r]))
+    rc, out = run(*step)
+    assert rc == 0 and "Already protected" in out
+    assert "no approval needed" not in out
+    assert not gh.writes()
