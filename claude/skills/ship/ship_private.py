@@ -28,7 +28,7 @@ from itertools import accumulate, product
 
 from ship_edits import place, rewrite
 from ship_records import Refused
-from ship_source import safe_regex
+from ship_source import safe_regex, source_mask
 from ship_withheld import field_name, fields, withheld
 
 
@@ -908,7 +908,8 @@ class Hider:
             return withheld(strict)
         # Restoring a method can make a home on the next line look like a route.
         if SOURCE.search(text) and not (bad and self.check(strict)[0]):
-            strict = self.restore(strict, bad, *self.mask(text, names, True))
+            loose = source_mask(self, text, strict, names, SOURCE)
+            strict = self.restore(strict, bad, *loose)
         self.withheld.extend((field, i + 1, bad[i]) for i in sorted(bad))
         return strict
 

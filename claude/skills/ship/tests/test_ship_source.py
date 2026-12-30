@@ -32,3 +32,19 @@ def test_regex_beside_a_legacy_windows_home():
     hider = ship_private.Hider(names=[])
     note = r"\band\b*C:\Documents and Settings\zork\x"
     assert hider.hide(note) == "[withheld]"
+
+
+def test_sparse_source_does_not_mask_the_whole_export_twice(monkeypatch):
+    hider = ship_private.Hider(names=["jan.kwist"])
+    mask = hider.mask
+    body = "/home/zork/src\n" * 5000
+    source = r'prefix "file://" and \band\b and \n@pytest.mark.skip'
+
+    def measured(text, names, sources=False):
+        if sources:
+            assert len(text) < len(body)
+        return mask(text, names, sources)
+
+    monkeypatch.setattr(hider, "mask", measured)
+    note = body + source + "\n//home/zork is a file:// path"
+    assert hider.hide(note) == "~/src\n" * 5000 + source + "\n//home/zork is a // path"
