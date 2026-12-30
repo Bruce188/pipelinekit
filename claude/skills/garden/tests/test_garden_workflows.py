@@ -766,3 +766,10 @@ def test_block_commands_keep_yaml_whitespace(sb, script, keys):
 def test_unsupported_workflow_counts_as_unread(sb, text):
     assert not found(sb, text)
     assert sb.scan_json()["friction"]["workflows"]["unread"] == 1
+
+
+@pytest.mark.parametrize(
+    "runner", ["ubuntu-99.99", "windows-2099", "macos-77", "ubuntu-24.04-intel"]
+)
+def test_unknown_runner_versions_may_be_private(sb, runner):
+    assert not found(sb, job(NODE, runner))

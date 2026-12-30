@@ -367,9 +367,11 @@ NO_CACHE = {
     "docker/setup-qemu-action",
 }
 # The runner names GitHub hosts; any other name may be a runner that keeps files.
+# Match the published actions/runner-images labels, not arbitrary versions.
 HOSTED = re.compile(
-    r"(?:ubuntu-(?:latest|slim|\d\d\.\d\d)|windows-(?:latest|\d{4}|11)"
-    r"|macos-(?:latest|\d\d(?:\.\d\d)?))(?:-(?:arm|intel|large|xlarge|vs\d{4}))?"
+    r"ubuntu-(?:latest|slim|(?:22|24|26)\.04(?:-arm)?)"
+    r"|windows-(?:latest|2022|2025(?:-vs2026)?|11(?:-vs2026)?-arm)"
+    r"|macos-(?:latest(?:-x?large)?|(?:15|26)(?:-intel|-x?large)?)"
 )
 MATRIX = re.compile(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}")
 CANCEL = re.compile(r"""cancel-in-progress["']?\s*:\s*["']?(\$\{\{|\w*)""")
