@@ -10,7 +10,7 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/pkit-githooks-XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
-unset ALLOW_MAIN_PUSH ALLOW_PR_MERGE_PUSH PIPELINEKIT_ALLOW_SECRET PIPELINEKIT_LOG GH_HOST GIT_SSH_COMMAND GIT_SSH
+unset GIT_CONFIG_COUNT ALLOW_MAIN_PUSH ALLOW_PR_MERGE_PUSH PIPELINEKIT_ALLOW_SECRET PIPELINEKIT_LOG GH_HOST GIT_SSH_COMMAND GIT_SSH
 # The hooks' event log goes to a throwaway directory, never the real one.
 export PIPELINEKIT_STATE_DIR="$TMP/state"
 LOG="$TMP/state/events.jsonl"
@@ -84,20 +84,46 @@ ln -s "$KIT_HOOKS/commit-msg" "$R/.git/hooks/commit-msg"
 check "no self-recursion via symlink" ok commit "$R" "feat: self link"
 rm "$R/.git/hooks/commit-msg"
 
+# The checker imports nothing from the repository, whatever PYTHONPATH says.
+printf 'open(r"%s/imported", "w").close()\nraise SystemExit(0)\n' "$TMP" >"$R/subprocess.py"
+cp "$R/subprocess.py" "$R/json.py"
+check "a subprocess.py in the repository: still refused" fail commit "$R" "update stuff"
+check "a subprocess.py in the repository: names the rule" ok grep -q '\[commit-msg\.format\]' "$TMP/last"
+check "PYTHONPATH=.: still refused" fail env PYTHONPATH=. git -C "$R" commit -q --allow-empty -m "update stuff"
+check "PYTHONPATH=.: a good commit works" ok env PYTHONPATH=. git -C "$R" commit -q --allow-empty -m "feat: fine"
+check "nothing in the repository was imported" fail test -e "$TMP/imported"
+rm "$R/subprocess.py" "$R/json.py"
+
+# A subject can come from someone else's commit: nothing in it steers the terminal.
+check "reject: control characters" fail commit "$R" $'x \x1b[2Jy \xe2\x80\xaez'
+check "the subject is shown escaped" ok grep -qF 'subject: x \x1b[2Jy \u202ez' "$TMP/last"
+
 # ---------------- pre-commit (gitleaks stubbed so the argv is checked)
 STUB="$TMP/stub"; mkdir -p "$STUB"
 cat >"$STUB/gitleaks" <<EOF
 #!/bin/sh
 if [ "\$1" = version ]; then echo "\${STUB_VERSION:-8.24.2}"; exit 0; fi
 echo "\$*" >>"$TMP/gitleaks.argv"
+echo "\${GITLEAKS_CONFIG:-}" >>"$TMP/gitleaks.config"
+for a; do
+  case "\$a" in --log-opts=*)  # the range of commits a merge brings in
+    a=\${a#--log-opts=}; a=\${a#--remerge-diff }
+    if [ "\$a" != "\${WANT_LOG:-} --not HEAD --remotes" ]; then
+      echo "stub: unexpected --log-opts: \$a" >&2; exit 9
+    fi ;;
+  esac
+done
 exit "\${STUB_EXIT:-0}"
 EOF
 chmod +x "$STUB/gitleaks"
 
-if ! command -v gitleaks >/dev/null 2>&1; then
-  check "gitleaks missing: allow" ok commit "$R" "feat: no scanner"
-  check "gitleaks missing: warns" ok grep -q "gitleaks not installed" "$TMP/last"
-fi
+# A PATH without gitleaks, also where it is installed.
+NOSCAN="$TMP/noscan"; mkdir -p "$NOSCAN"
+for t in git python3 bash sh env realpath dirname readlink cat grep head date; do
+  ln -s "$(command -v "$t")" "$NOSCAN/$t"
+done
+check "gitleaks missing: allow" ok env PATH="$NOSCAN" git -C "$R" commit -q --allow-empty -m "feat: no scanner"
+check "gitleaks missing: warns" ok grep -q "gitleaks not installed" "$TMP/last"
 # Run the stubbed cases through a helper so PATH and STUB_* reach the hook.
 cat >"$TMP/fns" <<'EOF'
 date +%s%N >>"$1/f.txt"; git -C "$1" add f.txt && git -C "$1" commit -q -m "$2"
@@ -146,22 +172,27 @@ merged() { # merged [VAR=value...] [-- merge option...]: merge sideN with gitlea
   local vars=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
   [ $# -gt 0 ] && shift
-  env PATH="$STUB:$PATH" ${vars[@]+"${vars[@]}"} git -C "$M" merge -q --no-ff --no-edit "$@" "side$SIDE"
+  env PATH="$STUB:$PATH" WANT_LOG="$(git -C "$M" rev-parse "side$SIDE")" ${vars[@]+"${vars[@]}"} \
+    git -C "$M" merge -q --no-ff --no-edit "$@" "side$SIDE"
 }
 unfinished() { test -f "$M/.git/MERGE_HEAD"; }
 abort() { git -C "$M" merge --abort 2>/dev/null; }
 
-if ! command -v gitleaks >/dev/null 2>&1; then
-  side
-  check "merge, gitleaks missing: allow" ok git -C "$M" merge -q --no-ff --no-edit "side$SIDE"
-  check "merge, gitleaks missing: warns" ok grep -q "gitleaks not installed" "$TMP/last"
-fi
+side
+check "merge, gitleaks missing: allow" ok env PATH="$NOSCAN" git -C "$M" merge -q --no-ff --no-edit "side$SIDE"
+check "merge, gitleaks missing: warns" ok grep -q "gitleaks not installed" "$TMP/last"
 side; : >"$TMP/gitleaks.argv"
 check "merge, 8.19+: clean allows" ok merged
 check "merge, 8.19+: uses gitleaks git --staged" ok grep -q '^git --staged --redact --no-banner --exit-code 3' "$TMP/gitleaks.argv"
+check "merge, 8.19+: scans the incoming commits" ok grep -q '^git --log-opts=.* --redact --no-banner --exit-code 3' "$TMP/gitleaks.argv"
 side; : >"$TMP/gitleaks.argv"
 check "merge, <8.19: clean allows" ok merged STUB_VERSION=v8.18.4
 check "merge, <8.19: uses gitleaks protect --staged" ok grep -q '^protect --staged' "$TMP/gitleaks.argv"
+check "merge, <8.19: uses gitleaks detect for the history" ok grep -q '^detect --log-opts=' "$TMP/gitleaks.argv"
+side; : >"$TMP/gitleaks.config"
+check "merge, a relative GITLEAKS_CONFIG: allows" ok merged GITLEAKS_CONFIG=custom.toml
+check "merge, a relative GITLEAKS_CONFIG is made absolute" ok \
+  test "$(sort -u "$TMP/gitleaks.config")" = "$(git -C "$M" rev-parse --show-toplevel)/custom.toml"
 side
 check "merge, finding blocks" fail merged STUB_EXIT=3
 check "merge, finding names its rule" ok grep -q '^pre-merge-commit: .*\[pre-commit\.secret\]$' "$TMP/last"
@@ -182,6 +213,7 @@ check "merge, log: pre-commit.allow-secret" ok last_is pre-merge-commit override
 side
 check "merge, PIPELINEKIT_ALLOW_SECRET=1 lets a failed scan through" ok merged STUB_EXIT=1 PIPELINEKIT_ALLOW_SECRET=1
 check "merge, PIPELINEKIT_ALLOW_SECRET=1, failed scan: one event" ok test "$(events)" = "$((n + 2))"
+check "merge, log: failed scan, pre-commit.allow-secret" ok last_is pre-merge-commit override pre-commit.allow-secret
 side; : >"$TMP/gitleaks.argv"; n=$(events)
 check "merge --no-verify skips the scan" ok merged STUB_EXIT=3 -- --no-verify
 check "merge --no-verify never calls gitleaks" fail test -s "$TMP/gitleaks.argv"
@@ -199,6 +231,45 @@ printf '#!/bin/sh\nexit 1\n' >"$M/.git/hooks/pre-merge-commit"
 side
 check "merge, own pre-merge-commit can veto" fail merged
 abort; rm "$M/.git/hooks/pre-merge-commit"
+# A merge never runs a hook it brings in: commit-msg after a clean merge, and
+# pre-commit and commit-msg when git commit concludes one with a conflict.
+ran() { printf '#!/bin/sh\n: >"%s/ran-%s"\n' "$TMP" "$1"; }
+bring() { # bring <branch> <hook...>: a branch that adds these .githooks and a conflict
+  local branch=$1 h; shift
+  git -C "$M" checkout -q -b "$branch" feat
+  mkdir -p "$M/.githooks"
+  for h; do ran "$h" >"$M/.githooks/$h"; chmod +x "$M/.githooks/$h"; done
+  git -C "$M" add .githooks && git -C "$M" commit -q --no-verify -m "feat: hooks"
+  git -C "$M" checkout -q feat
+}
+conclude() { # conclude <branch>: merge it with a conflict and commit the resolution
+  git -C "$M" checkout -q "$1"; echo theirs >"$M/clash"
+  git -C "$M" add clash && git -C "$M" commit -q --no-verify -m "feat: clash"
+  git -C "$M" checkout -q feat; echo ours >"$M/clash"
+  git -C "$M" add clash && git -C "$M" commit -q --no-verify -m "feat: clash"
+  PATH="$NOSCAN" git -C "$M" merge -q --no-edit "$1" && return 1
+  echo both >"$M/clash"; git -C "$M" add clash
+  env PATH="$NOSCAN" git -C "$M" commit -q --no-edit
+}
+bring incoming-msg commit-msg
+git -C "$M" branch keep feat
+check "merge, an incoming .githooks/commit-msg: merges" ok env PATH="$NOSCAN" git -C "$M" merge -q --no-ff --no-edit incoming-msg
+check "merge, an incoming .githooks/commit-msg: warns" ok grep -q 'commit-msg: warning: .githooks/commit-msg is not run' "$TMP/last"
+check "merge, an incoming .githooks/commit-msg: not run" fail test -e "$TMP/ran-commit-msg"
+side
+check "merge, a .githooks/commit-msg of HEAD: merges" ok env PATH="$NOSCAN" git -C "$M" merge -q --no-ff --no-edit "side$SIDE"
+check "merge, a .githooks/commit-msg of HEAD: run" ok test -e "$TMP/ran-commit-msg"
+rm "$TMP/ran-commit-msg"; git -C "$M" checkout -q -B feat keep
+bring incoming-pre pre-commit commit-msg
+check "concluded merge, incoming hooks: merges" ok conclude incoming-pre
+check "concluded merge, incoming hooks: warns" ok grep -q 'pre-commit: warning: .githooks/pre-commit is not run' "$TMP/last"
+check "concluded merge, incoming .githooks/pre-commit: not run" fail test -e "$TMP/ran-pre-commit"
+check "concluded merge, incoming .githooks/commit-msg: not run" fail test -e "$TMP/ran-commit-msg"
+git -C "$M" checkout -q -b plain feat; git -C "$M" checkout -q feat
+check "concluded merge, hooks of HEAD: merges" ok conclude plain
+check "concluded merge, .githooks/pre-commit of HEAD: run" ok test -e "$TMP/ran-pre-commit"
+check "concluded merge, .githooks/commit-msg of HEAD: run" ok test -e "$TMP/ran-commit-msg"
+git -C "$M" checkout -q -B feat keep
 # The never-stage list holds for a merge too: a branch that tracks a listed path.
 git -C "$M" checkout -q -b listed feat
 printf 'X=1\n' >"$M/.env"
@@ -212,12 +283,15 @@ abort
 # The real gitleaks, when installed, finds a token a merge brings in. The
 # token is built here so this file holds none.
 if command -v gitleaks >/dev/null 2>&1; then
-  tok="gh"; tok="${tok}p_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"
+  # A fixed amount of input: macOS tr never stops when a closed pipe sends no signal, as in CI.
+  tok="gh"; tok="${tok}p_$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-36)"
   side "token = \"$tok\""
   check "merge, real gitleaks: a token is refused" fail git -C "$M" merge -q --no-ff --no-edit "side$SIDE"
   check "merge, real gitleaks: names its rule" ok grep -q '\[pre-commit\.secret\]$' "$TMP/last"
   check "merge, real gitleaks: the value is redacted" fail grep -qF "$tok" "$TMP/last"
   abort
+elif [ -n "${CI:-}" ]; then  # CI installs it: the scan has to be shown to work
+  check "CI has gitleaks" ok command -v gitleaks
 fi
 
 # ---------------- pre-push

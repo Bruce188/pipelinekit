@@ -1,0 +1,98 @@
+"""git config writing an alias that hides core.hooksPath in a git option.
+
+git config reads no option after the key, so a value that starts with `-` is
+the value, whatever letters it has."""
+
+import json
+import os
+import shlex
+import subprocess
+from pathlib import Path
+
+import pytest
+
+GUARD = Path(__file__).resolve().parents[1] / "bash-guard.py"
+H = "core.hooksPath=/dev/null"
+WRITES = [
+    "git config {}",
+    "git config --add {}",
+    "git config --global {}",
+    "git config --system {}",
+    "git config set {}",
+    "git config set --append {}",
+    "git config --replace-all {}",
+    "git config --file .git/config {}",
+    "git config --type=path {}",
+    "git config -- {}",
+    "git -C . config {}",
+]
+HIDING = [
+    f"-c {H} commit",
+    f"-c{H} commit",
+    "-c CORE.HOOKSPATH=/x commit",
+    '-c core.hooks"Pa"th=/x commit',
+    f"-c '{H}' commit",
+    "-c core.hooksPa\\th=/x commit",
+    f"-C . -p -c user.name=x -c {H} commit",
+    "--config-env=core.hooksPath=X commit",
+    "--config-env core.hooksPath=X commit",
+    "--exec-path=/tmp/x commit",
+    "--no-pager --exec-path=/tmp/x status",
+    f"-c alias.h='-c {H} commit' h",
+    "-c include.path=/x commit",
+]
+
+
+def verdict(cmd, cwd):
+    p = subprocess.run(
+        [str(GUARD)],
+        input=json.dumps({"tool_input": {"command": cmd}, "cwd": str(cwd)}),
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PIPELINEKIT_LOG": "0"},
+    )
+    if p.returncode == 0:
+        assert p.stdout == "", p.stdout
+        return "allow"
+    head = p.stderr.splitlines()[0]
+    return head[head.rindex("[") + 1 : -1]
+
+
+@pytest.mark.parametrize("write", WRITES)
+def test_every_way_to_write_it_is_refused(write, tmp_path):
+    cmd = write.format("alias.c " + shlex.quote(HIDING[0]))
+    assert verdict(cmd, tmp_path) == "git.config-indirect"
+    assert verdict(f"bash -c {shlex.quote(cmd)}", tmp_path) == "git.config-indirect"
+
+
+@pytest.mark.parametrize("value", HIDING)
+def test_every_spelling_of_the_option_is_refused(value, tmp_path):
+    cmd = "git config alias.c " + shlex.quote(value)
+    assert verdict(cmd, tmp_path) == "git.config-indirect"
+
+
+@pytest.mark.parametrize(
+    "args,want",
+    [
+        ("alias.st status", "allow"),
+        ("alias.lg 'log --oneline'", "allow"),
+        ("alias.l '-c color.ui=always log -e'", "allow"),
+        ("alias.l '-p log --exec-path'", "allow"),
+        ("alias.g 'grep core.hooks'", "allow"),
+        ("set alias.st 'status -s'", "allow"),
+        ("--add alias.st '--no-pager diff'", "allow"),
+        ("--get alias.c", "allow"),
+        ("--unset alias.c", "allow"),
+        ("core.pager 'less -e'", "allow"),
+        ("user.name -e", "allow"),
+        ("--global alias.st status", "git.config-global"),
+        # git stores the first value; what looks like an option after it is none.
+        ("alias.c 'commit --no-verify' --get", "git.no-verify"),
+        ("alias.c '-c user.name=x commit -n'", "git.no-verify"),
+        ("alias.c 'config core.hooksPath /x'", "git.config-hookspath"),
+        ("-e", "git.config-indirect"),
+        ("--global --edit", "git.config-indirect"),
+    ],
+)
+def test_other_config_commands_keep_their_answer(args, want, tmp_path):
+    assert verdict(f"git config {args}", tmp_path) == want
