@@ -16,7 +16,7 @@ old() { # print the last committed version of a path that no longer exists
   c="$(git -C "$REPO_ROOT" rev-list -1 --all -- "$1")"
   git -C "$REPO_ROOT" show "$c:$1" 2>/dev/null || git -C "$REPO_ROOT" show "$c^:$1"
 }
-for f in skills/commit-conventions/SKILL.md skills/expo/SKILL.md hooks/block-push-main.sh \
+for f in skills/commit-conventions/SKILL.md skills/expo/SKILL.md hooks/block-push-main.sh hooks/post-edit-format.sh \
          hooks/denial_tracker.py agents/docs-writer.md; do
   old "claude/$f" > "$CLAUDE_HOME/$f"
 done
@@ -42,6 +42,8 @@ cat > "$CLAUDE_HOME/settings.json" <<JSON
  "env": {"FOO": "1"},
  "permissions": {"allow": ["Bash(ls *)"], "deny": ["Read(secret.txt)"]},
  "hooks": {"Stop": [{"matcher": "*", "hooks": [{"type": "command", "command": "$H/gone.sh"}]}],
+           "PostToolUse": [{"matcher": "Edit|Write", "hooks": [
+              {"type": "command", "command": "$H/post-edit-format.sh"}]}],
            "PreToolUse": [{"matcher": "Bash", "hooks": [
               {"type": "command", "command": "$H/block-push-main.sh"},
               {"type": "command", "command": "$H/env-scrub.py"},
@@ -61,6 +63,9 @@ if PATH="$T/fakebin:$PATH" CLAUDE_HOME="$T/win" bash "$REPO_ROOT/scripts/install
   echo "test_install: installer ran under a Windows uname" >&2; exit 1
 fi
 test ! -e "$T/win"
+
+grep -F 'Set global git core.hooksPath' "$REPO_ROOT/scripts/install.sh" |
+  grep -qF 'commit-msg checks the message, pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size'
 
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
@@ -104,6 +109,8 @@ assert sum(c.endswith("/bash-guard.py") for c in cmds) == 13
 assert "echo my-hook" in cmds, "user hook lost"
 assert any("/mine.sh arg" in c for c in cmds), "bash -c hook lost"
 assert not any(c.endswith(("block-push-main.sh", "env-scrub.py")) for c in cmds), "old kit hook kept"
+post = [h["command"].rsplit("/", 1)[-1] for g in d["hooks"]["PostToolUse"] for h in g["hooks"]]
+assert post == ["post-edit-format.py"], post
 assert not any(";" in c for c in cmds), "kit hook with a second command kept"
 assert "${CLAUDE_HOME}" not in json.dumps(d)
 (start,) = d["hooks"]["SessionStart"]
@@ -111,14 +118,16 @@ assert start["matcher"] == "startup|resume"
 assert len(start["hooks"]) == 1, "session check wired twice"
 assert start["hooks"][0]["command"].endswith("/hooks/session-check.py")
 PY
+grep -qxF "[install]   removed hook entry from settings.json: $H/post-edit-format.sh" "$T/install1.out"
+grep -qF "kept $H/env-scrub.py" "$T/install1.out"
 # The kit hook before `;` is the kit's: replaced, and named for the command it loses.
-grep -qxF "[install]   removed: $H/env-scrub.py" "$T/install1.out"
-grep -qxF "[install]   removed: $H/bash-guard.py;echo x" "$T/install1.out" ||
+grep -qxF "[install]   removed hook entry from settings.json: $H/env-scrub.py" "$T/install1.out"
+grep -qxF "[install]   removed hook entry from settings.json: $H/bash-guard.py;echo x" "$T/install1.out" ||
   { echo "test_install: the kit hook with a second command was dropped without a word" >&2; exit 1; }
 if grep -qF "mine.sh" "$T/install1.out"; then
   echo "test_install: a bash -c hook was named as removed" >&2; exit 1
 fi
-if grep -qF "removed: python3 $H/session-check.py" "$T/install1.out"; then
+if grep -qF "removed hook entry from settings.json: python3 $H/session-check.py" "$T/install1.out"; then
   echo "test_install: a kit hook started through python3 was named as removed" >&2; exit 1
 fi
 grep -q 'Test User <test@example.com>' "$CLAUDE_HOME/CLAUDE.md"
@@ -159,6 +168,8 @@ test ! -e "$CLAUDE_HOME/skills/commit-conventions"
 test ! -e "$CLAUDE_HOME/skills/expo"
 test -f "$CLAUDE_HOME/skills/ios/SKILL.md"           # edited: kept
 test ! -e "$CLAUDE_HOME/hooks/block-push-main.sh"
+test ! -e "$CLAUDE_HOME/hooks/post-edit-format.sh"
+test -x "$CLAUDE_HOME/hooks/post-edit-format.py"
 test ! -e "$CLAUDE_HOME/hooks/denial_tracker.py"
 test -f "$CLAUDE_HOME/hooks/env-scrub.py"            # edited: kept
 test ! -e "$CLAUDE_HOME/agents/docs-writer.md"
@@ -220,9 +231,14 @@ out = json.load(sys.stdin)
 assert out["hookSpecificOutput"]["additionalContext"] and "systemMessage" not in out
 '
 # The checker's modules are installed, and running it leaves no cache file there.
-for f in check_base.py check_core.py; do test -f "$CLAUDE_HOME/skills/kit/$f"; done
+for f in check_base.py check_core.py check_events.py; do test -f "$CLAUDE_HOME/skills/kit/$f"; done
 test -f "$CLAUDE_HOME/hooks/filesize.py"
+test -f "$CLAUDE_HOME/hooks/mergecheck.py"
 test -f "$CLAUDE_HOME/hooks/openwork.py"
+test -f "$CLAUDE_HOME/hooks/shellwords.py"
+test -f "$CLAUDE_HOME/hooks/shellrun.py"
+test -f "$CLAUDE_HOME/hooks/gitconfigguard.py"
+test -f "$CLAUDE_HOME/hooks/waitloop.py"
 test -f "$CLAUDE_HOME/hooks/pr_merge_guard.py"
 test ! -e "$CLAUDE_HOME/skills/kit/__pycache__"
 # Its live probe has pre-commit refuse a file over the size limit, which logs

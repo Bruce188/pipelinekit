@@ -194,7 +194,8 @@ def test_within_one_run_a_refusal_or_a_question_wins_over_the_warning(tmp_path):
     loop = "until test -f x; do sleep 1; done; "
     p = guard(loop + "git commit --no-verify -m x", tmp_path, ())
     assert p.returncode == 2 and p.stdout == ""
-    assert p.stderr.rstrip().endswith("[git.no-verify]")
+    rule, step = p.stderr.rstrip().splitlines()[-2:]
+    assert rule.endswith("[git.no-verify]") and step.startswith("Next: ")
     p = guard(loop + 'psql -c "DROP TABLE t"', tmp_path, ())
     hook = json.loads(p.stdout)["hookSpecificOutput"]
     assert hook["permissionDecision"] == "ask" and "additionalContext" not in hook

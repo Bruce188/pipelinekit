@@ -31,7 +31,8 @@ KIT_SKILL_SCRIPTS=(kit/check.py kit/update.py ship/ship.py judge-loop/loop.py ga
 RETIRED_SKILLS=(commit-conventions security-conventions expo ios)
 RETIRED_HOOKS=(block-dangerous-commands.sh block-push-main.sh block-stage-sensitive.sh env-scrub.py
   validate-commit-msg.sh pre-edit-protect.sh scan-tool-output.sh commit-msg-wrapper.sh
-  scan-secrets-staged.sh _pathguard.py _promptguard.py _never_stage_match.py denial_tracker.py __init__.py)
+  scan-secrets-staged.sh _pathguard.py _promptguard.py _never_stage_match.py denial_tracker.py __init__.py
+  post-edit-format.sh)
 RETIRED_AGENTS=(docs-writer.md)
 
 log()  { printf '[install] %s\n' "$*"; }
@@ -275,10 +276,14 @@ done
 
 # ---------- files ----------
 mkdir -p "$CLAUDE_HOME"/{hooks,git-hooks,skills,agents,config}
-# Hooks: copy runtime files only (tests stay in the repo).
+# Hooks: copy runtime files only (tests stay in the repo). bash-guard.py goes
+# last: a session that runs it meanwhile finds the helpers it imports. A copy that
+# fails stops the installer before that (with \; find would hide it).
 find "$REPO_ROOT/claude/hooks" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.py' \) \
-  -exec cp -p {} "$CLAUDE_HOME/hooks/" \;
-chmod +x "$CLAUDE_HOME"/hooks/*.sh "$CLAUDE_HOME"/hooks/*.py
+  ! -name bash-guard.py \
+  -exec sh -c 'd=$1; shift; for f; do cp -p "$f" "$d" || exit 1; done' sh "$CLAUDE_HOME/hooks/" {} +
+cp -p "$REPO_ROOT/claude/hooks/bash-guard.py" "$CLAUDE_HOME/hooks/"
+chmod +x "$CLAUDE_HOME"/hooks/*.py
 cp -p "$REPO_ROOT"/claude/git-hooks/* "$CLAUDE_HOME/git-hooks/"
 chmod +x "$CLAUDE_HOME"/git-hooks/*
 # Skill tests stay in the repo, as the hook tests do. A checkout on a Windows
@@ -337,10 +342,6 @@ retire() { # retire <installed file> <repo path> <rm args...>
 for s in "${RETIRED_SKILLS[@]}"; do
   [[ -e "$CLAUDE_HOME/skills/$s" ]] || continue
   retire "$CLAUDE_HOME/skills/$s/SKILL.md" "claude/skills/$s/SKILL.md" -rf "${CLAUDE_HOME:?}/skills/$s"
-done
-for h in "${RETIRED_HOOKS[@]}"; do
-  [[ -e "$CLAUDE_HOME/hooks/$h" ]] || continue
-  retire "$CLAUDE_HOME/hooks/$h" "claude/hooks/$h" -f "$CLAUDE_HOME/hooks/$h"
 done
 rm -rf "${CLAUDE_HOME:?}/hooks/__pycache__"
 for a in "${RETIRED_AGENTS[@]}"; do
@@ -601,7 +602,8 @@ KIT_SCRIPTS = {os.path.basename(h["command"]) for gs in tmpl["hooks"].values() f
 # Hooks and helpers that earlier kit versions wired into settings.json.
 REMOVED = {"block-dangerous-commands.sh", "block-push-main.sh", "block-stage-sensitive.sh", "env-scrub.py",
            "validate-commit-msg.sh", "pre-edit-protect.sh", "scan-tool-output.sh", "denial_tracker.py",
-           "_pathguard.py", "_promptguard.py", "_never_stage_match.py"}
+           "_pathguard.py", "_promptguard.py", "_never_stage_match.py",
+           "post-edit-format.sh"}
 
 prefixes = (hooks_dir + "/", "~/.claude/hooks/", "$HOME/.claude/hooks/", "${HOME}/.claude/hooks/")
 
@@ -698,13 +700,19 @@ print(f"[install] settings.json: {added} kit hooks, -{len(removed)} stale hook e
       f"{len(tmpl['permissions']['deny'])} deny + {len(tmpl['permissions']['ask'])} ask rules, "
       "attribution off")
 for c in removed:
-    print(f"[install]   removed: {c}")
+    print(f"[install]   removed hook entry from settings.json: {c}")
 for r, new in replaced:
     print(f"[install]   replaced: {r} -> {new} (the kit's rules name this CLAUDE_HOME)")
 for r in kept_old:
     print(f"[install]   kept: {r} (it names ~/.claude, not this CLAUDE_HOME, and no earlier "
           "install here wrote it: remove it if it is not yours)")
 PY
+
+# Only now: until settings.json is rewritten it can still name a retired hook.
+for h in "${RETIRED_HOOKS[@]}"; do
+  [[ -e "$CLAUDE_HOME/hooks/$h" ]] || continue
+  retire "$CLAUDE_HOME/hooks/$h" "claude/hooks/$h" -f "$CLAUDE_HOME/hooks/$h"
+done
 
 # ---------- serena MCP ----------
 if [[ "${CLAUDE_INSTALL_SKIP_SERENA:-0}" == "1" ]]; then
@@ -812,7 +820,7 @@ elif [[ -n "$CUR" ]]; then
 else
   ans="${PIPELINEKIT_GIT_HOOKS:-}"
   if [[ -z "$ans" && -t 0 ]]; then
-    read -r -p "[install] Set global git core.hooksPath to $GH (commit-msg, pre-commit gitleaks and file size, pre-merge-commit file size, pre-push main guard)? [y/N] " ans
+    read -r -p "[install] Set global git core.hooksPath to $GH (commit-msg checks the message, pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size, pre-push guards main)? [y/N] " ans
   fi
   if [[ "$ans" =~ ^(1|y|Y|yes)$ ]]; then
     git config --global core.hooksPath "$GH" && log "git: core.hooksPath -> $GH"

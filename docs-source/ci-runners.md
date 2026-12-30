@@ -13,6 +13,7 @@ The workflow `.github/workflows/ci.yml` runs on GitHub's runners. Repository var
 | `lint`, `install-smoke`, `tests (installer, ubuntu)`, `tests (docs-writer, ubuntu)`, `report` | `ubuntu-latest` | `CI_RUNNER` |
 | `tests (ship and hooks, ubuntu)`, `tests (kit and judge loop, ubuntu)` | `ubuntu-latest` | `CI_RUNNER_LARGE` |
 | `tests (shell, ship and hooks, macos)`, `tests (kit and judge loop, macos)` | `macos-latest` | `CI_RUNNER_MACOS` |
+| `hooks-python39` | `ubuntu-24.04` | none: it needs an image that has Python 3.9 |
 
 Each variable changes its own jobs only. A pull request from a fork runs on GitHub's runners whatever the variables say.
 

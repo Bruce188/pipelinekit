@@ -38,6 +38,10 @@ RULE = "pre-push.pr-merged-by-push"
 OVERRIDE = "pre-push.allow-pr-merge"
 SKIPPED = "pre-push.pr-check-skipped"
 REFUSE = 3
+STEP = (
+    "merge the pull request on GitHub (/ship), not by a push; to update a "
+    "stack, run git merge <base> on the branch built on it."
+)
 TIMEOUT = 5
 SSH_TIMEOUT = 2
 LIMIT = 1000  # open pull requests read per pushed branch
@@ -319,6 +323,7 @@ def check(argv: list[str], stdin: str) -> int:
         )
     if override:
         return 0
+    print(f"Next: {STEP}", file=sys.stderr)
     log(
         "block",
         RULE,

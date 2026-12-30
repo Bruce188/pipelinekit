@@ -231,6 +231,8 @@ def test_the_suite_is_the_folders_ci_runs():
         for ln in ci.splitlines()
         if "-m pytest -q" in ln
     ]
+    # The hooks run once more, alone, on Python 3.9.
+    runs.remove(["claude/hooks/tests"])
     # In parts, each folder in one of them.
     assert sorted(folder for run in runs for folder in run) == sorted(SUITE)
 

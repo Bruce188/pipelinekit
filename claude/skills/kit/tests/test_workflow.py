@@ -165,14 +165,15 @@ def runners(github, **variables):
     """{job id: [the label of each of its runners]}."""
     found = {}
     for job, text in jobs().items():
-        labels = re.findall(r"runs-on: \$\{\{ (.*) \}\}$", text, re.M)
-        found[job] = [
-            evaluate(x, github=github, vars=variables)
-            for x in labels
-            if x != "matrix.runs-on"
-        ]
+        found[job] = []
+        for label in re.findall(r"runs-on: (.*)$", text, re.M):
+            expression = re.fullmatch(r"\$\{\{ (.*) \}\}", label)
+            if not expression:
+                found[job].append(label)
+            elif expression.group(1) != "matrix.runs-on":
+                value = evaluate(expression.group(1), github=github, vars=variables)
+                found[job].append(value)
         assert found[job], f"{job} names no runner"
-        assert len(labels) == text.count("runs-on: "), f"{job}: a fixed runner"
     return found
 
 
@@ -181,6 +182,7 @@ SET = {"CI_RUNNER": "small", "CI_RUNNER_LARGE": "large", "CI_RUNNER_MACOS": "mac
 ON_GITHUB = {
     "lint": ["ubuntu-latest"],
     "tests": ["ubuntu-latest"] * 4 + ["macos-latest"] * 2,
+    "hooks-python39": ["ubuntu-24.04"],  # no variable: it needs this image
     "install-smoke": ["ubuntu-latest"],
     "report": ["ubuntu-latest"],
 }
@@ -212,6 +214,7 @@ def test_the_variables_pick_the_runners_and_github_is_the_fallback(github):
     assert runners(github, **SET) == {
         "lint": ["small"],
         "tests": ["small", "small", "large", "large", "mac", "mac"],
+        "hooks-python39": ["ubuntu-24.04"],
         "install-smoke": ["small"],
         "report": ["small"],
     }

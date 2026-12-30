@@ -9,7 +9,10 @@ A hand-written text file has at most 1,500 lines and 50,000 bytes, so that a
 person or an agent can read it whole in one go. The check refuses a commit
 that adds a file over the limit, or that takes a file from under the limit to
 over it. A file that was already over the limit before the commit gets a
-warning and the commit goes through. Git runs neither hook for rebase,
+warning. A merge checks new files against HEAD, even when the incoming
+branch already has them. For existing files any over-limit parent suffices
+for a warning. Files brought in from an origin base also only warn.
+Git runs neither hook for rebase,
 cherry-pick, revert, am or stash, so what those commands record is not
 checked.
 
@@ -679,7 +682,7 @@ def staged() -> list[tuple[str, str | None, str]]:
 def parent_blobs(parent: str, paths: list[str]) -> dict[str, str]:
     """The blob of each path that is a regular file in the commit `parent`.
     Paths are looked up in its tree, never parsed as revision names."""
-    env = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
+    env = dict(os.environ, GIT_LITERAL_PATHSPECS="1", GIT_NO_LAZY_FETCH="1")
     out: dict[str, str] = {}
     for i in range(0, len(paths), PATHS_PER_CALL):
         chunk = paths[i : i + PATHS_PER_CALL]
@@ -692,6 +695,52 @@ def parent_blobs(parent: str, paths: list[str]) -> dict[str, str]:
             if kind == "blob" and mode in REGULAR:
                 out[decoded(path)] = sha
     return out
+
+
+def origin_bases(*options: str) -> set[str]:
+    """Distinct local tips of origin's default, main, master and release branches."""
+    prefix = "refs/remotes/origin/"
+    names = {prefix + name for name in ("HEAD", "main", "master")}
+    releases = prefix + "release/"
+    refs = git(
+        "for-each-ref",
+        "--format=%(objectname) %(refname)",
+        *options,
+        *sorted(names),
+        releases,
+        env=dict(os.environ, GIT_NO_LAZY_FETCH="1"),
+    )
+    # A literal for-each-ref pattern also matches children (e.g. main/topic).
+    tips = set()
+    for line in decoded(refs).split("\n"):
+        sha, _, ref = line.partition(" ")
+        if ref in names or ref.startswith(releases):
+            tips.add(sha)
+    return tips
+
+
+def from_base(files: dict[str, str], parents: dict[str, dict[str, str]]) -> set[str]:
+    """Paths merged unchanged from a base tip or from a parent in its history.
+    An octopus merge can bring other files from unrelated branches."""
+    if not files or not parents:
+        return set()
+    tips = origin_bases()
+    if not tips:
+        return set()
+    remaining = files.copy()
+    for parent, tree in parents.items():
+        incoming = [p for p, sha in remaining.items() if tree.get(p) == sha]
+        if incoming and (parent in tips or origin_bases("--contains=" + parent)):
+            for path in incoming:
+                del remaining[path]
+    # An unrelated branch may carry the exact same file as a base. Compare
+    # only the unresolved paths, by object ID, without reading blob contents.
+    for tip in tips - parents.keys():
+        if not remaining:
+            break
+        tree = parent_blobs(tip, list(remaining))
+        remaining = {p: sha for p, sha in remaining.items() if tree.get(p) != sha}
+    return files.keys() - remaining.keys()
 
 
 def pathspec_env() -> dict:
@@ -788,9 +837,9 @@ def skipped(attrs: dict[str, str]) -> bool:
 
 
 def findings() -> tuple[list[tuple], list[tuple], list[str]]:
-    """(refused, warned, hints). refused and warned hold (path, size, what it
-    was before) for each file over the limit, warned the files that were over
-    it already; hints the refused paths that an unstaged exempt list names.
+    """(refused, warned, hints). Each refusal gives the path, size and prior
+    size or "new file". Each warning gives the path, size and why it may
+    pass. Hints name refused paths on an unstaged exempt list.
 
     Sizes come first: only a file over the limit is matched against the
     exempt patterns and its attributes, and a blob too small to be over the
@@ -808,19 +857,31 @@ def findings() -> tuple[list[tuple], list[tuple], list[str]]:
     if not big:
         return [], [], []
     paths = [b[0][0] for b in big]
-    trees = [parent_blobs(p, paths) for p in merge_heads()]
-    names: list[str] = []
+    parents = {p: parent_blobs(p, paths) for p in merge_heads()}
+    # A path absent from HEAD is new even if another parent has it. For
+    # renames staged() supplies the blob from HEAD under its old name.
+    previous = {}
     for (path, old, _), _ in big:
-        names.append(old or "")
-        names += [t.get(path, "") for t in trees]
-    before = iter(sizes(names))
-    refused, warned = [], []
+        if old is not None:
+            previous[path] = [old, *(t[path] for t in parents.values() if path in t)]
+    names = list({sha for blobs in previous.values() for sha in blobs})
+    measured = dict(paired(names, sizes(names)))
+    refused, warned, pending = [], [], {}
+    for (path, old, sha), size in big:
+        if old is not None and over(measured[old]):
+            warned.append((path, size, "It was over the limit in HEAD"))
+        elif any(over(measured[b]) for b in previous.get(path, ())):
+            warned.append((path, size, "It was over the limit in a merge parent"))
+        else:
+            pending[path] = sha
+    allowed = from_base(pending, parents)
     for (path, old, _), size in big:
-        prior = [next(before) for _ in range(1 + len(trees))]
-        if any(over(p) for p in prior):
-            warned.append((path, size, prior[0]))
-        elif old is not None and prior[0] is not None:
-            refused.append((path, size, f"was {describe(prior[0])}"))
+        if path not in pending:
+            continue
+        if path in allowed:
+            warned.append((path, size, "This version comes from a base branch"))
+        elif old is not None and measured[old] is not None:
+            refused.append((path, size, f"was {describe(measured[old])}"))
         else:
             refused.append((path, size, "new file"))
     return refused, warned, stage_hint(staged_list, [r[0] for r in refused])
@@ -843,13 +904,32 @@ def log(kind: str, rule: str, entries: list[tuple], what: str) -> None:
         pass
 
 
+def next_step(refused: list[tuple], hints: list[str]) -> str:
+    """The `Next:` step of a refusal: stage the exempt list when its unstaged
+    changes name every refused file, split the files otherwise."""
+    done = "commit again"
+    if HOOK == "pre-merge-commit":
+        done = "git commit to conclude the merge"
+    left = [p for p, _, _ in refused if p not in hints]
+    if not left:
+        return f"git add {EXEMPT_FILE}, then {done}."
+    split = "split the file" if len(left) == 1 else "split each file"
+    if hints:
+        split = f"git add {EXEMPT_FILE}, " + (
+            "split the other file"
+            if len(left) == 1
+            else "split each of the other files"
+        )
+    return f"{split} so each part is under the limit, stage the parts, then {done}."
+
+
 def report(refused: list[tuple], warned: list[tuple], hints: list[str]) -> None:
     limit = f"{MAX_LINES:,} lines and {MAX_BYTES:,} bytes"
     what = "merge" if HOOK == "pre-merge-commit" else "commit"
-    for path, size, _ in warned:
+    for path, size, reason in warned:
         warn(
             f"{shown(path)} is {describe(size)}, over the file size limit of "
-            f"{limit}. It was over the limit before this {what}, so the {what} "
+            f"{limit}. {reason}, so the {what} "
             f"goes on. {ALREADY_OVER} [{WARN_RULE}]"
         )
     if not refused:
@@ -888,6 +968,7 @@ def report(refused: list[tuple], warned: list[tuple], hints: list[str]) -> None:
         f"[{RULE}]",
         file=sys.stderr,
     )
+    print(f"Next: {next_step(refused, hints)}", file=sys.stderr)
     log("block", RULE, refused, f"limit {MAX_LINES} lines, {MAX_BYTES} bytes")
 
 
@@ -912,7 +993,8 @@ def main(argv: list[str]) -> int:
         if refused:  # the decision stands even when the report cannot be printed
             with contextlib.suppress(Exception):
                 print(
-                    f"{HOOK}: refused, over the file size limit [{RULE}]",
+                    f"{HOOK}: refused, over the file size limit [{RULE}]\n"
+                    f"Next: {next_step(refused, hints)}",
                     file=sys.stderr,
                 )
     return code
