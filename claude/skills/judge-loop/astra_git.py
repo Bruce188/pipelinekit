@@ -27,6 +27,8 @@ import time
 from collections.abc import Iterable
 from enum import Enum
 
+from astra_recovery import preserve
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.dirname(os.path.dirname(HERE))  # claude/ in the repo, ~/.claude
 # The flags of every diff the runner reads: no textconv or external diff.
@@ -414,7 +416,7 @@ def disarm(
 
     def restore() -> None:
         if os.path.isdir(roots[0]) and not os.path.islink(roots[0]):
-            shutil.rmtree(roots[0])
+            preserve(roots[0], roots)
         elif os.path.lexists(roots[0]):
             os.unlink(roots[0])
         with open(roots[0], "wb") as f:
@@ -445,7 +447,7 @@ def disarm(
             continue
         if path not in before and os.lstat(path).st_nlink > 1:
             # A hard link: the mode is also that of a file of yours.
-            step(path, lambda path=path: os.unlink(path))
+            step(path, lambda path=path: preserve(path, roots))
         else:
             mode = stat.S_IMODE(state[3] if state[0] == "link" else state[0])
             step(path, lambda path=path, mode=mode: os.chmod(path, mode & ~0o111))
@@ -1079,7 +1081,16 @@ def hold_back(
             ordinary = [p for p in files if p not in direct]
             if ordinary:
                 steps.append(
-                    git(wt, "add", "-A", "-f", *SPEC, pin=side, input=literal(ordinary))
+                    git(
+                        wt,
+                        "add",
+                        "--sparse",
+                        "-A",
+                        "-f",
+                        *SPEC,
+                        pin=side,
+                        input=literal(ordinary),
+                    )
                 )
             if direct:
                 # git add enumerates the parent even for literal file names.
@@ -1130,6 +1141,7 @@ def hold_back(
         restore = ("restore", "--source=HEAD", "--worktree", *SPEC)
         if git(wt, *restore, pin=pin, input=literal(tracked)).returncode:
             return f"{failed} (git restore failed)", None
+        pin["restored"] = set(tracked)
     shown = show_paths(blobs)
     kept, stuck = [], []
     for p in files:

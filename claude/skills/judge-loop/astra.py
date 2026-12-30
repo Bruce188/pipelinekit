@@ -121,6 +121,7 @@ from astra_git import (  # noqa: E402
     write_astra,
 )
 from astra_mask import never_stage, patterns  # noqa: E402
+from astra_recovery import git_pipes  # noqa: E402
 from astra_status import (  # noqa: E402
     EFFORT,
     MODEL_ID,
@@ -253,6 +254,13 @@ def secure(
     was = set(m.get("ignored") or ())
     known = m.get("incomplete") or []
     settled = bool(pin) or not (roots and roots[0] in why)
+    if pipes := list(git_pipes(wt)):
+        settled = False
+        pin["pipes"] = pipes
+        refusals.append(
+            f"astra: refused: named pipe at {show_paths(pipes)}; "
+            f"remove the pipe and run status [{RULE_HOLD}]"
+        )
     if settled and isinstance(m.get("files"), dict):
         if not pin:
             pin.update(pinned(wt))
@@ -704,7 +712,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         emit("astra: cannot read .astra/commit-msg", file=sys.stderr)
     others = index_state(wt, pin) != index_before
     refused, rest, lines, kept = secure(marker, saw, "Codex", pin)
-    ignored_after = ignored_state(wt, pin)
+    ignored_after = ignored_before if pin.get("pipes") else ignored_state(wt, pin)
     scan_notes(pin)
     odd = sorted(
         p

@@ -144,6 +144,22 @@ def active_settings(
             continue
         if any(under(path.rstrip("/"), d) for d in (".githooks", ".astra")):
             continue
+        # Conversion to CRLF can change the stat size even when Git sees
+        # no content change. Only double-check files we just restored.
+        if (
+            path in pin.get("restored", ())
+            and not git(
+                wt,
+                "diff",
+                "--quiet",
+                *PATCH_FLAGS,
+                "HEAD",
+                "--",
+                ":(literal)" + path,
+                pin=pin,
+            ).returncode
+        ):
+            continue
         if path.endswith("/") or (path in before and path not in runners):
             # A nested repository, or your own file.
             active = steering(path) or is_behind(path, links)
@@ -364,8 +380,11 @@ def configs_changed(before: dict, home: str, who: str) -> tuple[str | None, dict
             with open(path, "wb") as f:
                 f.write(base64.b64decode(old))
 
+    links = []
     for name in changed:
         now = after.get(name)
+        if now and now.startswith("link:"):
+            links.append(f"{name} -> {now[5:]}")
         if now == "unreadable":
             why[name] = "cannot be read"
         elif now and now not in ("dir", "other") and not now.startswith("link:"):
@@ -387,6 +406,8 @@ def configs_changed(before: dict, home: str, who: str) -> tuple[str | None, dict
         reasons = [w for n, w in why.items() if n == "." or under(name, n)]
         left[name] = reasons[0] if reasons else ""
     saved = f"what was there is kept in {keep}" if os.path.isdir(keep) else ""
+    if links:
+        saved = "; ".join(filter(None, (saved, ", ".join(links))))
     if left:
         result = f"could not be put back and is still active: {reasons_of(left)}"
     else:
