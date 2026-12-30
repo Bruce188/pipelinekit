@@ -89,17 +89,21 @@ chain() {
   dir="${top}/.githooks"
   self=$(realpath "$0")
   for h in "$(git rev-parse --git-common-dir)/hooks/${name}" "${dir}/${name}"; do
-    [ -x "${h}" ] && [ ! "${h}" -ef "${self}" ] || continue
+    [ ! "${h}" -ef "${self}" ] || continue
+    [ -f "${h}" ] || [ -L "${h}" ] || continue
     if [ "${h}" = "${dir}/${name}" ] && { [ "${name}" = pre-merge-commit ] || merging; }; then
-      if ! committed "${h}"; then
+      if [ ! -x "${h}" ] || ! committed "${h}"; then
         if [ -L "${h}" ] || [ -L "${dir}" ]; then
           echo "${name}: warning: .githooks/${name} is not run: check that the link stays inside the repository. Commit the link and its executable target, or restore both from HEAD." >&2
+        elif [ ! -x "${h}" ]; then
+          echo "${name}: warning: .githooks/${name} is not run: review it, run chmod +x .githooks/${name}, then git add --chmod=+x .githooks/${name} and git commit." >&2
         else
           echo "${name}: warning: .githooks/${name} is not run: it is not the executable file the current commit has. To run it, check it and commit it as executable (\`git add --chmod=+x .githooks/${name}\`, then \`git commit\`)." >&2
         fi
         continue
       fi
     fi
+    [ -x "${h}" ] || continue
     "${h}" "$@" </dev/null || return $?
   done
 }

@@ -79,10 +79,18 @@ def gone(pid, wait=2.0):
             os.kill(pid, 0)
         except ProcessLookupError:
             return True
-        state = subprocess.run(
-            ["/bin/ps", "-p", str(pid), "-o", "stat="], capture_output=True
-        )
-        if state.stdout.lstrip().startswith(b"Z"):
+        if Path("/proc/self/stat").is_file():
+            try:
+                stat = Path(f"/proc/{pid}/stat").read_bytes()
+            except FileNotFoundError:
+                return True
+            # The process name can itself contain a closing parenthesis.
+            state = stat.rsplit(b")", 1)[-1]
+        else:
+            state = subprocess.run(
+                ["/bin/ps", "-p", str(pid), "-o", "stat="], capture_output=True
+            ).stdout
+        if state.lstrip().startswith(b"Z"):
             return True
         if time.monotonic() >= deadline:
             return False
@@ -355,7 +363,21 @@ def test_utf8_path_in_ascii_locale(tmp_path, root, monkeypatch):
 
 
 @pytest.mark.skipif(not hasattr(os, "waitid"), reason="needs waitid")
-def test_unreaped_child_has_stopped():
+@pytest.mark.parametrize("without_ps", [False, True])
+def test_unreaped_child_has_stopped(monkeypatch, without_ps):
+    if without_ps:
+        if not os.path.exists("/proc/self/stat"):
+            pytest.skip("needs Linux /proc")
+
+        def missing(*args, **kwargs):
+            raise FileNotFoundError("/bin/ps")
+
+        monkeypatch.setattr(subprocess, "run", missing)
+        # The child can disappear between kill(pid, 0) and reading its state.
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "kill", lambda *args: None)
+            assert gone(99999999, wait=0)
+
     assert not gone(os.getpid(), wait=0)
     with subprocess.Popen(["true"]) as child:
         os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)

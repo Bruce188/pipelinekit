@@ -561,10 +561,17 @@ def read_sizes(names: list[str]) -> list[tuple[int, int] | None]:
     if not names:
         return []
     with cat_file("--batch", stdin=True) as p:
+        write_error = None
 
         def feed() -> None:  # in its own thread, so neither pipe can fill up
-            with contextlib.suppress(OSError), p.stdin:
-                p.stdin.write(batch_input(names))
+            nonlocal write_error
+            try:
+                with p.stdin:
+                    p.stdin.write(batch_input(names))
+            except BrokenPipeError:
+                pass  # The reader reports the early exit and git's diagnostic.
+            except Exception as error:
+                write_error = error
 
         writer = threading.Thread(target=feed, daemon=True)
         writer.start()
@@ -589,6 +596,8 @@ def read_sizes(names: list[str]) -> list[tuple[int, int] | None]:
             # Let feed close stdin so a broken pipe in Popen.__exit__ cannot
             # replace the read error.
             writer.join()
+            if write_error is not None:
+                raise write_error
         if p.wait(timeout=TIMEOUT) != 0:
             raise cat_failed(p)
     return out

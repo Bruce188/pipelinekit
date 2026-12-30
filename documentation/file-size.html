@@ -766,7 +766,7 @@ fixtures/**/*.txt
 <p><code>[pre-commit.file-size-over]</code> comes back each time a file that is already over the limit changes; it is not logged. To stop it, split the file under the limit. A generated, vendored or data file can instead be listed in <code>.file-size-exempt</code>, staged with the commit.</p>
 <h2 id="merges-and-the-repository-s-own-hook">Merges and the repository's own hook</h2>
 <p>After the size check, <code>pre-merge-commit</code> runs the repository's own <code>.git/hooks/pre-merge-commit</code>. It runs <code>.githooks/pre-merge-commit</code> only if the file matches the contents and executable mode (<code>100755</code>) in <code>HEAD</code>. When you finish a merge with <code>git commit</code>, <code>pre-commit</code> applies the same check to <code>.githooks/pre-commit</code>.</p>
-<p>If the check fails, the merge continues and a one-line warning names the skipped hook. To use it in future merges, review the file and commit it as executable. For example, run <code>git add --chmod=+x .githooks/pre-commit</code>, then <code>git commit</code>.</p>
+<p>If the check fails, the merge continues and a one-line warning names the skipped hook. Review the hook before enabling it. For a regular file, run <code>chmod +x .githooks/pre-commit</code> to make the working copy executable, then <code>git add --chmod=+x .githooks/pre-commit</code> and <code>git commit</code> to record the mode for future merges. If the hook or its folder is a symbolic link, <a href="hooks.html#git-hooks">commit the link and its executable target</a> inside the repository.</p>
     </div>
 
     <div class="no-results" id="no-results">
