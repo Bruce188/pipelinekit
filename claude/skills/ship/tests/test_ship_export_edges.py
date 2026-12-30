@@ -48,3 +48,18 @@ def test_source_with_private_text(hider):
     assert hider.hide("file:///home/zork/x") == "~/x"
     assert hider.hide(r"\ba here") == "***"
     assert "example.org" not in hider.hide(r"\nlocal@example.org")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "by Zoe\nKwist%65laar on",
+        "by Zoe\n%4bwistelaar on",
+        "by Zoe\n&nbsp;Kwistelaar on",
+        "by Zoe%20\nKwistelaar on",
+    ],
+)
+def test_split_name(hider, text):
+    sent = hider.hide(text)
+    assert "Zoe" not in sent and "wist" not in sent
+    assert hider.hide("by Zoe\nanother line") == "by Zoe\nanother line"

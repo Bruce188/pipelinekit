@@ -27,6 +27,7 @@ from functools import lru_cache
 from itertools import accumulate, product
 
 from ship_edits import place, rewrite
+from ship_name_views import name_views
 from ship_records import Refused
 from ship_source import BARE_URL, FILE_URL, SOURCE, SOURCE_URL, WORD_BOUNDARY, decorator
 from ship_withheld import field_name, fields, withheld
@@ -1012,7 +1013,7 @@ class Hider:
         lengths = (len(line) + len(br) for line, br in zip(lines, breaks))
         starts, pieces = [0, *accumulate(lengths)], {}
         for at, end in self.name_ranges(text, lines, starts, bad):
-            for a, b, *mark in self.scan(text[at:end], names, across=True):
+            for a, b, *mark in name_views(text[at:end], self.scan, names):
                 a, b = at + a, at + b
                 rows = range(bisect_right(starts, a) - 1, bisect_left(starts, b))
                 if any(i in bad for i in rows):
