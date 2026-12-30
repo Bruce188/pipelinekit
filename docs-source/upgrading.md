@@ -226,9 +226,10 @@ request, is now refused in a command Claude runs, like `ALLOW_MAIN_PUSH`.
 [Merges and GitHub writes](hooks.html#merges-and-github-writes) lists every
 form that is refused.
 
-`/kit` now warns when the default branch of a GitHub repository you administer
-takes a force push or a deletion. `/kit protect` adds a
-[ruleset](installation.html#protect-the-default-branch-on-github) after asking.
+`/kit` now warns when the default branch of a GitHub repository takes a force
+push or a deletion. `/kit protect` adds a
+[ruleset](installation.html#protect-the-default-branch-on-github) after asking;
+only an admin of the repository can do that.
 `PIPELINEKIT_PROTECT_CHECK=0` in the environment turns the check off.
 
 ## New merge gates

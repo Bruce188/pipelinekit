@@ -117,18 +117,10 @@ def check_protection(c: Check) -> None:
             "its deletion"
         )
         if admin:
-            c.add(
-                "environment",
-                "warn",
-                message,
-                "/kit protect adds a ruleset that refuses both (it asks first)",
-            )
+            fix = "/kit protect adds a ruleset that refuses both (it asks first)"
         else:
-            c.add(
-                "environment",
-                "info",
-                message + ". Only a repository admin can add the ruleset.",
-            )
+            fix = "only an admin of the repository can add a ruleset: ask one"
+        c.add("environment", "warn", message, fix)
 
 
 def check_project_lines(c: Check) -> None:
