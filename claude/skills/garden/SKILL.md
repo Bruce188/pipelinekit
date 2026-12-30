@@ -19,6 +19,7 @@ Arguments given with the command: `$ARGUMENTS`. `report`: show the report and st
 2. **Ask.** With an interactive question (multi-select), ask which findings to fix. Offer at most four, the highest ranked first; the user can name others by id. Each option states the change, its upside and its downside. Nothing in the project changes before that answer.
 3. **Record.** `garden.py record --scan <id> --picked G1 G3`, with the scan's id from its "Findings, ranked" line and the ids picked (`record` alone when none was). The ids are ranks, so when the findings changed since that scan, `record` refuses: run the scan again, show what changed and ask again. It saves the report and `last.json` under `docs/garden/` and adds that folder to `.git/info/exclude`.
 4. **Fix.** Each picked finding becomes its own issue (with acceptance criteria) and its own small pull request through the `ship` skill, one at a time.
+   For a finding about slow tests or CI, read `${CLAUDE_SKILL_DIR}/references/fast-ci.md` first: how to save time without running less or trusting the result less.
 5. **Delete with evidence.** Code or a test is deleted only when a search shows nothing uses it; name the search in the pull request. A test that asserts nothing gets the assertion it was meant to make when that is clear; it is deleted only when it tests nothing anyone relies on. The project's tests pass after every change.
 6. **Next time.** The next scan shows the date of this run and which of its findings are still open.
 
@@ -26,7 +27,7 @@ Arguments given with the command: `$ARGUMENTS`. `report`: show the report and st
 
 | Section | What |
 |---------|------|
-| Friction | median and longest duration of the last 20 finished CI runs on the default branch, and the share that failed (needs `gh` and a GitHub remote); the commands timed with `garden.py time` |
+| Friction | median and longest duration of the last 20 finished CI runs on the default branch, and the share that failed (needs `gh` and a GitHub remote); from the files in `.github/workflows`, jobs without a time limit, jobs that install dependencies without a cache and pull request workflows that do not cancel superseded runs; the commands timed with `garden.py time` |
 | Checks | lint, format, types, tests, CI, commit hooks and secret scan, each with yes or no and the file that shows it, for Node, Python, .NET, Go and Rust. Another kind of project gets the CI and commit-hook rows only |
 | Pruning | Python test functions that assert nothing (file and line), skipped tests by the usual markers of the five stacks, the dead-code tools found. It deletes nothing |
 | Guidance | whether the project has a `CLAUDE.md` and how long it is, and the findings of the last run that are still open |
@@ -61,6 +62,7 @@ Exit codes: `scan` 0. `record` 0, 1 when `docs/garden/` cannot be written, 2 on 
 ## Limits
 
 - The checks are found from files: a configuration file, a dependency, a script. A check that lives somewhere the scan does not look shows as missing; say so when the user knows better.
+- The workflow files are read, not run, by a small reader of plain YAML. A reusable workflow gives no finding, a composite action, a self-hosted runner or an install inside a script no cache finding, and a file in a form it does not know is counted as not read: say so.
 - "Asserts nothing" covers Python tests only: a test function with no `assert`, no `raise`, no call named like a check and no call to a helper of the same file that checks. Read each one before proposing a change.
 - The dead-code tools are named, never run. Run one only as part of a picked finding.
 - `docs/garden/` is local: never commit it.

@@ -1,0 +1,90 @@
+# Fast tests and CI without a weaker result
+
+Read this before you fix a finding about slow tests or CI, or write a project's first workflow. The aim is the same tests and the same answer in less time. A run that is faster because it checks less is not an improvement.
+
+## What must not change
+
+- Every test and check runs as often as before. Do not move a check to a nightly run, narrow it to the changed files, or skip a slow test to win time.
+- Every test keeps its assertions, and a test that failed for a reason still can.
+- The runner is the project's choice. Do not propose a paid or larger runner as the default; name it as an option with its price when nothing else is left.
+
+## Measure first
+
+1. Time the suite as it is (the skill's "Timing a command"), or read the times of the last CI runs. Note the number of tests that ran, passed, failed and were skipped.
+2. Find where the time goes before changing anything: `pytest --durations=20`, `dotnet test --logger "console;verbosity=normal"`, `vitest run --reporter=verbose`, `go test -json`, and the times of the steps in the CI run. Setup often costs more than the tests.
+3. Make one change at a time.
+4. Measure again and compare the number of tests and their results, not only the time. A lower number of tests is a fault until you can name each missing one. Run the suite a few times: a test that now fails now and then has lost its isolation.
+
+## Build expensive setup once
+
+A sandbox, database, container, git repository, browser or sign-in is built once per class, module or run and reused.
+
+| Stack | Where the shared setup goes |
+|-------|-----------------------------|
+| pytest | a fixture with `scope="module"` or `"session"`; with `pytest-xdist` a session fixture runs once per worker |
+| xUnit, NUnit | `IClassFixture` or `ICollectionFixture`; `[OneTimeSetUp]` |
+| Vitest, Jest | `beforeAll`, `globalSetup` |
+| Playwright | a setup project that signs in once and saves `storageState` |
+| Go | `TestMain`, `sync.Once` |
+| JUnit | `@BeforeAll`, one static container per run |
+
+Sharing must not tie tests together. A test that only reads uses the shared copy. A test that changes shared data gets one of:
+
+- its own copy: a copied folder, a database cloned from a template, a schema or tenant of its own;
+- a transaction that is rolled back at the end;
+- a reset to a known state before the next test.
+
+Then no test depends on another, or on the order. Check it: run the suite in a random order, and run one test alone.
+
+## Run in parallel
+
+- One worker per core: `pytest -n auto`, `go test -parallel`, `vitest` and `jest` by default, xUnit's `maxParallelThreads`. Give each worker its own port, database and temporary folder.
+- Split a long suite over jobs that run side by side when its parts do not need each other: `vitest --shard=1/4`, `playwright test --shard=1/4`, or a matrix over folders. Every part must be in the matrix; compare the total number of tests with the run before the split.
+- Let independent jobs start together. Use `needs:` only where a job uses what another one made.
+- Set `fail-fast: false` on a matrix whose other results you need to see.
+
+## The workflow file
+
+```yaml
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:  # a newer commit cancels the older run of the same pull request only
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15  # about twice the usual time
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+```
+
+- **Time limit.** Without `timeout-minutes` a hung job runs for up to 6 hours.
+- **Superseded runs.** Cancel for pull requests only: a run on the default branch or a release should finish, and a deploy must never be cancelled half way.
+- **Cache on the lock file.** The key holds the lock file's hash, so a changed dependency installs afresh and nothing old is used. Cache the package manager's download folder rather than the installed folder.
+
+| Setup | Cache |
+|-------|-------|
+| `actions/setup-node` | `cache: npm`, `yarn` or `pnpm` |
+| `actions/setup-python` | `cache: pip`, `pipenv` or `poetry`, with `cache-dependency-path` when the file has another name |
+| `actions/setup-dotnet` | `cache: true` with a committed `packages.lock.json`; without one, `actions/cache` on `~/.nuget/packages` keyed on the project files |
+| `actions/setup-java` | `cache: maven` or `gradle` |
+| `ruby/setup-ruby` | `bundler-cache: true` |
+| `actions/setup-go` | on by default |
+| Rust, anything else | `actions/cache` with `hashFiles` of the lock file in the key |
+
+Pin actions the way the project already does.
+
+## What the scan cannot see
+
+The scan names a job without a time limit, a pull request workflow without `cancel-in-progress` and a setup action that installs without a cache. It gives no finding where it is not sure: none for a reusable workflow or a file it could not read (counted as "not read"), and none about the cache for a composite action, an install inside a script or a runner of the project's own. Shared setup, parallel tests and split suites are not measured at all: find those from the timings above.

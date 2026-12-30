@@ -4,6 +4,10 @@
 
 ### Added
 
+- Fast CI that checks no less, for every project: a rule in the installed
+  `CLAUDE.md`, the details in the `garden` skill's `references/fast-ci.md`, and
+  `/garden` findings for CI jobs without a time limit or a dependency cache and
+  pull request workflows that do not cancel superseded runs.
 - The kit's agents run on Opus 5.6 (`claude-opus-5-6`) whatever the Claude
   Code version: `install.sh` sets `ANTHROPIC_DEFAULT_OPUS_MODEL` in the `env`
   of `settings.json`, keeps your other entries, and `/kit` warns when the value

@@ -902,7 +902,7 @@ footer {
 </tbody>
 </table>
 <h2 id="claude-md-template">CLAUDE.md template</h2>
-<p><code>claude/CLAUDE.md.template</code> is 102 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>
+<p><code>claude/CLAUDE.md.template</code> is 103 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>
 <ul>
 <li>your identity;</li>
 <li>git rules: commit only when asked, conventional commits, no AI attribution, no workflow jargon in commit text, the never-stage list, <code>.git/info/exclude</code> for Claude-specific ignores, and no direct pushes to <code>main</code>;</li>
@@ -915,6 +915,7 @@ footer {
 <li>plan, build, judge: a change that is more than a small fix is planned, built and judged with the <code>judge-loop</code> skill, to 10 out of 10 in at most four rounds each, stopping early once no real catch is left; several issues built, judged and merged as stacks of pull requests; the switch lines; and how the agents it starts read files and answer (a JSON form alone, else at most 15 lines);</li>
 <li>GitHub habits with <code>gh</code>: issues with acceptance criteria before work, <code>&lt;type&gt;/&lt;issue#&gt;-&lt;slug&gt;</code> branches, draft PRs on a branch up to date with its base, finishing its own PRs with the <code>ship</code> skill, reading CI logs, releases when you ask;</li>
 <li>archiving finished <a href="sessions.html">side sessions</a>;</li>
+<li>fast tests and CI that check no less: setup built once and reused, tests in parallel, dependencies cached, every job with a time limit;</li>
 <li>gardening: friction met during a task gets a small pull request or an issue, not a workaround; a pattern an agent introduced is fixed at its cause; <code>/garden</code> reports first and changes only the findings you pick;</li>
 <li>the deploy CLIs.</li>
 </ul>

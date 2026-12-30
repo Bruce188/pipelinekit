@@ -681,7 +681,7 @@ footer {
 </tr>
 <tr>
 <td><code>garden</code></td>
-<td>Run as <code>/garden</code>: audits the project in the current directory and reports ranked findings with their evidence: slow or failing CI and commands (Friction), missing lint, format, types, tests, CI, commit hooks or secret scan for Node, Python, .NET, Go and Rust (Checks), tests that assert nothing, skipped tests and missing dead-code tools (Pruning), and the project's <code>CLAUDE.md</code> and last run (Guidance). It changes only the findings you pick, each as its own issue and pull request through <code>ship</code>. <code>/garden report</code> stops after the report. See <a href="#gardening-a-project">Gardening a project</a>.</td>
+<td>Run as <code>/garden</code>: audits the project in the current directory and reports ranked findings with their evidence: slow or failing CI and commands, CI jobs without a time limit or a dependency cache (Friction), missing lint, format, types, tests, CI, commit hooks or secret scan for Node, Python, .NET, Go and Rust (Checks), tests that assert nothing, skipped tests and missing dead-code tools (Pruning), and the project's <code>CLAUDE.md</code> and last run (Guidance). It changes only the findings you pick, each as its own issue and pull request through <code>ship</code>. <code>/garden report</code> stops after the report. See <a href="#gardening-a-project">Gardening a project</a>.</td>
 </tr>
 </tbody>
 </table>
@@ -898,7 +898,7 @@ footer {
 <tbody>
 <tr>
 <td>Friction</td>
-<td>Median and longest duration of the last 20 finished CI runs on the default branch, and the share that failed; cancelled and skipped runs are counted but not timed. Commands you had timed with <code>garden.py time</code></td>
+<td>Median and longest duration of the last 20 finished CI runs on the default branch, and the share that failed; cancelled and skipped runs are counted but not timed. From the files in <code>.github/workflows</code>: jobs without <code>timeout-minutes</code>, jobs that install dependencies after a setup action (Node, Python, .NET, Java, Ruby) without a cache, and pull request workflows without <code>cancel-in-progress</code>. Commands you had timed with <code>garden.py time</code></td>
 </tr>
 <tr>
 <td>Checks</td>
@@ -914,6 +914,7 @@ footer {
 </tr>
 </tbody>
 </table>
+<p>The workflow files are read, not run, and only where the answer is certain: a reusable workflow gives no finding, a composite action of the project, a self-hosted runner or an install inside a script no cache finding, and a file the scan cannot read is counted as not read. How to fix such a finding, and slow tests in general, without checking less is in the skill's <code>references/fast-ci.md</code>: build expensive setup once, keep tests independent, run them in parallel, and compare the number of tests before and after.</p>
 <p>Then come the findings, ranked, each with an id (<code>G1</code>), the evidence, the proposed change and a size (S an hour or less, M a few hours, L a day or more). Claude shows them and asks which to fix; nothing in the project changes before that answer. <code>/garden report</code> stops after the report. Each picked finding becomes its own issue and its own small pull request through the <code>ship</code> skill. Code or a test is deleted only when a search shows nothing uses it, and the project's tests pass after every change.</p>
 <div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w"> </span>scan<span class="w">             </span><span class="c1"># the report; --json for scripts</span>
 python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w"> </span>record<span class="w"> </span>--scan<span class="w"> </span>1a2b3c4d<span class="w"> </span>--picked<span class="w"> </span>G1<span class="w"> </span>G3
