@@ -100,7 +100,9 @@ def check(remote: str) -> int:
                 "git",
                 "log",
                 "--format=",
-                "--name-only",
+                "--raw",
+                "--no-show-signature",
+                "--ignore-submodules=none",
                 "-z",
                 "--diff-filter=d",
                 *options,
@@ -112,9 +114,17 @@ def check(remote: str) -> int:
         ).stdout
         if not paths:
             continue
-        for raw in dict.fromkeys(paths.split(b"\0")):
-            path = os.fsdecode(raw)
-            if path and guard.never_stage(path, patterns, fold):
+        fields = iter(paths.split(b"\0"))
+        seen = set()
+        for meta in fields:
+            if not meta:  # git log separates commits with another NUL
+                continue
+            mode = meta.split()[1]
+            path = os.fsdecode(next(fields)) + ("/" if mode == b"160000" else "")
+            if path in seen:
+                continue
+            seen.add(path)
+            if guard.never_stage(path, patterns, fold):
                 reason = "an outgoing commit adds or changes a never-stage path"
                 print(
                     f"pre-push: {reason} {guard.shown(path)} [pre-push.never-stage]",
