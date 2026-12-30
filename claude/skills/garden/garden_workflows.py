@@ -263,7 +263,11 @@ def known_flags(argv):
         option = (
             word.partition("=")[0] if word.startswith("-") or property_value else word
         )
-        if word in HELP or (DYNAMIC in option and not value):
+        if (
+            word in HELP
+            or word in {"--dry-run", "--dry-run=true"}
+            or (DYNAMIC in option and not value)
+        ):
             return False
         value = word in values and not value
     return True
@@ -388,9 +392,11 @@ NO_CACHE = {
     "docker/setup-qemu-action",
 }
 # The runner names GitHub hosts; any other name may be a runner that keeps files.
+# Match the published actions/runner-images labels, not arbitrary versions.
 HOSTED = re.compile(
-    r"(?:ubuntu-(?:latest|slim|\d\d\.\d\d)|windows-(?:latest|\d{4}|11)"
-    r"|macos-(?:latest|\d\d(?:\.\d\d)?))(?:-(?:arm|intel|large|xlarge|vs\d{4}))?"
+    r"ubuntu-(?:latest|slim|(?:22|24|26)\.04(?:-arm)?)"
+    r"|windows-(?:latest|2022|2025(?:-vs2026)?|11(?:-vs2026)?-arm)"
+    r"|macos-(?:latest(?:-x?large)?|(?:15|26)(?:-intel|-x?large)?)"
 )
 MATRIX = re.compile(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}")
 CANCEL = re.compile(r"""cancel-in-progress["']?\s*:\s*["']?(\$\{\{|\w*)""")
@@ -456,7 +462,8 @@ class Reader:
 
     def __init__(self, text):
         self.lines = []
-        for n, raw in enumerate(text.lstrip("\ufeff").splitlines(), 1):
+        self.raw = text.lstrip("\ufeff").splitlines()
+        for n, raw in enumerate(self.raw, 1):
             body = raw.lstrip(" ")
             if body.strip() and not body.startswith("#"):
                 self.lines.append((n, len(raw) - len(body), body.rstrip()))
@@ -489,6 +496,8 @@ class Reader:
         out = []
         while self.peek() == (indent, True):
             n, _, body = self.lines[self.i]
+            if "\t" in body:
+                raise Unclear
             rest = body[1:].lstrip(" ")
             if KEY.fullmatch(rest):
                 # `- key: value`: a mapping whose first key stands after the dash.
@@ -506,6 +515,8 @@ class Reader:
         out = Table()
         while self.peek() == (indent, False):
             n, _, body = self.lines[self.i]
+            if "\t" in body:
+                raise Unclear
             m = KEY.fullmatch(body)
             key = m and m.group(1).strip("\"'")
             if not key or key in out:
@@ -528,6 +539,41 @@ class Reader:
             self.i += 1
         return glue.join(out)
 
+    def block_text(self, header, indent):
+        """Keep shell comments, blank lines and indentation within a scalar."""
+        start = self.lines[self.i - 1][0]
+        digit = re.search("[1-9]", header.split("#")[0])
+        margin = indent + int(digit[0]) if digit else None
+        parts = []
+        previous = None
+        for n in range(start, len(self.raw)):
+            raw = self.raw[n]
+            if not raw.strip(" "):
+                continue
+            column = len(raw) - len(raw.lstrip(" "))
+            if column <= indent:
+                break
+            if margin is None:
+                margin = column
+            if column < margin:
+                if raw.lstrip(" ").startswith("#"):
+                    break
+                raise Unclear
+            line = raw[margin:]
+            if previous is not None:
+                gap = n - previous
+                if header[0] == ">" and not (
+                    parts[-1].startswith((" ", "\t")) or line.startswith((" ", "\t"))
+                ):
+                    parts.append(" " if gap == 1 else "\n" * (gap - 1))
+                else:
+                    parts.append("\n" * gap)
+            parts.append(line)
+            previous = n
+            if self.i < len(self.lines) and self.lines[self.i][0] == n + 1:
+                self.i += 1
+        return "".join(parts)
+
     def value(self, rest, indent, depth, listed=False, run=False):
         if not rest or rest.startswith("#"):
             at, item = self.peek()
@@ -541,9 +587,11 @@ class Reader:
             return None
         if rest[0] in "&*!%@`" or rest.startswith(("- ", "\t")):
             raise Unclear
-        more = self.deeper(indent, "\n" if rest[0] == "|" else " ")
+        if rest[0] in "[{" and re.search(r"(?:[\s\[{:,])[&*][\w-]+", rest):
+            raise Unclear
         if BLOCK_TEXT.fullmatch(rest):
-            return more
+            return self.block_text(rest, indent)
+        more = self.deeper(indent)
         if more and run and rest[0] in "\"'":
             rest = f"{rest} {more}"
         elif more:
@@ -572,17 +620,50 @@ def words(value):
     return value or ""
 
 
+def event_mapping(value):
+    """Split a simple inline event mapping only at its own commas."""
+    if not isinstance(value, str) or not value.startswith("{"):
+        return value
+    if not value.endswith("}"):
+        raise Unclear
+    out = Table()
+    start, depth, quote = 1, 0, ""
+    for i, char in enumerate(value[1:-1] + ",", 1):
+        if quote:
+            if char == quote:
+                quote = ""
+            elif char == "\\" and quote == '"':
+                raise Unclear
+        elif char in "'\"":
+            quote = char
+        elif char in "[{":
+            depth += 1
+        elif char in "]}":
+            depth -= 1
+        elif char == "," and not depth:
+            entry = value[start:i].strip()
+            start = i + 1
+            if entry:
+                match = KEY.fullmatch(entry)
+                if not match:
+                    raise Unclear
+                out[match[1].strip("\"'")] = match[2]
+    if depth or quote:
+        raise Unclear
+    return out
+
+
 def reruns_on_push(triggers):
     """Whether a new commit on a pull request starts the workflow again."""
-    if not PULL_REQUEST.search(words(triggers)):
-        return False
+    triggers = event_mapping(triggers)
     if not isinstance(triggers, Table):
-        return "types" not in words(triggers)
+        return any(
+            isinstance(t, str) and PULL_REQUEST.fullmatch(t) for t in listed(triggers)
+        )
     for name, event in triggers.items():
         if PULL_REQUEST.fullmatch(name):
-            in_braces = event if "types" in words(event) else None
-            types = event.get("types") if isinstance(event, Table) else in_braces
-            if not types or "synchronize" in words(types):
+            types = mapping(event_mapping(event)).get("types")
+            if not types or "synchronize" in listed(types):
                 return True
     return False
 
@@ -694,10 +775,17 @@ def caches_by_itself(ref, inputs, node_caches):
     return major >= 5 and node_caches[major > 5]
 
 
-def uncached_setup(job, steps, node_caches):
+def default_shell(owner, inherited):
+    defaults = owner.get("defaults", {})
+    run = defaults.get("run", {}) if isinstance(defaults, dict) else None
+    return run.get("shell", inherited) if isinstance(run, dict) else None
+
+
+def uncached_setup(job, steps, node_caches, workflow_shell):
     """The line of a setup action whose installs nothing caches, or None."""
     if not on_github_runner(job):
         return None
+    job_shell = default_shell(job, workflow_shell)
     setups, cached, installs, unknown = {}, set(), {}, False
     for step in steps:
         uses, _, ref = words(step.get("uses")).partition("@")
@@ -720,6 +808,18 @@ def uncached_setup(job, steps, node_caches):
             unknown = True
         run = step.get("run")
         if setups and not unknown and isinstance(run, str):
+            shell = words(step.get("shell", job_shell)).lower().split()
+            if not shell or shell[0] not in (
+                "bash",
+                "sh",
+                "pwsh",
+                "powershell",
+                "cmd",
+                "default",
+            ):
+                continue
+            if shell[0] in ("pwsh", "powershell", "default") and "<#" in run:
+                continue
             for argv in install_commands(run):
                 for action, line in setups.items():
                     if action not in installs and INSTALLS[action][1](argv):
@@ -731,9 +831,13 @@ def read_workflow(text, node_caches):
     """Jobs counted and the lines found in one workflow; Unclear when in doubt."""
     top = Reader(text).read()
     jobs = mapping(top.get("jobs"))
+    if not jobs:
+        raise Unclear
     own = {}
     for name, job in jobs.items():
         job = mapping(job)
+        if not job:
+            raise Unclear
         if "uses" not in job:  # a reusable workflow sets its own terms
             steps = job.get("steps") or []
             if not isinstance(steps, list):
@@ -743,7 +847,7 @@ def read_workflow(text, node_caches):
     for name, (job, steps) in own.items():
         if "timeout-minutes" not in job:
             found["no_timeout"].append(jobs.at[name])
-        line = uncached_setup(job, steps, node_caches)
+        line = uncached_setup(job, steps, node_caches, default_shell(top, "default"))
         if line:
             found["no_cache"].append(line)
     if reruns_on_push(top.get("on")) and keeps_superseded(top, own.values()):

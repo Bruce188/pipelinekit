@@ -38,7 +38,7 @@ Then no test depends on another, or on the order. Check it: run the suite in a r
 
 ## Run in parallel
 
-- One worker per core: `pytest -n auto`, `go test -parallel`, `vitest` and `jest` by default, xUnit's `maxParallelThreads`. Give each worker its own port, database and temporary folder.
+- One worker per core: `pytest -n auto`, `go test -parallel 4 ./...` on four cores for tests that call `t.Parallel()`, `vitest` and `jest` by default, xUnit's `maxParallelThreads`. Give each worker its own port, database and temporary folder.
 - Split a long suite over jobs that run side by side when its parts do not need each other: `vitest --shard=1/4`, `playwright test --shard=1/4`, or a matrix over folders. Every part must be in the matrix; compare the total number of tests with the run before the split.
 - Let independent jobs start together. Use `needs:` only where a job uses what another one made.
 - Set `fail-fast: false` on a matrix whose other results you need to see.

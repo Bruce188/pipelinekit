@@ -719,3 +719,88 @@ def test_a_picked_workflow_finding_is_remembered(sb):
     still_open = sb.scan_json()["guidance"]["previous"]["still_open"]
     states = {f["title"]: f["state"] for f in still_open}
     assert states["CI jobs without a time limit"] == "picked"
+
+
+@pytest.mark.parametrize(
+    "trigger, keys",
+    [
+        ("{push: {branches: [pull_request]}}", set()),
+        ("{pull_request: {types: [opened, synchronize]}}", {CANCEL}),
+        ("{pull_request: {types: [closed]}, push: {branches: [synchronize]}}", set()),
+        ("{push: {branches: [main]}, pull_request: {}}", {CANCEL}),
+    ],
+)
+def test_inline_events_use_only_the_pull_request_filter(sb, trigger, keys):
+    assert set(found(sb, f"on: {trigger}\n" + JOBS)) == keys
+
+
+@pytest.mark.parametrize(
+    "script, keys",
+    [
+        (
+            "|\n          cat <<EOF\n            EOF\n          npm ci\n          EOF",
+            set(),
+        ),
+        ('|\n          echo "start\n          # end"\n          npm ci', {CACHE}),
+        (">\n          echo ok\n\n          npm ci", {CACHE}),
+        (">\n          echo ok\n          # npm ci\n          npm ci", set()),
+        (
+            "|\n          cat <<EOF\n          EOF  \n          npm ci\n          EOF",
+            set(),
+        ),
+    ],
+)
+def test_block_commands_keep_yaml_whitespace(sb, script, keys):
+    assert set(found(sb, job(NODE.replace("npm ci", script)))) == keys
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "on: push\nname: CI\n",
+        "on: push\njobs:\n  test:\n",
+        "name:\tCI\non: pull_request\n" + JOBS,
+        "env: {A: &val x, B: *val}\non: pull_request\n" + JOBS,
+    ],
+)
+def test_unsupported_workflow_counts_as_unread(sb, text):
+    assert not found(sb, text)
+    assert sb.scan_json()["friction"]["workflows"]["unread"] == 1
+
+
+@pytest.mark.parametrize(
+    "runner", ["ubuntu-99.99", "windows-2099", "macos-77", "ubuntu-24.04-intel"]
+)
+def test_unknown_runner_versions_may_be_private(sb, runner):
+    assert not found(sb, job(NODE, runner))
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        NODE.replace("npm ci", "npm ci --dry-run"),
+        PYTHON.replace("pip install", "pip install --dry-run"),
+    ],
+)
+def test_dry_runs_do_not_install(sb, steps):
+    assert not found(sb, job(steps))
+
+
+@pytest.mark.parametrize("scope", ["workflow", "job", "step", "pwsh"])
+def test_script_comments_are_not_commands(sb, scope):
+    script = "|\n          /*\n          npm ci\n          */"
+    if scope == "pwsh":
+        script = "|\n          <#\n          npm ci\n          #>"
+    text = job(NODE.replace("npm ci", script))
+    if scope == "workflow":
+        text = "defaults:\n  run:\n    shell: node {0}\n" + text
+    elif scope == "job":
+        text += "    defaults:\n      run:\n        shell: node {0}\n"
+    else:
+        text += "        shell: " + ("pwsh" if scope == "pwsh" else "node {0}") + "\n"
+    assert not found(sb, text)
+
+
+def test_go_parallel_example_supplies_a_worker_count():
+    page = PAGE.read_text(encoding="utf-8")
+    assert "`go test -parallel 4 ./...`" in page
