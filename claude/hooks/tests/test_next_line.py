@@ -1041,7 +1041,7 @@ def test_a_push_scan_names_the_next_step(repo):
     assert repo.commit().returncode == 0
     sha = repo.git("rev-parse", "HEAD").stdout.strip()
     ends_with_next(
-        outgoing(repo, sha, STUB_EXIT="3"),
+        outgoing(repo, sha, STUB_EXIT="3", PYTHONSAFEPATH="1"),
         "pre-push.secret",
         "remove the secret from the outgoing commits, then push again.",
     )
