@@ -12,12 +12,12 @@ The workflow `.github/workflows/ci.yml` runs on GitHub's runners. Repository var
 |-----|---------------------------|----------|
 | `lint` (includes the install smoke test), `tests (installer, ubuntu)`, `tests (installer updates, ubuntu)`, `tests (docs-writer, ubuntu)`, `report` | `ubuntu-24.04` | `CI_RUNNER` |
 | `tests (ship and garden, ubuntu)`, `tests (self-check, ubuntu)`, `tests (judge loop, ubuntu)`, `tests (kit, ubuntu)`, `tests (hooks, ubuntu)` | `ubuntu-24.04` | `CI_RUNNER_LARGE` |
-| `tests (all, macos)` | `macos-latest` | `CI_RUNNER_MACOS` |
+| `tests (shell, ship and hooks, macos)`, `tests (kit and judge loop, macos)` | `macos-latest` | `CI_RUNNER_MACOS` |
 | `hooks-python39` | `ubuntu-24.04` | none: it needs an image that has Python 3.9 |
 
 The Linux jobs share one default image. In [run 52739834655](https://github.com/bruce188-labs/pipelinekit/actions/runs/52739834655), the Python 3.9 job got Ubuntu 24.04 a full 3m31s before the first runner with the other Ubuntu image became available. Each variable changes its own jobs only. A pull request from a fork runs on GitHub's runners whatever the variables say.
 
-On Linux the Python tests start one worker per core of the runner they get, so an 8 vCPU label runs 8 workers. The shell tests of a job run at the same time (`tests/side-by-side.sh`), so a new shell test belongs in a file of its own once a file takes much longer than the others. The official setup-python and cache actions cache pip downloads and the Playwright browser. The Python suite uses `tests/requirements-core.txt`. Only docs-writer installs the full `tests/requirements.txt`, so repeated self-checks do not launch a browser probe.
+On both systems the Python tests start one worker per core of the runner they get, so an 8 vCPU label runs 8 workers. The shell tests of a job run at the same time (`tests/side-by-side.sh`), so a new shell test belongs in a file of its own once a file takes much longer than the others. The official setup-python and cache actions cache pip downloads and the Playwright browser. The Python suite uses `tests/requirements-core.txt`. Only docs-writer installs the full `tests/requirements.txt`, so repeated self-checks do not launch a browser probe.
 
 Every job has a time limit (`timeout-minutes`). A job that hangs would otherwise hold its runner for six hours, and on a paid runner use up the free minutes.
 
@@ -25,7 +25,7 @@ Every job has a time limit (`timeout-minutes`). A job that hangs would otherwise
 
 For each system, count from the first job starting to the last job finishing, including waits for more runners. In [run 52718811296](https://github.com/bruce188-labs/pipelinekit/actions/runs/52718811296), Ubuntu took 6m40s. The last job started 1m41s late and ran for 4m59s. The two Mac jobs ran in succession and took 33m28s together.
 
-The targets are 6 minutes on Ubuntu and 25 on macOS. The Linux matrix lists the heavy jobs first, though GitHub controls start times. Installer updates and edge cases share a runner with the CI report test. The other installer tests run alongside the git hooks. On macOS one job runs the installer and git-hook scripts alongside the full Python suite, then runs docs-writer. Two Python workers per logical core let another test run while one waits for a child process. The slowest 40 test phases appear in the pytest output.
+The targets are 6 minutes on Ubuntu and 25 on macOS. The Linux matrix lists the heavy jobs first, though GitHub controls start times. Installer updates and edge cases share a runner with the CI report test. The other installer tests run alongside the git hooks. On macOS one job runs the two shell groups in sequence, then the ship, garden and hook Python tests, then docs-writer. The other job runs the self-check, remaining kit and judge loop tests. Neither job runs shell scripts alongside pytest. The slowest 40 test phases appear in the pytest output.
 
 ## Labels that fit
 

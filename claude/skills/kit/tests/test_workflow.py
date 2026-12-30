@@ -191,7 +191,7 @@ HERE = "o/r"
 SET = {"CI_RUNNER": "small", "CI_RUNNER_LARGE": "large", "CI_RUNNER_MACOS": "mac"}
 ON_GITHUB = {
     "lint": ["ubuntu-24.04"],
-    "tests": ["ubuntu-24.04"] * 8 + ["macos-latest"],
+    "tests": ["ubuntu-24.04"] * 8 + ["macos-latest"] * 2,
     "hooks-python39": ["ubuntu-24.04"],  # no variable: it needs this image
     "report": ["ubuntu-24.04"],
 }
@@ -222,7 +222,7 @@ def test_the_variables_pick_the_runners_and_github_is_the_fallback(github):
     assert runners(github) == ON_GITHUB
     assert runners(github, **SET) == {
         "lint": ["small"],
-        "tests": ["large"] * 5 + ["small"] * 3 + ["mac"],
+        "tests": ["large"] * 5 + ["small"] * 3 + ["mac"] * 2,
         "hooks-python39": ["ubuntu-24.04"],
         "report": ["small"],
     }
@@ -251,31 +251,39 @@ def test_each_suite_runs_once_on_linux_and_once_on_macos():
         ("installer updates, ubuntu", ["updates"]),
         ("installer, ubuntu", ["installer"]),
         ("docs-writer, ubuntu", ["docs-writer"]),
-        ("all, macos", ["all", "docs-writer"]),
+        (
+            "shell, ship and hooks, macos",
+            ["updates", "installer", "ship", "hooks", "docs-writer"],
+        ),
+        ("kit and judge loop, macos", ["self-check", "kit", "judge"]),
     ]
-    steps = re.findall(r"^        if: matrix\.([\w-]+) && !cancelled\(\)$", text, re.M)
-    assert steps.count("docs-writer") == 4  # packages, cache, browser and tests
-    assert sorted([step for step in steps if step != "docs-writer"]) == sorted(
-        ["ship", "self-check", "judge", "kit", "hooks", "installer", "updates", "all"]
+    # Each selected suite has exactly one foreground test step.
+    steps = re.findall(
+        r"^        if: matrix\.([\w-]+) && !cancelled\(\)\n"
+        r"        run: (?:python -m pytest -q|bash tests/side-by-side.sh) (.*)$",
+        text,
+        re.M,
     )
-    side = "bash tests/side-by-side.sh"
-    installer = f"{side} claude/hooks/tests/test_*.sh tests/test_*.sh"
-    # Compare each Linux script with the Mac globs, including future files.
-    linux = re.findall(r"^        run: bash tests/side-by-side.sh (.*)$", text, re.M)
-
-    def scripts(patterns):
-        return Counter(
-            path for pattern in patterns.split() for path in REPO.glob(pattern)
+    rows = list(matrix_rows(text))
+    assert Counter(key for key, _ in steps) == Counter(
+        {key for _, suites in rows for key in suites}
+    )
+    expected = Counter(
+        file
+        for folder in ("claude/hooks/tests", "tests", "claude/skills/docs-writer/tests")
+        for file in (REPO / folder).glob("test_*.sh")
+    )
+    for system in ("ubuntu", "macos"):
+        scripts = Counter(
+            file
+            for name, suites in rows
+            if name.endswith(f", {system}")
+            for key, args in steps
+            if key in suites and key in ("installer", "updates", "docs-writer")
+            for pattern in args.split()
+            for file in REPO.glob(pattern)
         )
-
-    assert sum(map(scripts, linux), Counter()) == scripts(
-        "claude/hooks/tests/test_*.sh tests/test_*.sh "
-        "claude/skills/docs-writer/tests/test_*.sh"
-    )
-    assert text.count(installer) == 1
-    assert installer + " &" in text
-    assert 'wait "$shell_pid" || rc=1' in text
-    assert f"{side} claude/skills/docs-writer/tests/test_*.sh" in text
+        assert scripts == expected, system
     assert "Self-check reports a removed hook" in jobs()["lint"]
 
 
@@ -309,10 +317,8 @@ def test_each_kit_and_judge_loop_file_runs_once_per_system():
             re.M,
         )
     )
-    mac = text.split("if: matrix.all && !cancelled()", 1)[1]
-    commands["all"] = re.search(r"python -m pytest -q (.*) \|\| rc=1", mac).group(1)
     pattern = "claude/skills/kit/tests/test_check*.py"
-    assert set(commands) == {"ship", "self-check", "judge", "hooks", "kit", "all"}
+    assert set(commands) == {"ship", "self-check", "judge", "hooks", "kit"}
     assert commands["self-check"].startswith(pattern + " ")
     assert f"--ignore-glob={pattern}" in shlex.split(commands["kit"])
     expected = {
@@ -407,28 +413,17 @@ def test_report_runs_only_for_failed_or_cancelled_scheduled_jobs(github):
 
 
 def test_a_run_takes_two_macos_jobs_at_most():
-    assert str(ON_GITHUB).count("macos-latest") == 1
     text = jobs()["tests"]
-    assert text.index("if: matrix.all && !cancelled()") < text.index(
+    assert runners(pull_request())["tests"].count("macos-latest") == 2
+    assert "PYTEST_XDIST_AUTO_NUM_WORKERS" not in text
+    assert "uses: actions/cache@" in text
+    assert "xcrun --find git" in text and "$GITHUB_PATH" in text
+    assert text.rindex("python -m pytest") < text.index(
         "pip install --user -r tests/requirements.txt"
     )
-    assert "uses: actions/cache@" in text
-    # Run the actual shell block with stand-ins for a three-core Mac and
-    # both suites. Neither failure may be lost, even under Actions' bash -e.
-    step = text.split("if: matrix.all && !cancelled()\n        run: |\n")[1]
-    step = step.split("\n      - name:", 1)[0]
-    for shell, python in product((0, 1), repeat=2):
-        stubs = f"""
-        git() {{ :; }}
-        sysctl() {{ echo 3; }}
-        bash() {{ echo shell; return {shell}; }}
-        python() {{ echo "python $PYTEST_XDIST_AUTO_NUM_WORKERS"; return {python}; }}
-        """
-        done = subprocess.run(
-            ["bash", "-e", "-c", stubs + step], text=True, capture_output=True
-        )
-        assert sorted(done.stdout.splitlines()) == ["python 6", "shell"], done
-        assert done.returncode == (shell or python), done
+    for line in text.splitlines():
+        if "bash tests/side-by-side.sh" in line or "python -m pytest" in line:
+            assert line.startswith("        run: ") and "&" not in line
 
 
 def test_the_python_tests_start_one_worker_per_core():

@@ -63,9 +63,19 @@ jobs:
           - name: docs-writer, ubuntu
             docs-writer: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
-          - name: all, macos
-            all: true
+          # Both Macs use one pytest worker per core. The first finishes
+          # its shell suites before starting pytest, then runs docs-writer.
+          - name: shell, ship and hooks, macos
+            updates: true
+            installer: true
+            ship: true
+            hooks: true
             docs-writer: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_MACOS || 'macos-latest' }}
+          - name: kit and judge loop, macos
+            self-check: true
+            kit: true
+            judge: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_MACOS || 'macos-latest' }}
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 30
@@ -75,16 +85,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          fetch-depth: ${{ (matrix.installer || matrix.updates || matrix.all) && '0' || '1' }}  # the installer tests seed old kit files from history
+          fetch-depth: ${{ (matrix.installer || matrix.updates) && '0' || '1' }}  # the installer tests seed old kit files from history
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.11'
           # The installer tests need no packages, and an empty cache is an error.
-          cache: ${{ !matrix.installer && !matrix.updates && 'pip' || '' }}
+          cache: ${{ (matrix.docs-writer || (!matrix.installer && !matrix.updates)) && 'pip' || '' }}
           cache-dependency-path: 'tests/requirements*.txt'
       - name: Install the tests' packages
-        if: matrix.all || (!matrix.docs-writer && !matrix.installer && !matrix.updates)
+        if: matrix.ship || matrix.hooks || matrix.kit || matrix.self-check || matrix.judge
         run: python -m pip install --user -r tests/requirements-core.txt
       - name: Install gitleaks
         # Pinned, and checked against the release's own checksums: without it
@@ -102,49 +112,20 @@ jobs:
           echo "$sum  gitleaks.tar.gz" | shasum -a 256 -c -
           mkdir -p gitleaks-bin && tar -xzf gitleaks.tar.gz -C gitleaks-bin gitleaks
           echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
-      # One Mac can be the entire available pool. Overlap the shell scripts
-      # with pytest, and give each core a second test while the first waits
-      # for child processes. Collect both statuses even if one suite fails.
-      - name: Run shell and Python tests on macOS
-        if: matrix.all && !cancelled()
+      - name: Resolve the macOS git executable once for all test steps
+        if: runner.os == 'macOS'
         run: |
           if [ "$(command -v git)" = /usr/bin/git ]; then
-            # Resolve Apple's developer tool shim once for the many git calls.
             mkdir -p "$RUNNER_TEMP/git-bin"
             ln -s "$(xcrun --find git)" "$RUNNER_TEMP/git-bin/git"
-            export PATH="$RUNNER_TEMP/git-bin:$PATH"
+            echo "$RUNNER_TEMP/git-bin" >> "$GITHUB_PATH"
           fi
-          export PYTEST_XDIST_AUTO_NUM_WORKERS=$((2 * $(sysctl -n hw.logicalcpu)))
-          bash tests/side-by-side.sh claude/hooks/tests/test_*.sh tests/test_*.sh &
-          shell_pid=$!
-          rc=0
-          python -m pytest -q claude/skills/judge-loop/tests claude/skills/kit/tests claude/skills/ship/tests claude/hooks/tests claude/skills/garden/tests --numprocesses=logical --dist=worksteal --durations=40 || rc=1
-          wait "$shell_pid" || rc=1
-          exit "$rc"
       - name: Run installer edge cases, updates and CI reporting
         if: matrix.updates && !cancelled()
         run: bash tests/side-by-side.sh tests/test_install_edges.sh tests/test_install_updates.sh tests/test_ci_report.sh
       - name: Run git-hook and installer tests
         if: matrix.installer && !cancelled()
         run: bash tests/side-by-side.sh claude/hooks/tests/test_*.sh tests/test_install.sh tests/test_install_homes.sh tests/test_install_serena.sh
-      # A full self-check launches a browser probe whenever Playwright is
-      # installed. Only docs-writer needs it, so install it last on the Mac.
-      - name: Install docs-writer packages
-        if: matrix.docs-writer && !cancelled()
-        run: python -m pip install --user -r tests/requirements.txt
-      - name: Cache the docs-writer browser
-        if: matrix.docs-writer && !cancelled()
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: ${{ runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
-          key: playwright-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/requirements.txt') }}
-      - name: Install the docs-writer tests' browser
-        if: matrix.docs-writer && !cancelled()
-        # test_interactive.py runs it without a window; it prints SKIP without one.
-        run: python -m playwright install --with-deps --only-shell chromium
-      - name: Run docs-writer tests
-        if: matrix.docs-writer && !cancelled()
-        run: bash tests/side-by-side.sh claude/skills/docs-writer/tests/test_*.sh
       # One worker per core of the runner, whatever its size.
       - name: Run ship and garden tests
         if: matrix.ship && !cancelled()
@@ -162,6 +143,32 @@ jobs:
       - name: Run remaining kit tests
         if: matrix.kit && !cancelled()
         run: python -m pytest -q claude/skills/kit/tests --ignore-glob='claude/skills/kit/tests/test_check*.py' --numprocesses=logical --dist=worksteal --durations=40
+      # A full self-check launches a browser probe whenever Playwright is
+      # installed. Only docs-writer needs it, so install it last on the Mac.
+      - name: Install docs-writer packages
+        if: matrix.docs-writer && !cancelled()
+        run: python -m pip install --user -r tests/requirements.txt
+      - name: Render the CI runner guide
+        if: matrix.docs-writer && runner.os == 'Linux'
+        run: |
+          python3 claude/skills/docs-writer/render.py
+          git diff --stat -- documentation
+          echo BEGIN_GUIDE
+          base64 documentation/ci-runners.html
+          echo END_GUIDE
+      - name: Cache the docs-writer browser
+        if: matrix.docs-writer && !cancelled()
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/requirements.txt') }}
+      - name: Install the docs-writer tests' browser
+        if: matrix.docs-writer && !cancelled()
+        # test_interactive.py runs it without a window; it prints SKIP without one.
+        run: python -m playwright install --with-deps --only-shell chromium
+      - name: Run docs-writer tests
+        if: matrix.docs-writer && !cancelled()
+        run: bash tests/side-by-side.sh claude/skills/docs-writer/tests/test_*.sh
 
   hooks-python39:
     name: hooks-python39

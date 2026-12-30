@@ -227,17 +227,10 @@ def test_a_lock_it_cannot_trust_or_open_is_skipped(tmp_path, make):
 def test_the_suite_is_the_folders_ci_runs():
     ci = (REPO / ".github" / "workflows" / "ci.yml").read_text()
     runs = [
-        [
-            a
-            for a in ln.split("-m pytest -q", 1)[1].partition(" ||")[0].split()
-            if not a.startswith("-")
-        ]
+        [a for a in ln.split("-m pytest -q", 1)[1].split() if not a.startswith("-")]
         for ln in ci.splitlines()
         if "-m pytest -q" in ln
     ]
-    # The Mac runs the full suite in one invocation.
-    assert sum(sorted(run) == sorted(SUITE) for run in runs) == 1
-    runs = [run for run in runs if sorted(run) != sorted(SUITE)]
     # The hooks run once more, alone, on Python 3.9.
     runs.remove(["claude/hooks/tests"])
     # Some kit files have a job of their own, and the run of their folder leaves
