@@ -38,6 +38,8 @@ from ship_source import (
     WORD_BOUNDARY,
     adjacent_homes,
     decorator,
+    safe_regex,
+    source_mask,
 )
 from ship_withheld import field_name, fields, withheld
 
@@ -117,7 +119,6 @@ HYPHEN = re.compile(f"[{''.join(map(chr, HYPHENS))}]")
 
 PART = r"[^\\/\s\"'`<>|:*?,;()\[\]{}]+"
 REST = rf"(?:[\\/]+{PART})*"
-HOME_LEFT = re.compile(r"[\\/](?:home|users)[\\/]+[^\\/\s]", re.I)
 # A mark of a diff, a comment or a script right before a path that starts a line.
 MARKED = re.compile(
     rf"^(?=\S){LEAD}(?:(?<=[+\-<>#*|!])(?<!\*\*)(?=[\\/])|(?=[A-Za-z]:[\\/]))", re.M
@@ -900,8 +901,10 @@ class Hider:
                 for i in range(1, len(BREAK.findall(strict)) + 2)
             )
             return withheld(strict)
-        if SOURCE.search(text):
-            strict = self.restore(strict, bad, *self.mask(text, names, True))
+        # Restoring a method can make a home on the next line look like a route.
+        if SOURCE.search(text) and not (bad and self.check(strict)[0]):
+            loose = source_mask(self, text, strict, names, SOURCE)
+            strict = self.restore(strict, bad, *loose)
         self.withheld.extend((field, i + 1, bad[i]) for i in sorted(bad))
         return strict
 
@@ -924,7 +927,7 @@ class Hider:
                 safe = (
                     i not in omitted
                     and WORD_BOUNDARY.search(line)
-                    and not HOME_LEFT.search(line)
+                    and safe_regex(line, seen_line(line, LINE_LEAD), self.scan)
                 )
             else:
                 plain = FILE_URL.sub("", line)
