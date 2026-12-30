@@ -74,8 +74,12 @@ def git(cwd: Path, *args: str, env: dict | None = None) -> subprocess.CompletedP
 
 # ---------------------------------------------------------------- bash-guard
 
+# The guard shortens the user's own home folder to `~`.
+SHIP_PY = re.sub(
+    rf"^{re.escape(os.path.expanduser('~'))}/", "~/", f"{KIT}/skills/ship/ship.py"
+)
 SHIP = (
-    f"run `python3 {KIT}/skills/ship/ship.py merge <pr>`: it checks the "
+    f"run `python3 {SHIP_PY} merge <pr>`: it checks the "
     "gates and CI, then merges. Release pull requests stay with the owner: "
     "leave those to the user."
 )
