@@ -244,15 +244,20 @@ def build_change(old, ctx, head, base, base_ref):
     if old["base"] != base:
         was = show_branch(old["base"])
         return f"it was judged against {was}, this loop goes to {show_branch(base)}"
+
+    def is_ancestor_of(ref):
+        proc = ctx.git.run("merge-base", "--is-ancestor", commit, ref, ok=(0, 1))
+        return proc.returncode == 0
+
     judged = f"the judged commit {short(commit)}"
-    if commit != head and not ctx.is_ancestor(commit, head):
-        return f"{judged} is no longer on this branch (rebased or amended)"
-    if ctx.is_ancestor(commit, base_ref):
-        return f"{judged} is already on {show_branch(base)}"
-    if commit == head:
-        return ""
-    since = (f"{commit}..HEAD", f"^{base_ref}")
     try:
+        if commit != head and not is_ancestor_of(head):
+            return f"{judged} is no longer on this branch (rebased or amended)"
+        if is_ancestor_of(base_ref):
+            return f"{judged} is already on {show_branch(base)}"
+        if commit == head:
+            return ""
+        since = (f"{commit}..HEAD", f"^{base_ref}")
         commits = int(ctx.git.out("rev-list", "--count", "--no-merges", *since))
         if commits:
             return f"{count(commits, 'new commit')} since {judged}"
@@ -283,11 +288,14 @@ def plan_change(loop, n):
     """A change beyond issue marks, only when both plans can be read."""
     from loop_issues import marks_only
 
+    def nonblank(data):
+        return "\n".join(line for line in data.decode().split("\n") if line.strip())
+
     folder = loop.path()
     try:
         live = read_plain(folder / "plan.md", MAX_TEXT_FILE)
         judged = read_plain(folder / f"plan.r{n}.md", MAX_TEXT_FILE)
-        if live and judged and not marks_only(judged.decode(), live.decode()):
+        if live and judged and not marks_only(nonblank(judged), nonblank(live)):
             return "plan.md changed since that result"
     except (OSError, UnicodeDecodeError):
         return ""

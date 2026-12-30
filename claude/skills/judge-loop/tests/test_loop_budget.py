@@ -442,15 +442,28 @@ def test_only_the_loops_base_is_excluded_from_new_commits(sb, base, code):
         assert "Re-judge: 1 new commit since the judged commit" in run.out
 
 
-@pytest.mark.parametrize("command", ["rev-list", "log"])
-def test_unreadable_commits_since_the_judged_one_still_ask(sb, monkeypatch, command):
+@pytest.mark.parametrize(
+    "command, own_commit",
+    [("rev-list", False), ("log", False), ("merge-base", False), ("merge-base", True)],
+)
+def test_unreadable_commits_since_the_judged_one_still_ask(
+    sb, monkeypatch, command, own_commit
+):
     sb.start_build()
     assert sb.judge({"general": 10}).code == 0
-    sb.on_base("base.txt", "more\n")
-    sb.git("merge", "-q", "--no-edit", "main")
+    if own_commit:
+        sb.change(lines=4)
+        target = sb.state()["base_ref"]
+    else:
+        sb.on_base("base.txt", "more\n")
+        sb.git("merge", "-q", "--no-edit", "main")
+        target = sb.head()
     real = loop.Git.run
 
     def fail(self, *args, **kwargs):
+        if args[:2] == (command, "--is-ancestor") and args[-1] == target:
+            # Let git exit 128 so the caller's accepted exit codes matter.
+            return real(self, *args[:-1], "missing-ref", **kwargs)
         if args[0] == command and ("--no-merges" in args or "--remerge-diff" in args):
             raise loop.GitFailed(command, 128, "bad option")
         return real(self, *args, **kwargs)
@@ -459,6 +472,7 @@ def test_unreadable_commits_since_the_judged_one_still_ask(sb, monkeypatch, comm
     run = sb.run("start", "build")
     assert run.code == 3, run
     assert "(the commits since could not be read)" in run.last
+    assert "Re-judge:" not in run.out
 
 
 def amend(sb):
@@ -556,23 +570,55 @@ def test_an_amendment_does_not_replace_an_open_loop(sb):
 def test_a_changed_plan_starts_again(sb):
     sb.start_plan()
     assert sb.judge({"general": 10}, "plan", "p1").code == 0
-    (sb.loopdir("plan", "p1") / "plan.md").write_text("step two\n")
+    folder = sb.loopdir("plan", "p1")
+    judged = (folder / "plan.r1.md").read_bytes()
+    state = (folder / "state.json").read_bytes()
+    changed = "# Plan\r\n\r\nétape deux\r\n".encode()
+    (folder / "plan.md").write_bytes(changed)
     run = sb.run("start", "plan", "--name", "p1")
     assert run.code == 0, run
     why = "plan.md changed since that result"
     assert f"Re-judge: {why}; the earlier result: done " in run.out
+    assert "plan.md copied from docs/loops/p1/plan.1/" in run.lines
+    assert run.last == (
+        "Started: plan loop p1, 1 judge, at most 4 rounds. "
+        "Next: write criteria.md, then loop.py brief."
+    )
+    old = sb.loopdir("plan.1", "p1")
+    assert (old / "plan.md").read_bytes() == changed
+    assert (old / "plan.r1.md").read_bytes() == judged
+    assert (old / "state.json").read_bytes() == state
+    assert (folder / "plan.md").read_bytes() == changed
+    sb.criteria("plan", "p1")
+    assert sb.run("brief").code == 0
+    assert (folder / "plan.r1.md").read_bytes() == changed
+
+
+def test_an_explicit_rejudge_does_not_copy_a_changed_plan(sb):
+    sb.start_plan()
+    assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    plan = sb.loopdir("plan", "p1") / "plan.md"
+    plan.write_text("step two\n")
+    run = sb.run("start", "plan", "--name", "p1", "--rejudge", "whether to build")
+    assert run.code == 0, run
+    assert not plan.exists()
+    assert "plan.md copied from" not in run.out
+    assert "have kit-planner write plan.md" in run.last
 
 
 @pytest.mark.parametrize(
-    "change", ["none", "mark", "missing", "empty", "no copy", "link", "too large"]
+    "change",
+    ["none", "mark", "blanks", "missing", "empty", "no copy", "link", "too large"],
 )
 def test_a_plan_without_a_known_change_still_asks(sb, change):
-    sb.start_plan(plan="step one\n")
+    sb.start_plan(plan="step one\nstep two\n")
     assert sb.judge({"general": 10}, "plan", "p1").code == 0
     folder = sb.loopdir("plan", "p1")
     live = folder / "plan.md"
     if change == "mark":
-        live.write_text("step one (#12)\n")
+        live.write_text("step one (#12)\nstep two\n")
+    elif change == "blanks":
+        live.write_text("\nstep one\n   \nstep two\n\n")
     elif change == "missing":
         live.unlink()
     elif change == "empty":

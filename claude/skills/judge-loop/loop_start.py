@@ -1024,6 +1024,15 @@ def cmd_start(args):
     nbytes, assumed = input_size(ctx, kind, base_sha, plan)
     fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, full_final)
     rounds, budget = budget, fit["cap"]
+    changed_plan = None
+    if kind == "plan" and rejudge and args.rejudge is None:
+        changed_plan = read_plain(loop.path("plan.md"), MAX_TEXT_FILE)
+        if not changed_plan:
+            raise Exit(
+                2,
+                f"Refused: cannot copy {loop.rel}/plan.md. Next: check the file "
+                "and run the same command again.",
+            )
     moved = move_aside(loop) if old else ""
     scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
     loop.st = new_state(
@@ -1061,6 +1070,8 @@ def cmd_start(args):
             if plan[4]:
                 loop.write("plan-settled.md", plan[4])
                 loop.write("settled.md", plan[4])
+        elif changed_plan:
+            loop.write("plan.md", changed_plan)
         loop.save()
     except OSError:
         loop.put_back()
@@ -1070,6 +1081,8 @@ def cmd_start(args):
     say(f"Repository: {clean(ctx.root)}")
     if moved:
         say(f"Earlier loop moved to {show_path(moved)}")
+    if changed_plan:
+        say(f"plan.md copied from {show_path(moved)}/")
     if rejudge:
         say(f"Re-judge: {rejudge}; the earlier result: {earlier}")
     say(f"Loop: {kind} {name} in {loop.rel}/")
@@ -1161,7 +1174,7 @@ def cmd_start(args):
         )
         raise Exit(0, f"{head} Next: loop.py brief.")
     say(f"Criteria: write the acceptance criteria to {loop.rel}/criteria.md")
-    if kind == "plan":
+    if kind == "plan" and not changed_plan:
         raise Exit(
             0,
             f"{head} Next: write criteria.md, have "
