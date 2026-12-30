@@ -22,7 +22,7 @@ from check_fixtures import (
     snapshot,
 )
 
-KIT_HOOK_ENTRIES = 4
+KIT_HOOK_ENTRIES = 6
 
 # ---------------------------------------------------------------- healthy
 
