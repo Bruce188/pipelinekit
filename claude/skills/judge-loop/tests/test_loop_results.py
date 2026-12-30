@@ -19,7 +19,11 @@ from loop_fixtures import (
     nine,
     result,
     with_labels,
+    without_about,
 )
+
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
 
 # Messages ---------------------------------------------------------------------
 
@@ -668,7 +672,7 @@ def test_results_through_save_and_round(sb):
         run = sb.save("general", data)
         assert run.code == 0, (name, run)
         assert run.last.startswith("Saved: general scored "), name
-    big = padded(VALID, loop.MAX_RESULT + 1)
+    big = padded(without_about(VALID), loop.MAX_RESULT + 1)
     answer = sb.answer("general", big)
     run = sb.run("save", "general")
     assert run.code == 2
@@ -712,7 +716,7 @@ def test_save_stores_the_answer_byte_for_byte(sb):
     assert sb.stored("general").read_bytes() == first
     second = obj(overall=8)
     assert sb.save("general", second).code == 0
-    assert sb.stored("general").read_bytes() == second
+    assert sb.stored("general").read_bytes() == without_about(second)
     run = sb.save("tests", VALID)
     assert run.code == 2
     assert (
@@ -853,8 +857,8 @@ def test_two_saves_at_the_same_time(sb):
     for proc in procs:
         out, err = proc.communicate(timeout=60)
         assert proc.returncode == 0, (out, err)
-    assert sb.stored("general").read_bytes() == result(10)
-    assert sb.stored("tests").read_bytes() == result(9)
+    assert sb.stored("general").read_bytes() == without_about(result(10))
+    assert sb.stored("tests").read_bytes() == without_about(result(9))
     assert (sb.loopdir() / "state.json").read_bytes() == state
 
 
@@ -920,7 +924,7 @@ def test_brief_again_without_a_change_keeps_the_results(sb):
     run = sb.run("brief")
     assert run.code == 0
     assert not any(line.startswith("The work changed") for line in run.lines)
-    assert sb.stored("general").read_bytes() == result(9)
+    assert sb.stored("general").read_bytes() == without_about(result(9))
     assert sb.run("round").code == 1
 
 

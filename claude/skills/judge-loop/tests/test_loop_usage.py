@@ -11,6 +11,9 @@ from loop_fixtures import ends, loop, scored
 from test_loop_stack import ROLE, ROOT, nine_on, start_stack, tens
 from test_loop_sweep import MARK, start_swept
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 SKILL = Path(__file__).resolve().parent.parent / "SKILL.md"
 USAGE = ("--usage-left", "--usage-reset")
 RESET = "2099-01-01 18:00 UTC"

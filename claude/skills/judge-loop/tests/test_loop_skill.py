@@ -155,27 +155,17 @@ ROWS = {
     "a plan ends in `ask`": [
         (
             "settle <role> <id> --note <summary> --done`",
-            "(`--user-ok` for a blocking item",
             "resume --note <summary>`",
             "(with `--rounds N` when no round is left)",
         ),
-        ("accept --note <summary>`",),
+        ("accept --note <summary> --user-ok`",),
         ("resume --note <summary> --rounds N`",),
         ("abandon --note <summary>`",),
     ],
-    "`blocked`": [
-        (
-            "settle <role> <id> --note <summary> --done --user-ok`",
-            "resume --note <summary> --rounds N`",
-        ),
-        ("accept --note <summary>`",),
-        ("resume --note <summary> --rounds N`",),
-        ("abandon --note <summary>`",),
-    ],
+    "`blocked`": [],  # its options are in references/last-round.md
     "a build is `stalled`": [
         (
             "settle <role> <id> --note <summary> --done`",
-            "(`--user-ok` for a blocking item",
             "diagnosed --note <summary>`",
         ),
         ("accept --note <summary>`",),
@@ -203,10 +193,7 @@ ROWS = {
         ("start build`",),
     ],
     "a settled item is raised again": [
-        (
-            "settle <role> <id> --note <summary> --done`",
-            "(`--user-ok` for a blocking item)",
-        ),
+        ("settle <role> <id> --note <summary> --done`",),
         (),
     ],
     "a loop is `spent`": [
@@ -214,7 +201,7 @@ ROWS = {
             "resume --tokens N --note <summary>`",
             "the same `start` command with `--tokens N`",
         ),
-        ("accept --note <summary>`",),
+        ("accept --note <summary> --user-ok`",),
         ("abandon --note <summary>`",),
     ],
     "a re-judge": [
@@ -273,6 +260,7 @@ def test_each_option_names_its_commands(start):
 def test_asking_the_user_says_how_to_ask():
     text = flat(section(skill(), "Asking the user"))
     for words in (
+        "`settle` and `accept` then need `--user-ok`, the user's own yes",
         'marks it "(Recommended)"',
         "The user may end a loop early at any time",
     ):
@@ -825,6 +813,28 @@ def test_the_texts_name_the_default_rounds(rel, phrases):
         assert old not in text, old
 
 
+OPTIONS = {
+    "Go on": "resume --note <summary>",
+    "Decide": "settle <role> <id> --note <summary> --done --user-ok",
+    "Take the work": "accept --note <summary> --user-ok",
+    "More rounds": "resume --note <summary> --rounds N",
+    "End it": "abandon --note <summary>",
+}
+
+
+def test_last_round_md_holds_the_options_of_a_blocked_loop():
+    text = (SKILL.parent / "references" / "last-round.md").read_text(encoding="utf-8")
+    assert "~/.claude/skills" not in text  # only the SKILL.md files are rewritten
+    options = re.findall(r"^\d\. \*\*(.+?)\*\*(.*)$", text, re.M)
+    assert [name.rstrip(":") for name, _ in options] == list(OPTIONS)
+    for (name, line), command in zip(options, OPTIONS.values(), strict=True):
+        assert f"`loop.py {command}`" in line, name
+        assert "Upside: " in line and "Downside: " in line, name
+    assert "(only after an early stop, with rounds left)" in options[0][1]
+    (row,) = [x for x in skill().splitlines() if x.startswith("| `blocked`")]
+    assert "references/last-round.md" in row
+
+
 def test_the_rule_stands_after_design():
     heads = re.findall(r"^## (.+)$", repo_text("claude/CLAUDE.md.template"), re.M)
     i = heads.index("Plan, build, judge")
@@ -1078,8 +1088,8 @@ def test_another_home_is_absolute_and_stays_set(rel):
 def test_the_skills_page_says_how_a_loop_ends(rel):
     text = plain(rel)
     for words in (
-        "What is left after the last round becomes follow-up issues",
-        "Claude stops and asks you, with options",
+        "a serious item left after the last round waits for the user",
+        "Claude asks you, with options",
         "You can say at any time to take the work as it is or to end the loop.",
     ):
         assert words in text, words
@@ -1276,6 +1286,80 @@ def test_the_handoff_file_and_the_compacted_session_rule_are_stated():
     assert "Do not start a new job in a session that has already compacted" in tokens
     last = [line for line in skill().splitlines() if line.startswith("13. ")][0]
     assert "`docs/loops/handoff-<name>.md`" in last
+
+
+def test_the_strongest_judge_shares_the_extra_round():
+    text = repo_text("docs-source/skills.md")
+    (tier,) = [line for line in text.splitlines() if line.startswith("- **T3,")]
+    assert "First called in the last round, it adds the one extra round" in tier
+    assert "already used, the loop waits for you" in tier
+    assert "`claude/skills/judge-loop/references/last-round.md`" in text
+
+
+def test_the_skills_page_explains_labels_before_the_stop_rules():
+    text = repo_text("docs-source/skills.md")
+    assert text.index("`should`") < text.index("`two-dry`")
+    assert "`growth` always waits for you" in text
+    assert (
+        "`docs-only` waits for you with a blocker, a should or a serious item open"
+        in text
+    )
+
+
+@pytest.mark.parametrize("rel", ["README.md", "docs-source/skills.md"])
+def test_the_full_final_switch_names_the_minimum_and_cost(rel):
+    (row,) = [
+        x for x in repo_text(rel).splitlines() if x.startswith("| `Final round: full`")
+    ]
+    assert "needs at least 3 rounds and counts as one of them" in row
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "README.md",
+        "claude/CLAUDE.md.template",
+        "claude/skills/judge-loop/references/follow-ups.md",
+        "docs-source/skills.md",
+    ],
+)
+def test_owner_kinds_add_to_the_items_that_always_wait(rel):
+    text = plain(rel)
+    assert (
+        "Blocking, correctness, security and money items always wait after the "
+        "last round." in text
+    )
+    assert "Owner decides: design" in text
+
+
+@pytest.mark.parametrize("start", ["a build is `stalled`"])
+def test_taking_the_work_names_the_required_yes(start):
+    (row,) = [r for r in asking_rows() if r.startswith(f"| {start}")]
+    assert (
+        "with `--user-ok` while a blocking, correctness, security or money item is open"
+        in options_of(row)[1]
+    )
+
+
+@pytest.mark.parametrize(
+    "rel", ["docs-source/upgrading.md", "documentation/upgrading.html"]
+)
+def test_going_back_requires_a_finished_or_accepted_loop(rel):
+    text = plain(rel)
+    assert "Judge to 10: runs until every judge gives 10" in text
+    assert "merge only pull requests whose loops finished or were accepted" in text
+    assert "judge abandoned work again under the older kit" in text
+
+
+def test_correctness_includes_data_loss_and_concurrency():
+    words = "it does something wrong, data loss and concurrency included"
+    assert words in loop.ABOUT_RULE
+    for rel in (
+        "claude/agents/kit-judge.md",
+        "claude/agents/kit-strong-judge.md",
+        "claude/skills/judge-loop/references/stopping.md",
+    ):
+        assert words in plain(rel)
 
 
 def test_the_stack_merge_up_command_runs_without_a_prompt():

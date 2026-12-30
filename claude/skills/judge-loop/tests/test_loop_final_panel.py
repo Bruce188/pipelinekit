@@ -8,15 +8,15 @@ from __future__ import annotations
 import json
 
 import pytest
-from loop_fixtures import brief_of, loop, result, scored
+from loop_fixtures import ONE_MORE_TAIL, brief_of, loop, result, scored
+
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
 
 COMBINED = list(loop.COMBINED)
 FULL = ", ".join(loop.FULL_PANEL)
 PAIRS = ", ".join(COMBINED)
 FINAL_FULL = "Final round: full\n"
-COST_TAIL = (
-    "; a combined final round may follow when a 10 rests on earlier work: at most "
-)
 ON_MAIN = "(CLAUDE.md:1 on main)"
 
 
@@ -194,6 +194,7 @@ def test_a_plan_loop_reads_in_full_in_its_combined_final_round(sb):
 # Final round: full ------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("both")
 def test_a_final_round_full_line_brings_back_the_six_roles(sb):
     sb.on_base("CLAUDE.md", FINAL_FULL)
     run = sb.start_build("--panel", "full")
@@ -201,8 +202,8 @@ def test_a_final_round_full_line_brings_back_the_six_roles(sb):
     assert sb.state()["full_final"] is True
     assert (
         "Expected cost: 6 judge runs in round 1 and in the final round, 3 in each "
-        "round between; at most 4 rounds and one final round after them, one fix "
-        "pass between rounds" in run.lines
+        "round between; at most 4 rounds, one fix pass between "
+        f"rounds{ONE_MORE_TAIL}" in run.lines
     ), run
     assert (
         f"Panel by round: round 1 and the final round full ({FULL}); the rounds "
@@ -225,6 +226,23 @@ def test_a_final_round_full_line_brings_back_the_six_roles(sb):
     assert card[2].startswith("r3 (full panel, final): "), card
 
 
+@pytest.mark.usefixtures("both")
+def test_codex_reads_in_the_full_final_round(sb):
+    sb.on_base("CLAUDE.md", f"{FINAL_FULL}Second family: codex\n")
+    sb.fake_codex()
+    sb.start_build("--panel", "full")
+    assert sb.judge({**full(), "codex": scored(9)}).code == 1
+    sb.change("app.py", 5, tag="r2")
+    assert sb.judge({**combined(9), "codex": scored(9)}).code == 1
+    sb.change("app.py", 6, tag="r3")
+    rows(sb, 2, "I1")
+    run = sb.judge({**combined(10), "codex": result(10)})
+    assert run.last.startswith("Final round: "), run
+    run = sb.judge({**full(10), "codex": result(10)})
+    assert (run.code, sb.state()["outcome"]) == (0, "done"), run
+    assert sb.state()["rounds"][-1]["panel"] == "full"
+
+
 def test_a_final_round_combined_line_wins_over_judge_rules_off(sb):
     sb.on_base("CLAUDE.md", "Final round: combined\nJudge rules off: all\n")
     run = sb.start_build("--panel", "full")
@@ -232,7 +250,7 @@ def test_a_final_round_combined_line_wins_over_judge_rules_off(sb):
     assert sb.state()["full_final"] is False
     assert (
         f"Panel by round: round 1 full ({FULL}); every round after it combined "
-        f"({PAIRS}), a final round included" in run.lines
+        f"({PAIRS})" in run.lines
     ), run
     assert sb.judge(full()).code == 1
     sb.change("app.py", 5, tag="r2")
@@ -269,12 +287,11 @@ def test_the_start_names_the_panel_of_each_round(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 6 judge runs in round 1, 3 in each round after it; at most "
-        f"4 rounds, one fix pass between rounds{COST_TAIL}3 more judge runs, not in "
-        "this estimate" in run.lines
+        f"4 rounds, one fix pass between rounds{ONE_MORE_TAIL}" in run.lines
     ), run
     assert (
         f"Panel by round: round 1 full ({FULL}); every round after it combined "
-        f"({PAIRS}), a final round included" in run.lines
+        f"({PAIRS})" in run.lines
     ), run
     assert len([line for line in run.lines if line.startswith("Panel: ")]) == 1
 
@@ -285,12 +302,11 @@ def test_the_start_names_codex_in_each_panel(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 7 judge runs in round 1, 4 in each round after it; at most "
-        f"4 rounds, one fix pass between rounds{COST_TAIL}4 more judge runs, not in "
-        "this estimate" in run.lines
+        f"4 rounds, one fix pass between rounds{ONE_MORE_TAIL}" in run.lines
     ), run
     assert (
         f"Panel by round: round 1 full ({FULL}, codex); every round after it "
-        f"combined ({PAIRS}, codex), a final round included" in run.lines
+        f"combined ({PAIRS}, codex)" in run.lines
     ), run
 
 
@@ -300,8 +316,8 @@ def test_the_start_names_codex_in_each_panel_of_a_full_final_round(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 7 judge runs in round 1 and in the final round, 4 in each "
-        "round between; at most 4 rounds and one final round after them, one fix "
-        "pass between rounds" in run.lines
+        "round between; at most 4 rounds, one fix pass between "
+        f"rounds{ONE_MORE_TAIL}" in run.lines
     ), run
     assert (
         f"Panel by round: round 1 and the final round full ({FULL}, codex); the "

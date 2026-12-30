@@ -8,6 +8,9 @@ from pathlib import Path
 import pytest
 from loop_fixtures import item, loop, plan_stage, result
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 HERE = Path(__file__).resolve().parent
 PLAN = """# Plan
 

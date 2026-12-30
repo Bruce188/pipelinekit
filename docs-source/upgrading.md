@@ -297,6 +297,28 @@ during the update keeps the number it started with.
 estimate for a large change does not fit the token budget (2.5M by default, or
 a `Judge budget:` line).
 
+A loop started after the update also ends by new rules:
+
+- It ends early, as `budget`, once a round leaves no blocking item and no item
+  about correctness, security or money. If you turned `all-nits` off to have no
+  early stop, add `no-serious` to that `Judge rules off:` line. Work under
+  `Judge to 10:` runs until every judge gives 10.
+- Such an item still open after the last round, a `nit` too, makes the loop wait
+  for you, and `ship.py` does not merge meanwhile. `loop.py accept` and `settle`
+  ask for `--user-ok` then, and `accept` in every loop that is `ask`, `blocked` or
+  `spent`, or whose strongest judge was called and has not read yet.
+- It gets at most one extra round: for a blocking money item left after round 4,
+  or for the strongest judge when it is first called in the last round.
+
+A loop that is open during the update goes on by the old rules to its end, and
+`ship.py` reads its record as before, except that it now refuses the record of a
+stack that git tracks or that a link leads to.
+
+An older kit refuses loops started after this update. Before rolling back,
+merge only pull requests whose loops finished or were accepted. An abandoned
+loop cannot pass the merge check. After rolling back, judge abandoned work
+again under the older kit.
+
 ## Rolling back
 
 Your 0.0.1 setup is still in the backups from step 1. To go back, move the current directory aside rather than deleting it, so sessions and memory created since the upgrade are not lost:

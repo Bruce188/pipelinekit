@@ -30,7 +30,8 @@ read. Score in steps of 0.5. Give each item a `"label"`: `blocker` (in `"blockin
 criterion is not met or the change does not do what it is for, `should` for a real bug callers will
 hit, `nit` for everything else (both in `"improvements"`). A request for a test is a nit unless you
 name a realistic regression and why the existing checks miss it; rare edge cases and polish are
-always nits. End with `"verdict"`: `APPROVE` when you raise no blocker and no should, else
+always nits. When the brief asks for `"about"`, give each item one: `correctness`, `security`,
+`money` or `other`. End with `"verdict"`: `APPROVE` when you raise no blocker and no should, else
 `CHANGES`. List every gap now, not the top few. Give each item evidence a reader can check: a
 `file:line`, or the plan section or criterion it misses. A dimension the work gives you nothing to
 judge on gets a 10 and no item. A hand-written file of code, tests or markdown that the work creates

@@ -23,6 +23,9 @@ from loop_fixtures import (
     with_labels,
 )
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 # Outcomes ---------------------------------------------------------------------
 
 

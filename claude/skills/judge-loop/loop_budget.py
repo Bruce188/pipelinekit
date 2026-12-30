@@ -52,14 +52,16 @@ def round_cost(judges, tokens_in, first) -> int:
 
 def plan_rounds(panel, n, full_final=False):
     """[(judges, first read)] of a loop of n rounds: a full panel runs the
-    combined judges after round 1, and with full_final a final round of all
-    six after them."""
+    combined judges after round 1. full_final: "last" makes the last of the n
+    rounds, from three on, a read of all six; "past" adds one after them, as a
+    loop judged to 10 may."""
     panel = list(panel)
     if n < 1:
         return []
     if set(panel) == set(FULL_PANEL) and n > 1:
-        last = [(panel, True)] if full_final else []
-        return [(panel, True)] + [(list(COMBINED), False)] * (n - 1) + last
+        last = [(panel, True)] if full_final and (n > 2 or full_final == "past") else []
+        between = n - 1 - (len(last) if full_final == "last" else 0)
+        return [(panel, True)] + [(list(COMBINED), False)] * between + last
     return [(panel, True)] + [(panel, False)] * (n - 1)
 
 
@@ -361,12 +363,13 @@ def cost_data(st):
 
 def spent_line(st):
     total = spent(st)[0]
+    waits = f"; {T3_WAITS}" if new_loop(st) and t3_unread(st) else ""
     return (
         f"STOP: the token budget is reached: {amount_text(total)} of "
         f"{limit_text(st['token_budget']['limit'])} weighted tokens used, and the next "
-        f"round (about {amount_text(next_cost(st))}) would pass it. Next: ask the user "
-        "whether to spend more (the skill's options for the token budget); then "
-        "loop.py resume --tokens N, accept or abandon."
+        f"round (about {amount_text(next_cost(st))}) would pass it{waits}. Next: ask "
+        "the user whether to spend more (the skill's options for the token budget); "
+        "then loop.py resume --tokens N, accept or abandon."
     )
 
 

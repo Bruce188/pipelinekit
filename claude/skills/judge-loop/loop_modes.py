@@ -225,7 +225,8 @@ def decide_modes(loop, n, moved, work, areas, judges):
     or by another panel's judges; only a judge that gave that 10 itself is
     skipped. Once the list is closed, a judge at 10 is skipped in every round,
     the last one too, unless the change touched its area or a new blocking item
-    was raised."""
+    was raised; in a loop of schema 2 also a new item about correctness, security
+    or money."""
     st = loop.st
     if n == 1 or moved:
         return {judge: "full" for judge in judges}
@@ -233,8 +234,7 @@ def decide_modes(loop, n, moved, work, areas, judges):
     closed = bool(st.get("closed"))
     prev = st["rounds"][-1]["n"] if st["rounds"] else 0
     raised = closed and any(
-        item["kind"] == "blocking" and item["first"] == prev and effective_open(item)
-        for item in st["items"].values()
+        st["items"][key]["first"] == prev for key in serious_open(st)
     )
     changed = {}
     modes = {}

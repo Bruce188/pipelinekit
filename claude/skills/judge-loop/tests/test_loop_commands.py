@@ -6,6 +6,9 @@ import json
 import pytest
 from loop_fixtures import FIX_BUILD, NAME, loop, nine, one_round, plan_stage, play
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 WHICH = ("--kind", "build", "--name", NAME)
 OTHER = "feat/9-other"
 

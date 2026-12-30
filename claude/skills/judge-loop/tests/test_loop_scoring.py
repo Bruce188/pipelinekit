@@ -8,6 +8,9 @@ import json
 import pytest
 from loop_fixtures import brief_of, item, loop, nine, one_round, result, scored
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 FOLDER = "docs/loops/feat-1-x/build"
 FIVE = "correctness, security, operations, tests, scope"
 TEN_NOT_FULL_STOP = (
