@@ -1163,3 +1163,14 @@ def test_every_block_in_the_guard_has_a_next_step():
     assert len(rules) > 15, rules
     missing = rules - set(load(GUARD, "bash_guard_steps").NEXT_STEP)
     assert not missing, f"Block rules without a NEXT_STEP entry: {sorted(missing)}"
+
+
+def test_push_checks_directory_patterns_on_gitlinks(repo):
+    repo.write("plain.txt", "base")
+    assert repo.commit().returncode == 0
+    base = repo.git("rev-parse", "HEAD").stdout.strip()
+    entry = f"160000,{base},docs/plans"
+    assert repo.git("update-index", "--add", "--cacheinfo", entry).returncode == 0
+    assert repo.git("commit", "--no-verify", "-m", "docs: plans").returncode == 0
+    tip = repo.git("rev-parse", "HEAD").stdout.strip()
+    assert "[pre-push.never-stage]" in outgoing(repo, tip)
