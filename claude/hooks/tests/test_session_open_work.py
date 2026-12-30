@@ -762,3 +762,9 @@ def test_switched_off_on_its_own(home, repo):
     message, context = said(run(home, repo, PIPELINEKIT_OPEN_WORK="0"))
     assert message.startswith("pipelinekit: the quick check found 1 problem")
     assert "judge loop" not in message + context
+
+
+def test_slow_first_answer_warns_even_before_any_count(repo):
+    loop(repo, "1-live", "plan", "open", questions=f"Q: x\nA: {'`' * 9000}\n")
+    found = openwork().summary(str(repo), time.monotonic() + 2)
+    assert found and "the count stopped early" in found[0]

@@ -214,7 +214,7 @@ def places(text):
             found.add((kind, name, ""))
             if document:
                 path = plain(document[1]).removeprefix("./")
-                found.add((kind, f"{path} {name}", ""))
+                found.add((f"document {kind}", f"{path} {name}", ""))
     return frozenset(found)
 
 
@@ -768,9 +768,9 @@ ACCEPT_WAY = "accept or abandon"
 
 
 def accept_asks(st):
-    """True when accept needs --user-ok: in a `blocked` or `spent` loop, while a
+    """True when accept needs --user-ok: in an `ask`, `blocked` or `spent` loop, while a
     serious item is open and while T3 was called and has not read."""
-    stopped = st["outcome"] in ("blocked", "spent")
+    stopped = st["outcome"] in ("ask", "blocked", "spent")
     return new_loop(st) and bool(stopped or t3_unread(st) or serious_open(st))
 
 
@@ -841,6 +841,8 @@ def accept_reason(st):
         return waiting_words(st)[0]
     held = len(serious_open(st))
     reasons = []
+    if st["outcome"] == "ask":
+        reasons.append("the plan is waiting for the user")
     if held:
         reasons.append(f"{serious_count(held)} {'remains' if held == 1 else 'remain'}")
     if st["outcome"] == "spent":

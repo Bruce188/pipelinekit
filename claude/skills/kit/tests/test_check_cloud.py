@@ -129,3 +129,27 @@ def test_the_section_shows_only_when_asked_for(kit):
     assert code == 1  # the test folder is no repository
     assert "[fail] no git repository here" in out
     assert "[pass] ship/ship.py starts" in out
+
+
+def test_unknown_history_fails_with_a_repair(work, monkeypatch):
+    gh(monkeypatch, work, GOOD)
+    real = check_cloud.git_value
+
+    def git(*args):
+        return "" if "--is-shallow-repository" in args else real(*args)
+
+    monkeypatch.setattr(check_cloud, "git_value", git)
+    found = report(work)
+    assert "the checkout has its whole history" not in found.of("pass")
+    assert any(level == "fail" and fix for level, _, fix in found.items)
+
+
+def test_access_failures_name_a_fix(work, monkeypatch):
+    gh(monkeypatch, work, '{"full_name":"o/r","permissions":{"push":false}}')
+    denied = report(work)
+    monkeypatch.setattr(check_cloud.shutil, "which", lambda _: None)
+    missing = report(work)
+    monkeypatch.chdir(work / "origin")
+    offline = report(work)
+    for found in (denied, missing, offline):
+        assert any(level == "fail" and fix for level, _, fix in found.items)

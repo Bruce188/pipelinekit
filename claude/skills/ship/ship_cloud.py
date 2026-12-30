@@ -25,7 +25,8 @@ from urllib.parse import quote
 from ship_base import *
 from ship_gates import SHALLOW_REPAIR, sort_checks
 from ship_judged import clean
-from ship_rest import Failed, Rest, rollup, validate_pull
+from ship_open_work import NEEDS_OWNER, labels_of
+from ship_rest import Failed, Rest, reviews_of, rollup, validate_pull
 from ship_rules import unmet
 
 READY = ("clean", "unstable", "has_hooks")
@@ -150,6 +151,14 @@ def last_look(repo, pr, method, required):
             time.sleep(min(poll_seconds(), 3))
         data = rest.one(f"repos/{rest.repo}/pulls/{number}")
         validate_pull(data, number)
+        if data["title"] != pr["title"]:
+            return problem(
+                "release", f"#{number} title changed: check again", stop=True
+            )
+        if NEEDS_OWNER in labels_of(data):
+            return problem(
+                "review", f"#{number} carries the {NEEDS_OWNER} label", stop=True
+            )
         if data["requested_reviewers"] or data["requested_teams"]:
             return problem("review", "review requested", stop=True)
         if data["state"] != "open":
@@ -168,6 +177,9 @@ def last_look(repo, pr, method, required):
             return problem("draft", f"#{number} is a draft")
         ready = data["mergeable_state"]
         if ready in READY and data["mergeable"] is True:
+            latest = dict(reviews_of(rest, number))
+            if any(r["state"] == "CHANGES_REQUESTED" for r in latest.values()):
+                return problem("review", "a reviewer requested changes", stop=True)
             why = unmet(rest, base, method, number, head, required)
             return problem("rules", why, stop=True) if why else None
         if ready not in (None, "", "unknown"):

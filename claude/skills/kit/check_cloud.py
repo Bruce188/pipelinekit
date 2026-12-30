@@ -30,14 +30,27 @@ def check_repository(c) -> bool:
         c.add(SECTION, "fail", "no git repository here", "cd into the checkout first")
         return False
     if not git_value("config", "--get", "remote.origin.url"):
-        c.add(SECTION, "fail", "the checkout has no remote origin to send records to")
+        c.add(
+            SECTION,
+            "fail",
+            "the checkout has no remote origin to send records to",
+            "git remote add origin <repository-url>",
+        )
         return False
-    if git_value("rev-parse", "--is-shallow-repository") == "true":
+    shallow = git_value("rev-parse", "--is-shallow-repository")
+    if shallow == "true":
         c.add(
             SECTION,
             "fail",
             "the checkout is shallow: commits cannot be compared with the base",
             "git fetch --unshallow origin",
+        )
+    elif shallow != "false":
+        c.add(
+            SECTION,
+            "fail",
+            "cannot verify the checkout history",
+            "run git rev-parse --is-shallow-repository and resolve the error",
         )
     else:
         c.add(SECTION, "pass", "the checkout has its whole history")
@@ -47,7 +60,12 @@ def check_repository(c) -> bool:
 def check_github(c) -> None:
     """gh answers over REST, which is all a cloud session has, and may write."""
     if not shutil.which("gh"):
-        c.add(SECTION, "fail", "gh is not installed: no gate can be read here")
+        c.add(
+            SECTION,
+            "fail",
+            "gh is not installed: no gate can be read here",
+            "install GitHub CLI and run gh auth login",
+        )
         return
     rc, out, _ = run(["gh", "api", "repos/{owner}/{repo}"], timeout=20)
     try:
@@ -70,6 +88,7 @@ def check_github(c) -> None:
             "fail",
             f"this session's GitHub account cannot write to {name}: its records "
             "would be refused",
+            "use a GitHub account with write access to this repository",
         )
         return
     c.add(SECTION, "pass", f"gh api answers about {name}, with write access")
