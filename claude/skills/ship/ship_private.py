@@ -906,7 +906,8 @@ class Hider:
                 for i in range(1, len(BREAK.findall(strict)) + 2)
             )
             return withheld(strict)
-        if SOURCE.search(text):
+        # Restoring a method can make a home on the next line look like a route.
+        if SOURCE.search(text) and not (bad and self.check(strict)[0]):
             strict = self.restore(strict, bad, *self.mask(text, names, True))
         self.withheld.extend((field, i + 1, bad[i]) for i in sorted(bad))
         return strict

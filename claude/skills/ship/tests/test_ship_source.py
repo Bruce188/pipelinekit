@@ -19,3 +19,10 @@ def test_invisible_character_in_a_path_beside_a_regex(path):
     note = "before\n" + rf"\band\b {path}" + "\nafter"
     assert hider.hide(note) == "before\n[withheld]\nafter"
     assert hider.withheld == [("text", 2, "a coded character")]
+
+
+def test_restoring_a_method_cannot_turn_a_home_into_a_route():
+    hider = ship_private.Hider(names=[])
+    note = "\\band\\b pOsT\r\n\n/home/zork/src/app.py"
+    sent = hider.hide(note)
+    assert "zork" not in sent or ship_private.left("note", sent.encode(), hider=hider)
