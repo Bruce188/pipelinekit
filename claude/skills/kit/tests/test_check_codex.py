@@ -318,7 +318,7 @@ def test_offline_report_includes_last_usage_and_waiting_work(tmp_path, monkeypat
     )
     astra.write_json(astra.wait_path(job), job)
     got = lines(tmp_path, monkeypatch, state("ok"), remote=False)
-    assert ("info", "Codex usage: 100% of the 7-day window used") in got
+    assert ("info", "Codex usage: 100% of the 7-day window used, 0% remaining") in got
     assert any("waiting" in msg and "builder" in msg for _, msg in got)
 
 

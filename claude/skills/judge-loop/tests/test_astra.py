@@ -345,6 +345,8 @@ def test_a_guard_that_cannot_be_loaded_keeps_the_machine_on_opus(box, guard):
         "astra_git.py",
         "astra_status.py",
         "astra_commit.py",
+        "loop_budget.py",
+        "loop_panels.py",
         "loop_start.py",
         "loop_state.py",
         "loop_text.py",
@@ -383,6 +385,7 @@ def test_status_shows_the_last_reported_usage(box):
     code, out = run(box, "status")
     assert code == 0
     assert "astra usage: 40% of the 7-day window used, resets" in out
+    assert "60% remaining" in out
 
 
 # ---------------------------------------------------------------- run
@@ -405,6 +408,7 @@ def test_run_commits_what_codex_built(box):
     assert row["head_after"] != row["head_before"]
     prompt = (box["tmp"] / "prompt.txt").read_text()
     assert prompt.startswith(astra.ROLE_NOTE)
+    assert "Review your own diff" in prompt
     assert "You are the builder of a judge loop." in prompt
     assert "Your brief:\n\nBuild the plan.\n" in prompt
     assert (
@@ -458,12 +462,12 @@ def test_the_codex_command_holds_every_sandbox_flag(box):
     assert tmpdir == str(box["wt"] / ".astra" / "tmp") and os.path.isdir(tmpdir)
 
 
-def test_the_builder_runs_at_xhigh_and_the_others_at_high(box):
+def test_all_roles_default_to_high_effort(box):
     build(box)
     argv = json.loads((box["tmp"] / "argv.json").read_text())
-    assert "model_reasoning_effort=xhigh" in argv
+    assert "model_reasoning_effort=high" in argv
     rows = (state(box) / "astra-runs.jsonl").read_text().splitlines()
-    assert json.loads(rows[-1])["effort"] == "xhigh"
+    assert json.loads(rows[-1])["effort"] == "high"
     plan = box["tmp"] / "plan.md"
     args = ("run", "--role", "planner", "--prompt-file", str(box["brief"]))
     run(box, *args, mode="plan", FAKE_PLAN=str(plan))

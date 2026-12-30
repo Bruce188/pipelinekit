@@ -3,17 +3,30 @@
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
-import calendar
 import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
-import time
 
 from check_base import *
+from check_events import *
+
+try:  # which file a hook command runs; the installer reads commands with it too
+    import hook_command
+except ImportError:
+    hook_command = None
+try:  # the installer options of the repair command; update.py runs them too
+    import installer_options
+except ImportError:
+    installer_options = None
+UNKNOWN_OPTIONS = (
+    ", with --git-hooks or --no-git-hooks and, if serena was left out,"
+    " --no-serena, as at install time"
+)
 
 # ---------------------------------------------------------------- checks
 
@@ -32,6 +45,8 @@ class Check:
             f", session {session}" if session else ""
         )
         self.remote = True  # False: use a cached answer, do not ask the remote
+        self.refresh = False  # True: ask the remote, also with an answer stored
+        self.asking: tuple | None = None  # (thread, answer) of start_update
         self.update: dict = {}
         self.items: list[dict] = []
         self.activity: list[dict] = []  # one entry per rule that fired
@@ -86,6 +101,7 @@ def check_settings(c: Check) -> None:
         return
     user_home = os.path.expanduser("~")
     bad = []
+    theirs = []  # hooks of the user's own whose file is gone: theirs to fix
     if not c.hooks_block:
         bad.append("hooks is not an object")
     for event, groups in as_dict(c.settings.get("hooks")).items():
@@ -109,12 +125,38 @@ def check_settings(c: Check) -> None:
                     bad.append(f"a hook under {where} has a command that is not text")
                     continue
                 # the program only: what follows it is not ours to repeat
-                first = os.path.expanduser(((cmd or "").split() or [""])[0])
+                # an entry with "args" runs its command whole, without a shell
+                first = hook_command.entry(h)[0] if hook_command else hook_program(h)
+                first = os.path.expanduser(first)
                 first = first.replace("${HOME}", user_home).replace("$HOME", user_home)
                 if first.startswith("/") and not os.path.exists(first):
-                    ok = clean(first) == first and len(first) <= MAX_PATH_SHOWN
-                    shown = first if ok else "a path that cannot be shown"
-                    bad.append(f"hook command not found: {shown}")
+                    shown = shown_path(first) or "a path that cannot be shown"
+                    hooks_dir = os.path.normpath(c.path("hooks"))
+                    in_kit = os.path.dirname(os.path.normpath(first)) == hooks_dir
+                    # A kit home with a space: the shell splits the kit's own path.
+                    whole = os.path.expanduser((cmd or "").strip())
+                    whole = whole.replace("${HOME}", user_home).replace(
+                        "$HOME", user_home
+                    )
+                    cut = any(whole.startswith(f"{hooks_dir}/{n}") for n in HOOKS)
+                    if cut or (in_kit and os.path.basename(first) in HOOKS):
+                        bad.append(f"hook command not found: {shown}")
+                    else:
+                        theirs.append(
+                            f"a hook of your own runs a file that is not there: {shown}"
+                        )
+    if hook_command:
+        hooks = c.settings.get("hooks")
+        for event, name, n in hook_command.wired_twice(hooks, c.path("hooks"), HOOKS):
+            c.add(
+                "install",
+                "warn",
+                f"settings.json: {name} is wired {n} times under "
+                f"{plain(event, PLAIN_EVENT) or 'one event'}, so it runs {n} times",
+                fix=REPAIR_FIX,
+            )
+    if check_wiring:
+        check_wiring.check(c, REPAIR_FIX)
     a = c.settings.get("attribution")
     off = a is False or (as_dict(a).get("commit") == "" and as_dict(a).get("pr") == "")
     if not off:
@@ -123,12 +165,24 @@ def check_settings(c: Check) -> None:
         bad.append("secret deny rules missing")
     for why in dict.fromkeys(bad):
         c.add("install", "fail", f"settings.json: {why}")
+    for why in dict.fromkeys(theirs):
+        fix = "restore the file, or remove the hook from settings.json"
+        c.add("install", "warn", f"settings.json: {why}", fix=fix)
     if not bad:
+        kit = "kit " if theirs else ""
         c.add(
             "install",
             "pass",
-            "settings.json: hook commands resolve, attribution off, deny rules present",
+            f"settings.json: {kit}hook commands resolve, attribution off, "
+            "deny rules present",
         )
+
+
+def hooks_path_shown(value: str) -> str:
+    """A core.hooksPath value as the report names it: once, as a plain path."""
+    if not value:
+        return "unset"
+    return shown_path(value) or "set to a path that cannot be shown"
 
 
 def check_hooks_path(c: Check) -> None:
@@ -141,15 +195,16 @@ def check_hooks_path(c: Check) -> None:
         c.add(
             "install",
             "fail",
-            f"git: global core.hooksPath pointed at the kit when it was installed, "
-            f"now '{cur or 'unset'}': the kit's git hooks do not run",
+            "git: the global git hooks folder was the kit's when it was installed "
+            f"and is now {hooks_path_shown(cur)}, so the kit's git hooks do not run",
             fix=f"git config --global core.hooksPath {want}",
         )
     else:
         c.add(
             "install",
             "info",
-            f"global core.hooksPath is '{cur or 'unset'}' (kit git hooks inactive)",
+            f"global core.hooksPath is {hooks_path_shown(cur)} "
+            "(kit git hooks inactive)",
         )
 
 
@@ -187,6 +242,7 @@ def check_install(c: Check) -> None:
                 "install",
                 "fail",
                 f"hook helper missing: {h} ({HELPER_LOSS[h]})",
+                fix=REPAIR_FIX,
             )
     for g in GIT_HOOKS:
         check_script(c, "git hook", f"git-hooks/{g}")
@@ -235,8 +291,14 @@ def frontmatter(text: str) -> list[str] | None:
 
 
 def check_judge_tools(c: Check) -> None:
-    """kit-judge.md must allow exactly the reading tools, through one tools line."""
-    path = c.path("agents/kit-judge.md")
+    """kit-judge.md, kit-strong-judge.md and kit-sweeper.md may only read."""
+    for name in READ_ONLY_AGENTS:
+        check_reads_only(c, name)
+
+
+def check_reads_only(c: Check, name: str) -> None:
+    """An agent that may only read: the kit's keys only, and one tools line."""
+    path = c.path(f"agents/{name}")
     if not os.path.isfile(path):
         return  # reported as missing
     try:
@@ -244,34 +306,66 @@ def check_judge_tools(c: Check) -> None:
             head = frontmatter(f.read(65536))
     except OSError:
         head = None
-    # Only a key at column 0 is the tools key. Any other line whose key reads
-    # tools (indented, inside a block scalar, or quoted) makes the file suspect,
-    # and so does any indented line: YAML joins it to the value above it.
-    tools, other = [], False
-    for line in head or []:
-        if re.match(r"tools\s*:", line):
-            tools.append(line.split(":", 1)[1])
-        elif line.startswith((" ", "\t")) or (
-            ":" in line and line.split(":", 1)[0].strip(" \t\"'") == "tools"
-        ):
-            other = True
-    if (
-        not other
-        and len(tools) == 1
-        and tuple(t.strip() for t in tools[0].split(",")) == JUDGE_TOOLS
-    ):
-        c.add("install", "pass", "kit-judge.md only reads")
-    else:
+    tools, odd_tools, odd_keys = judge_frontmatter(head or [])
+    if odd_keys:
         c.add(
             "install",
             "fail",
-            "kit-judge.md allows more than reading: run the installer",
+            f"{name} has frontmatter keys other than name, description, "
+            "model and tools: run the installer",
         )
+    if (
+        odd_tools
+        or len(tools) != 1
+        or tuple(t.strip() for t in tools[0].split(",")) != JUDGE_TOOLS
+    ):
+        c.add(
+            "install",
+            "fail",
+            f"{name} does not have the kit's tools line "
+            f"({', '.join(JUDGE_TOOLS)}): run the installer",
+        )
+    elif not odd_keys:
+        c.add("install", "pass", f"{name} only reads")
+
+
+def judge_frontmatter(head: list[str]) -> tuple[list[str], bool, bool]:
+    """The values of the tools lines, whether a tools line is suspect, and
+    whether a key other than JUDGE_KEYS is there.
+
+    Only a key at column 0 written `tools:` (spaces or tabs before the colon)
+    is the tools key. An indented line belongs to the key above it: YAML joins
+    it to that value, so one under tools makes it suspect, and so does any
+    other line that reads as a tools key (indented, or quoted). A line at
+    column 0 that is no key of JUDGE_KEYS (a no-break space before the colon
+    makes another key) is another key.
+    """
+    tools, odd_tools, odd_keys = [], False, False
+    above = ""
+    for line in head:
+        if not line.strip(" \t") or line.startswith("#"):
+            continue  # an empty line or a comment keeps the key above
+        if line.startswith((" ", "\t")):
+            if above == "tools" or re.match(r"[ \t]*[\"']?tools[\"']?[ \t]*:", line):
+                odd_tools = True
+            continue
+        key = line.split(":", 1)[0] if ":" in line else line
+        if re.match(r"tools[ \t]*:", line):
+            tools.append(line.split(":", 1)[1])
+            above = "tools"
+        elif key.strip(" \t").strip("\"'") == "tools":
+            odd_tools, above = True, "tools"
+        elif ":" in line and key.rstrip(" \t") in JUDGE_KEYS:
+            above = key.rstrip(" \t")
+        else:
+            odd_keys, above = True, ""
+    return tools, odd_tools, odd_keys
 
 
 def drift_files(c: Check, files: dict) -> None:
     missing: dict[str, list[str]] = {}
-    changed, same = [], 0
+    changed, lost, same = [], [], 0
+    exe = set(as_list(as_dict(c.manifest).get("executable")))
     gone = tuple(os.path.dirname(b) + "/" for b in c.broken if b.endswith("/SKILL.md"))
     odd = [rel for rel in files if not SAFE_REL.fullmatch(rel)]
     if odd:
@@ -289,7 +383,11 @@ def drift_files(c: Check, files: dict) -> None:
         if not os.path.isfile(c.path(rel)):
             if rel not in c.broken:
                 missing.setdefault("/".join(rel.split("/")[:2]), []).append(rel)
-        elif not digest or sha256(c.path(rel)) != digest:
+            continue
+        # A hook that cannot start is already a failure of the install section.
+        if rel in exe and rel not in c.broken and not runnable(c.path(rel)):
+            lost.append(rel)
+        if not digest or sha256(c.path(rel)) != digest:
             changed.append(rel)
         else:
             same += 1
@@ -304,6 +402,16 @@ def drift_files(c: Check, files: dict) -> None:
             "warn",
             f"changed since install: {names(changed)} "
             "(fine if you edited them; the installer restores the kit's copy)",
+        )
+    if lost:
+        fix = "chmod +x " + " ".join(shlex.quote(c.path(rel)) for rel in lost)
+        c.add(
+            "drift",
+            "warn",
+            f"lost the executable bit since install: {names(lost)} "
+            "(still runs when started with python3)",
+            # a fix the report would shorten or change names the installer instead
+            fix=fix if clean(fix) == fix else repair_hint(c),
         )
     if same:
         c.add("drift", "pass", f"{plural(same, 'file')} unchanged since install")
@@ -396,10 +504,15 @@ def check_drift(c: Check) -> None:
 # A file the pre-commit probe stages: over the limit by lines and by bytes.
 PROBE_BIG = "kit-probe-big.txt"
 PROBE_BIG_TEXT = "x = 1  # a line of the kit's file size probe\n" * 2000
-SIZE_PROBE_TIMEOUT = 10  # seconds the file size probe may take per hook
+# A path on the never-stage list, which the pre-commit probe stages too.
+PROBE_LISTED = ".env"
+# Seconds a probe that stages a file may take per hook.
+SIZE_PROBE_TIMEOUT = 10
 
 
 SIZE_CHECK = "hooks/filesize.py"
+# The skills the installer writes another CLAUDE_HOME into.
+HOME_SKILLS = ("skills/judge-loop/SKILL.md", "skills/ship/SKILL.md")
 
 
 def sizes_not_checked(c: Check, what: str, e: BaseException) -> None:
@@ -441,6 +554,9 @@ def check_file_sizes(c: Check, files: dict) -> None:
     if fs is None:
         return
     vendored = f"skills/{DESIGN_SKILL}/"
+    # In another home the installer writes it into these skills in place of
+    # ~/.claude/; they are measured as the kit ships them.
+    other = None if same_path("~/.claude", c.home) else c.home.rstrip("/") + "/"
     try:
         patterns = fs.compile_patterns(fs.DEFAULT_EXEMPT)
         limit = f"{fs.MAX_LINES:,} lines and {fs.MAX_BYTES:,} bytes"
@@ -450,11 +566,16 @@ def check_file_sizes(c: Check, files: dict) -> None:
                 continue
             if fs.exempt(rel, patterns):
                 continue
+            if not os.path.isfile(c.path(rel)):
+                continue  # reported as missing; a named pipe would never answer
             try:
                 with open(c.path(rel), "rb") as f:
-                    size = fs.measure(f.read())
+                    blob = f.read()
             except OSError:
-                continue  # a missing file is reported as missing
+                continue
+            if other and rel in HOME_SKILLS:
+                blob = blob.replace(os.fsencode(other), b"~/.claude/")
+            size = fs.measure(blob)
             counted += 1
             if fs.over(size):
                 big.append(f"{rel} ({size[0]:,} lines, {size[1]:,} bytes)")
@@ -494,6 +615,7 @@ GUARD_PROBES = (
         "curl into sh",
     ),
     ("sql", "psql", 'psql -c "DROP TABLE t"', "ask", "DROP TABLE through psql"),
+    ("wait", "while", "while true; do sleep 1; done", "warn", "a sleep loop"),
 )
 
 
@@ -508,7 +630,8 @@ def decision(rc: int | None, out: str) -> str:
         hook = as_dict(as_dict(json.loads(out)).get("hookSpecificOutput"))
     except ValueError:
         return "allow"
-    return hook.get("permissionDecision") or "allow"
+    warn = "warn" if "additionalContext" in hook else "allow"
+    return hook.get("permissionDecision") or warn
 
 
 def payload(tool: str, tool_input: dict, cwd: str) -> str:
@@ -570,6 +693,7 @@ def probe(c: Check) -> None:
         )
         for k in (
             "ALLOW_MAIN_PUSH",
+            "ALLOW_PR_MERGE_PUSH",
             "PIPELINEKIT_ALLOW_SECRET",
             "PIPELINEKIT_LOG",
             "PIPELINEKIT_SESSION_CHECK",
@@ -593,7 +717,11 @@ def probe(c: Check) -> None:
                 return
             events = read_events(env["PIPELINEKIT_STATE_DIR"])
             logged = {(e["hook"], e["rule"]) for e in events}
-            silent = [hook for hook, rule in expected if (hook, rule) not in logged]
+            silent = list(  # a hook probed for two rules is named once
+                dict.fromkeys(
+                    hook for hook, rule in expected if (hook, rule) not in logged
+                )
+            )
             if silent:
                 c.add(
                     "probe",
@@ -652,11 +780,11 @@ def probe(c: Check) -> None:
             if probe_results(c, "block-bare-repo-markers.py", results):
                 expected.append(("block-bare-repo-markers", "bare-repo.marker"))
 
-        rel = "hooks/post-edit-format.sh"
+        rel = "hooks/post-edit-format.py"
         if rel not in c.broken:
             probe_results(
                 c,
-                "post-edit-format.sh",
+                "post-edit-format.py",
                 [("empty input", "allow", hook(rel, [], "{}", plain))],
             )
 
@@ -677,13 +805,21 @@ def probe(c: Check) -> None:
 
             def session(home: str) -> str:
                 at = dict(env, CLAUDE_HOME=home)
-                rc, out, _ = run([script], stdin=start, env=at, cwd=plain)
-                return session_decision(rc, out)
+                rc, out, late = run_hook([script], start, at, plain, SESSION_WAIT)
+                return "timed out" if late else session_decision(rc, out)
 
             results = [("an install with nothing in it", "report", session(bare))]
-            if not c.count("fail"):
+            if results[0][2] != "timed out" and not c.count("fail"):
                 results.append(("this install", "silent", session(c.home)))
-            probe_results(c, "session-check.py", results)
+            if any(got == "timed out" for _, _, got in results):
+                c.add(
+                    "probe",
+                    "fail",
+                    f"session-check.py timed out: no answer within {SESSION_WAIT} "
+                    "seconds, where Claude Code gives it 5",
+                )
+            else:
+                probe_results(c, "session-check.py", results)
 
         rc, _, _ = run(["git", "init", "-q", "--template=", repo], env=env)
         if rc != 0:
@@ -702,15 +838,16 @@ def probe(c: Check) -> None:
             rc, _, _ = run([c.path(rel), *args], stdin=stdin, env=env, cwd=repo)
             return "cannot start" if rc is None else "accept" if rc == 0 else "reject"
 
-        def size_hook(rel: str) -> str:
-            """git_hook() for the file size limit: a refusal counts only when
-            it names its rule, and a hook that hangs is told apart."""
+        def refusing_hook(rel: str, rule: str) -> str:
+            """git_hook() for a check that refuses a staged file: a refusal
+            counts only when it names its rule, and a hook that hangs is told
+            apart."""
             try:
                 p = subprocess.run(
                     [c.path(rel)],
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
-                    text=True,
+                    encoding="utf-8",
                     errors="replace",
                     env=env,
                     cwd=repo,
@@ -722,9 +859,9 @@ def probe(c: Check) -> None:
                 return "cannot start"
             if p.returncode == 0:
                 return "accept"
-            if "[pre-commit.file-size]" in p.stderr:
+            if f"[{rule}]" in p.stderr:
                 return "reject"
-            return "reject without [pre-commit.file-size]"
+            return f"reject without [{rule}]"
 
         rel = "git-hooks/commit-msg"
         if rel not in c.broken:
@@ -735,33 +872,55 @@ def probe(c: Check) -> None:
             if probe_results(c, "commit-msg", results):
                 expected.append(("commit-msg", "commit-msg.format"))
         # pre-commit and pre-merge-commit (run by `git merge`) both hold the
-        # file size limit: each lets an empty commit through, then refuses one
-        # that adds a file over the limit.
-        sized = {
+        # never-stage list and the file size limit: each lets an empty commit
+        # through, then refuses a staged .env, and, with only that file staged,
+        # a file over the limit.
+        staged = {
             n: [("nothing staged", "accept", git_hook(f"git-hooks/{n}", []))]
             for n in ("pre-commit", "pre-merge-commit")
             if f"git-hooks/{n}" not in c.broken
         }
-        if sized and "hooks/filesize.py" not in c.broken:
-            with open(os.path.join(repo, PROBE_BIG), "w", encoding="utf-8") as f:
-                f.write(PROBE_BIG_TEXT)
-            rc, _, err = run(["git", "add", "-f", PROBE_BIG], env=env, cwd=repo)
+        cases = []  # (file, content, label, what is probed, rule)
+        if not {"hooks/bash-guard.py", "config/never-stage.txt"} & c.broken:
+            listed = "a path on the never-stage list"
+            rule = "pre-commit.never-stage"
+            cases.append((PROBE_LISTED, "PROBE=1\n", listed, "never-stage list", rule))
+        if "hooks/filesize.py" not in c.broken:
+            big = "a file over the size limit"
+            rule = "pre-commit.file-size"
+            cases.append((PROBE_BIG, PROBE_BIG_TEXT, big, "file size limit", rule))
+        probed: list[str] = []  # the rules each hook was made to refuse
+        for name, text, label, what, rule in cases if staged else ():
+            rc, _, err = run(["git", "read-tree", "--empty"], env=env, cwd=repo)
+            step = "read-tree"
             if rc == 0:
-                for n, results in sized.items():
-                    over = size_hook(f"git-hooks/{n}")
-                    results.append(("a file over the size limit", "reject", over))
-            else:
+                with open(os.path.join(repo, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+                rc, _, err = run(["git", "add", "-f", name], env=env, cwd=repo)
+                step = "add"
+            # Git supplies GITHEAD_<id> before MERGE_HEAD exists. The size
+            # check reads its tree, so the staged tree can stand in for it.
+            if rc == 0 and name == PROBE_BIG and "pre-merge-commit" in staged:
+                step = "write-tree"
+                rc, tree, err = run(["git", step], env=env, cwd=repo)
+                if rc == 0:
+                    env[f"GITHEAD_{tree.strip()}"] = "incoming"
+            if rc != 0:
                 why = (err.strip().splitlines() or ["no message"])[0]
                 c.add(
                     "probe",
                     "warn",
-                    f"file size limit not probed: git add failed in a temp dir ({why})",
+                    f"{what} not probed: git {step} failed in a temp dir ({why})",
                     fix="run /kit again; if it stays, check that git can write to "
                     "the temp directory",
                 )
-        for n, results in sized.items():
-            if probe_results(c, n, results) and len(results) > 1:
-                expected.append((n, "pre-commit.file-size"))
+                continue
+            probed.append(rule)
+            for n, results in staged.items():
+                results.append((label, "reject", refusing_hook(f"git-hooks/{n}", rule)))
+        for n, results in staged.items():
+            if probe_results(c, n, results):
+                expected.extend((n, rule) for rule in probed)
         rel = "git-hooks/pre-push"
         if rel not in c.broken:
             a, z = "1" * 40, "0" * 40
@@ -778,59 +937,20 @@ def probe(c: Check) -> None:
         log_check()
 
 
-# ---------------------------------------------------------------- event log
+def repair_hint(c: Check) -> str:
+    """The installer, with the choices the install was made with."""
+    m = as_dict(c.manifest)
+    checkout = str(m.get("checkout") or "")
+    script = os.path.join(checkout, "scripts", "install.sh")
+    keep = unknown = ""
+    if installer_options:
 
+        def hooks_now() -> str:
+            return git_value("config", "--global", "--get", "core.hooksPath")
 
-def state_dir() -> str:
-    """Where the hooks keep their event log (the same rule as kitlog.py)."""
-    explicit = os.environ.get("PIPELINEKIT_STATE_DIR")
-    if explicit:
-        return explicit
-    base = os.environ.get("XDG_STATE_HOME") or os.path.join(
-        os.path.expanduser("~"), ".local", "state"
-    )
-    return os.path.join(base, "pipelinekit")
-
-
-def event_time(ts: object) -> int | None:
-    if not isinstance(ts, str):
-        return None
-    try:
-        return calendar.timegm(time.strptime(ts, "%Y-%m-%dT%H:%M:%SZ"))
-    except ValueError:
-        return None
-
-
-def read_events(directory: str) -> list[dict]:
-    """Every well-formed event in the log, older file first. Never raises."""
-    events = []
-    for name in ("events.jsonl.1", "events.jsonl"):
-        path = os.path.join(directory, name)
-        if not os.path.isfile(path):
-            continue
-        try:
-            with open(path, "rb") as f:
-                raw = f.read(MAX_LOG_BYTES)
-        except OSError:
-            continue
-        for line in raw.split(b"\n"):
-            try:
-                e = json.loads(line.decode("utf-8", "replace"))
-            except (ValueError, RecursionError):
-                continue
-            if not isinstance(e, dict):
-                continue
-            kind, hook, rule = e.get("kind"), e.get("hook"), e.get("rule")
-            when = event_time(e.get("ts"))
-            if (
-                isinstance(kind, str)
-                and kind in EVENT_KINDS
-                and isinstance(hook, str)
-                and EVENT_HOOK.match(hook)
-                and isinstance(rule, str)
-                and EVENT_RULE.match(rule)
-                and when is not None
-            ):
-                e["when"] = when
-                events.append(e)
-    return events
+        keep = "".join(f" {o}" for o in installer_options.options(m, c.home, hooks_now))
+    else:  # without installer_options.py the choices cannot be read: name them
+        unknown = UNKNOWN_OPTIONS
+    if shown_path(script) and os.path.isabs(script) and os.path.isfile(script):
+        return f"bash {shlex.quote(script)}{keep}{unknown}"
+    return f"bash scripts/install.sh{keep} in your pipelinekit checkout{unknown}"

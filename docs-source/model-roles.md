@@ -4,7 +4,7 @@ diataxis: explanation
 
 # Model roles
 
-The judge loop (`/judge-loop`) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, Opus takes over by default; a project can have the loop wait for the reset and resume on Astra instead. Opus also takes over if Codex is missing or signed out. Fable judges score the work.
+The judge loop (`/judge-loop`) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, Opus takes over by default; a project can have the loop wait for the reset and resume on Astra instead. Opus also takes over if Codex is missing or signed out. Opus judges review first. Fable joins for disagreement, medium or high risk, a high-risk path or a release PR. See [Judge models](judge-models.html).
 
 ## The split
 
@@ -12,12 +12,12 @@ The judge loop (`/judge-loop`) runs plans, builds and fixes on GPT-6.3 Astra thr
 |------|------------|---------------|
 | Main session (orchestrates, runs the checks, pushes, opens the pull request) | Claude | Claude |
 | Planner (the first plan) | GPT-6.3 Astra through Codex, high effort | Claude Opus (`kit-planner`) |
-| Builder | GPT-6.3 Astra through Codex, xhigh effort | Claude Opus (`kit-builder`) |
+| Builder | GPT-6.3 Astra through Codex, high effort | Claude Opus (`kit-builder`) |
 | Fixer of a plan (judge items of `plan.md`) | GPT-6.3 Astra through Codex, high effort | Claude Opus (`kit-planner`) |
 | Fixer of a build (judge items of a build) | GPT-6.3 Astra through Codex, high effort | Claude Opus (`kit-builder`) |
-| Judges | Claude (`kit-judge`) | Claude (`kit-judge`) |
+| Judges | Opus, then Fable when needed | Opus, then Fable when needed |
 
-The main session stays Claude. It runs the project's checks after every Codex run, and it pushes and opens the pull request itself, so the kit's guard hooks and git hooks still cover everything that leaves the machine. Neither the pull request nor a commit names the model; the run record in `astra-runs.jsonl` does.
+The main session stays Claude. It runs the project's checks after every Codex run, and it pushes and opens the pull request itself, so the kit's guard hooks and git hooks still cover everything that leaves the machine. Astra reviews its own diff before handing it back. Claude reports the builder model in the Testing section of the pull request, including both models when Opus continued Astra’s work.
 
 The runner names the model with `-m gpt-6.3-astra`, and the run record names the model it named. Codex cannot read `~/.claude`, so the runner hands it the role file itself: the prompt is a short note on the sandbox, the body of `kit-planner.md` or `kit-builder.md`, then the brief. `astra.py run --effort <level>` overrides the effort. Plan fixes use `--role planner` and build fixes use `--role fixer`.
 
@@ -93,7 +93,7 @@ Codex reads `AGENTS.md`, not `CLAUDE.md`. Every run writes `AGENTS.md` in the wo
 
 ## Usage and records
 
-Each run appends a line to `~/.claude/state/astra-runs.jsonl` (role, branch, commits, patch id, tokens, seconds, exit code) and prints `astra tokens: in N, out N`. The last usage window Codex reported is kept in `~/.claude/state/astra-usage.json`; `astra.py status` and `/kit` show it (`astra usage: 46% of the 7-day window used`). `codex exec --json` does not print it, so the runner reads the `rate_limits` of the newest session file Codex wrote during the run (`~/.codex/sessions/<y>/<m>/<d>/rollout-*.jsonl`).
+Each run appends a line to `~/.claude/state/astra-runs.jsonl` (role, branch, commits, patch id, tokens, seconds, exit code) and prints `astra tokens: in N, out N`. The last usage window Codex reported is kept in `~/.claude/state/astra-usage.json`; `astra.py status` and `/kit` show it (`astra usage: 46% of the 7-day window used, 54% remaining`). `codex exec --json` does not print it, so the runner reads the `rate_limits` of the newest session file Codex wrote during the run (`~/.codex/sessions/<y>/<m>/<d>/rollout-*.jsonl`).
 
 ## Exit codes of astra.py run
 

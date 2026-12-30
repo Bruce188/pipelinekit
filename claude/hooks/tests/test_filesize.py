@@ -106,6 +106,12 @@ def make_repo(tmp_path: Path, hooks: Path = GIT_HOOKS) -> Repo:
     return r
 
 
+def copy_never_stage(kit: Path) -> None:
+    """The never-stage list beside a copied kit, for pre-commit's first check."""
+    (kit / "config").mkdir()
+    shutil.copy(HOOKS.parent / "config" / "never-stage.txt", kit / "config")
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Repo:
     return make_repo(tmp_path)
@@ -135,15 +141,20 @@ def refusal(*listed: str) -> list[str]:
         "a new file. A generated, vendored or data file can be listed in "
         ".file-size-exempt at the top of the repository, one pattern per line. "
         "[pre-commit.file-size]",
+        "Next: split the file so each part is under the limit, stage the parts, "
+        "then commit again.",
     ]
 
 
-def already_over(path: str, size: str, hook: str = "pre-commit") -> str:
+def already_over(
+    path: str, size: str, hook: str = "pre-commit", *, incoming=False
+) -> str:
     """The warning for a file that was over the limit before."""
     what = "merge" if hook == "pre-merge-commit" else "commit"
+    where = "in a merge parent" if incoming else "in HEAD"
     return (
         f"{hook}: warning: {path} is {size}, over the file size limit of "
-        f"{LIMIT}. It was over the limit before this {what}, so the {what} goes "
+        f"{LIMIT}. It was over the limit {where}, so the {what} goes "
         "on. New code goes in a new file; split this one only when asked. "
         "[pre-commit.file-size-over]"
     )
@@ -245,8 +256,15 @@ def test_a_merge_with_a_path_that_is_not_utf8_is_refused(repo):
 
 def test_a_unicode_path_on_an_ascii_terminal_is_refused(repo):
     repo.write("café.py", text(1501))
-    p = repo.commit(PYTHONIOENCODING="ascii")
-    assert p.returncode != 0, p.stderr
+    # The git hooks start it with -I, which takes the terminal's own encoding.
+    p = subprocess.run(
+        [sys.executable, str(HOOKS / "filesize.py"), "pre-commit"],
+        cwd=repo.root,
+        env=dict(repo.env, PYTHONIOENCODING="ascii"),
+        capture_output=True,
+        text=True,
+    )
+    assert p.returncode == 3, p.stderr
     assert "  caf\\xe9.py: 1,501 lines, 15,022 bytes (new file)" in p.stderr
 
 
@@ -293,7 +311,8 @@ def test_a_file_that_grows_past_only_the_byte_limit_is_refused(repo):
     assert p.returncode != 0
     lines = p.stderr.splitlines()
     assert "  notes.md: 14 lines, 52,035 bytes (was 10 lines, 36,031 bytes)" in lines
-    assert lines[-1].endswith("[pre-commit.file-size]")
+    assert lines[-2].endswith("[pre-commit.file-size]")
+    assert lines[-1].startswith("Next: split the file ")
 
 
 def test_a_file_at_the_limit_passes(repo):
@@ -330,8 +349,10 @@ def test_a_refusal_leaves_no_bytecode_cache_beside_the_hooks(tmp_path):
     kit = tmp_path / "kit"
     shutil.copytree(GIT_HOOKS, kit / "git-hooks")
     (kit / "hooks").mkdir()
-    for name in ("filesize.py", "kitlog.py"):
+    names = ("filesize.py", "kitlog.py", "bash-guard.py", "shellwords.py")
+    for name in (*names, "shellrun.py", "gitconfigguard.py", "mergecheck.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
+    copy_never_stage(kit)
     repo = make_repo(tmp_path, kit / "git-hooks")
     repo.write("big.py", text(2000))
     assert repo.commit().returncode != 0
@@ -506,7 +527,7 @@ def test_concluding_a_merge_warns_for_a_file_over_in_the_other_parent(repo):
     p = repo.commit("feat: merge other")
     assert p.returncode == 0, p.stderr
     assert p.stderr.splitlines() == [
-        already_over("shared.py", "1,650 lines, 16,512 bytes")
+        already_over("shared.py", "1,650 lines, 16,512 bytes", incoming=True)
     ]
 
 
@@ -569,12 +590,21 @@ def test_a_clean_merge_under_the_limit_goes_through(repo):
     assert repo.git("show", "HEAD:shared.py").stdout.count("\n") == 1400
 
 
+def test_merge_no_verify_skips_the_file_size_limit(repo):
+    grow_on_both_sides(repo, 150, 150)
+    p = repo.git("merge", "-q", "--no-edit", "--no-verify", "other")
+    assert p.returncode == 0, p.stderr
+    assert "[pre-commit.file-size]" not in p.stderr
+    assert repo.git("rev-parse", "-q", "--verify", "HEAD^2").returncode == 0
+    assert repo.events() == []
+
+
 def test_a_clean_merge_warns_for_a_file_over_in_the_other_parent(repo):
     grow_on_both_sides(repo, 10, 300)
     p = merge(repo)
     assert p.returncode == 0, p.stderr
     assert "pre-merge-commit: warning: shared.py is 1,610 lines" in p.stderr
-    assert "before this merge, so the merge goes on" in p.stderr
+    assert "in a merge parent, so the merge goes on" in p.stderr
     assert "[pre-commit.file-size-over]" in p.stderr
     assert repo.events() == []
 
@@ -913,7 +943,8 @@ def test_an_unstaged_gitattributes_does_not_exempt(repo):
         "Changes to .gitattributes that are not staged exempt nothing; if they "
         "mark a file above, stage them (`git add .gitattributes`)."
     ) in lines
-    assert lines[-1].endswith("[pre-commit.file-size]")
+    assert lines[-2].endswith("[pre-commit.file-size]")
+    assert lines[-1].startswith("Next: ")
 
 
 TAIL = " that are not staged exempt nothing; if they mark a file above, "
@@ -967,7 +998,8 @@ def test_odd_or_many_unstaged_gitattributes_are_named_outside_a_command(
     (hint,) = [x for x in lines if "that are not staged" in x]
     assert hint == expected
     assert not (repo.root / "pwned").exists()
-    assert lines[-1].endswith("[pre-commit.file-size]")
+    assert lines[-2].endswith("[pre-commit.file-size]")
+    assert lines[-1].startswith("Next: ")
 
 
 def test_a_staged_gitattributes_gives_no_hint(repo):
@@ -1083,7 +1115,11 @@ def test_unstaged_changes_to_a_tracked_exempt_list_are_named(repo):
         "The unstaged changes of .file-size-exempt list big.py; stage the list "
         "(`git add .file-size-exempt`)."
     ) in lines
-    assert lines[-1].endswith("[pre-commit.file-size]")
+    assert lines[-2].endswith("[pre-commit.file-size]")
+    assert lines[-1] == (
+        "Next: git add .file-size-exempt, split the other file so each part is "
+        "under the limit, stage the parts, then commit again."
+    )
     assert repo.git("add", ".file-size-exempt").returncode == 0
     p = repo.commit()
     assert p.returncode != 0

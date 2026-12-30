@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -112,16 +113,20 @@ def test_a_start_from_a_plan_loop_that_cannot_write(sb, name):
 
 TOO_BIG = (
     "Error: the new {folder}/state.json would be {size:,} bytes, over the "
-    "{limit:,} bytes loop.py reads back; the saved one is kept. Next: tell the "
-    "user; {next}"
+    "{limit:,} bytes loop.py reads back; {kept}. Next: tell the user; {next}"
+)
+NOTHING_ELSE = "the saved one is kept and this command changed no other file"
+PUT_BACK = re.compile(
+    r"; the saved one is kept and the [0-9]+ other files this command changed are "
+    r"put back as they were\. Next: "
 )
 KEEP_ITEMS = (
-    "loop.py abandon, then loop.py leftovers --dir to keep the open items, then "
+    "loop.py leftovers --dir to keep the open items, file each as an issue, then "
     f"move the folder {FOLDER} away and loop.py start again."
 )
 KEEP_ROUND_ITEMS = (
-    "loop.py abandon, then loop.py leftovers --dir to keep the open items (the "
-    f"refused round's results stay in {FOLDER}/judge/), then move the folder "
+    "loop.py leftovers --dir to keep the open items (the refused round's results "
+    f"stay in {FOLDER}/judge/), file each as an issue, then move the folder "
     f"{FOLDER} away and loop.py start again."
 )
 COPY_ITEMS = (
@@ -165,7 +170,13 @@ def test_a_state_of_exactly_the_limit_is_saved_and_one_byte_more_is_not(sb):
     run = sb.run("round")
     assert (run.code, run.last) == (
         2,
-        TOO_BIG.format(folder=FOLDER, size=size, limit=size - 1, next=KEEP_ROUND_ITEMS),
+        TOO_BIG.format(
+            folder=FOLDER,
+            size=size,
+            limit=size - 1,
+            kept=NOTHING_ELSE,
+            next=KEEP_ROUND_ITEMS,
+        ),
     ), run
     assert files_of(folder) == before
     limit_state(sb, size)
@@ -179,9 +190,9 @@ def test_a_settle_too_big_to_save_writes_nothing(sb):
     folder = sb.loopdir()
     before = files_of(folder)
     limit_state(sb, len(before["state.json"]))
-    run = sb.run("settle", "general", "I1", "--note", "not needed")
+    run = sb.run("settle", "--done", "general", "I1", "--note", "not needed")
     assert run.code == 2, run
-    assert run.last.endswith(f"Next: tell the user; {KEEP_ITEMS}"), run
+    assert run.last.endswith(f"; {NOTHING_ELSE}. Next: tell the user; {KEEP_ITEMS}")
     assert "refused round" not in run.last, run
     assert files_of(folder) == before
 
@@ -228,7 +239,6 @@ def test_a_state_too_big_to_save_keeps_its_open_items(sb):
     assert sb.run("status").code == 0
     assert f" (the refused round's results stay in {FOLDER}/judge/), " in run.last
     assert (sb.loopdir() / "judge" / "r2_general.json").is_file()
-    assert sb.run("abandon", "--note", "too big").code == 0
     run = sb.run("leftovers", "--dir")
     assert run.code == 0, run
     assert (sb.loopdir() / "leftovers" / "general-I1.md").is_file()
@@ -238,6 +248,8 @@ def test_a_state_too_big_to_save_keeps_its_open_items(sb):
 
 def test_an_abandon_too_big_to_save_points_to_status(sb):
     one_round(sb)
+    sb.filed()
+    sb.published("#99")
     state = sb.loopdir() / "state.json"
     before = state.read_bytes()
     limit_state(sb, len(before))
@@ -245,13 +257,125 @@ def test_an_abandon_too_big_to_save_points_to_status(sb):
     assert run.code == 2, run
     assert run.last.startswith(f"Error: the new {FOLDER}/state.json would be "), run
     assert run.last.endswith(
-        f" bytes, over the {len(before):,} bytes loop.py reads back; the saved one "
-        f"is kept. Next: tell the user; {COPY_ITEMS}"
+        f" bytes, over the {len(before):,} bytes loop.py reads back; {NOTHING_ELSE}. "
+        f"Next: tell the user; {COPY_ITEMS}"
     ), run
     assert state.read_bytes() == before
     run = sb.run("status")
     assert run.code == 0, run
     assert any(line.startswith("  [general I1] ") for line in run.lines), run
+
+
+def refuse_at_save(sb, limit):
+    """The state is refused only at its save, after the command wrote its files:
+    the size checks before them pass. Clear the list it returns to lift it."""
+    real, big = loop.loop_state.Loop.save, loop.loop_state.MAX_STATE
+    on = [True]
+
+    def save(self, after=None):
+        limit_state(sb, limit if on else big)
+        try:
+            return real(self, after)
+        finally:
+            limit_state(sb, big)
+
+    sb.mp.setattr(loop.loop_state.Loop, "save", save)
+    return on
+
+
+def without_stamps(files):
+    """files_of with the time stamp of judge/stale/<stamp>/ left out."""
+    return {
+        re.sub(r"^judge/stale/[^/]+/", "judge/stale/", k): v for k, v in files.items()
+    }
+
+
+def test_a_brief_refused_at_its_save_puts_its_judge_files_back(sb):
+    second_round_saved(sb)
+    sb.change("app.py", 2, tag="r2")
+    folder = sb.loopdir()
+    kept = sb.tmp / "kept"
+    shutil.copytree(folder, kept)
+    before = files_of(folder)
+    on = refuse_at_save(sb, 100)
+    run = sb.run("brief")
+    assert run.code == 2, run
+    assert any(line.startswith("The work changed: ") for line in run.lines), run
+    assert PUT_BACK.search(run.last), run
+    assert run.last.endswith(f"Next: tell the user; {KEEP_ITEMS}"), run
+    assert files_of(folder) == before
+    assert not (folder / "judge" / "stale").exists()
+    on.clear()
+    again = sb.run("brief")
+    assert again.code == 0, again
+    after = without_stamps(files_of(folder))
+    shutil.rmtree(folder)
+    shutil.copytree(kept, folder)
+    first = sb.run("brief")
+    assert first.code == 0, first
+    assert (again.code, again.lines) == (first.code, first.lines)
+    assert after == without_stamps(files_of(folder))
+
+
+def test_a_round_refused_at_its_save_puts_its_scorecard_back(sb):
+    second_round_saved(sb)
+    folder = sb.loopdir()
+    before = files_of(folder)
+    on = refuse_at_save(sb, 100)
+    run = sb.run("round")
+    assert run.code == 2, run
+    assert (
+        "; the saved one is kept and the 2 other files this command changed are put "
+        f"back as they were. Next: tell the user; {KEEP_ROUND_ITEMS}"
+    ) in run.last, run
+    assert files_of(folder) == before
+    on.clear()
+    assert sb.run("round").code == 1
+    assert sb.rounds() == 2
+
+
+def test_a_start_refused_at_its_save_puts_the_earlier_loop_back(sb):
+    plan_stage(sb, "p1")
+    one_round(sb)
+    assert sb.run("accept", "--note", "good enough").code == 0
+    sb.change("app.py", 2, tag="next")
+    folder = sb.loopdir()
+    before = files_of(folder)
+    on = refuse_at_save(sb, 100)
+    run = sb.run("start", "build", "--plan-loop", "p1", "--rejudge", "whether to merge")
+    assert run.code == 2, run
+    assert PUT_BACK.search(run.last), run
+    assert files_of(folder) == before
+    assert not (folder.parent / "build.1").exists()
+    on.clear()
+    run = sb.run("start", "build", "--plan-loop", "p1", "--rejudge", "whether to merge")
+    assert run.code == 0, run
+    assert f"Earlier loop moved to {FOLDER}.1" in run.lines, run
+    assert files_of(folder.parent / "build.1") == before
+    plan = (sb.loopdir("plan", "p1") / "plan.md").read_bytes()
+    assert (folder / "plan.md").read_bytes() == plan
+
+
+def test_a_file_that_cannot_be_put_back_is_named(sb):
+    plan_stage(sb, "p1")
+    sb.change()
+    real = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        if Path(path).name == "criteria.md":
+            raise OSError(13, "Permission denied")
+        return real(path, *args, **kwargs)
+
+    refuse_at_save(sb, 100)
+    sb.mp.setattr(os, "unlink", unlink)
+    run = sb.run("start", "build", "--plan-loop", "p1")
+    assert run.code == 2, run
+    assert (
+        "; the saved one is kept, but 1 other file this command changed could not "
+        f"be put back ({FOLDER}/criteria.md). Next: tell the user; "
+    ) in run.last, run
+    assert not (sb.loopdir() / "plan.md").exists()
+    assert not (sb.loopdir() / "state.json").exists()
 
 
 def test_a_round_whose_scorecard_cannot_be_written_can_be_run_again(sb):
@@ -312,8 +436,15 @@ def test_a_build_whose_plan_copy_changed_is_refused(sb, command, spoil):
 
 # A role file that is missing ------------------------------------------------------
 
-MODULES = ("loop_text", "loop_state", "loop_start", "loop_results", "loop_modes")
-MODULES += ("loop_rounds", "loop_commands")
+MODULES = (
+    "loop_text",
+    "loop_panels",
+    "loop_state",
+    "loop_start",
+    "loop_results",
+    "loop_modes",
+)
+MODULES += ("loop_tiers", "loop_stack", "loop_rounds", "loop_commands", "loop_hunks")
 MISSING_ROLE = "Refused: roles/tests.md is not installed. Next: run /kit."
 
 
@@ -350,7 +481,7 @@ EMPTY = [
     ("ask", ("resume", "--note", " "), "the user's answer"),
     ("ask", ("accept", "--note", " "), "the user's answer"),
     ("open", ("abandon", "--note", " "), "the user's answer"),
-    ("open", ("settle", "general", "I1", "--note", " "), "the user's answer"),
+    ("open", ("settle", "--done", "general", "I1", "--note", " "), "the user's answer"),
 ]
 
 
@@ -394,6 +525,8 @@ def test_round_and_status_on_an_ascii_terminal(sb):
     assert run.code == 1, run
     assert "Traceback" not in run.err
     assert "\\u2192" in run.out
+    sb.filed()
+    sb.published("#99")
     run = sb.command("abandon", "--note", "na\u00efve \u2192 done")
     assert run.code == 0, run
     run = sb.command("status")
@@ -447,6 +580,7 @@ def test_status_json_without_a_loop(sb):
     assert json.loads(run.out) == {
         "outcome": "none",
         "next": "loop.py start plan --name <issue>-<slug> or loop.py start build.",
+        "unbuilt_plans": [],
     }
 
 
@@ -476,19 +610,20 @@ def test_cut_diff_keeps_a_body_at_the_limit():
 
 
 def test_a_long_change_is_cut_in_the_delta(sb):
-    sb.two_judges()
+    sb.on_base("CLAUDE.md", "Judges: general, tests\nJudge rules off: growth\n")
     sb.start_build()
     (sb.loopdir() / "map.md").write_text("code | app.py | tests\n")
     assert sb.judge({"general": 10, "tests": nine("T1")}).code == 1
-    sb.change("app.py", 200, tag="r2")
-    sb.mp.setattr(sys.modules["loop_modes"], "MAX_DIFF", 200)
+    sb.change("app.py", 2000, tag="r2")
+    sb.mp.setattr(sys.modules["loop_inputs"], "HUNKS_CAP", 8000)
     assert sb.run("brief").code == 0
     deltas = sorted((sb.loopdir() / "judge").glob("r2_*.delta.diff"))
     assert deltas
     for path in deltas:
-        body = path.read_bytes().partition(b"\n\n")[2]
-        assert body.startswith(b"diff --git"), path
-        assert body.endswith(CUT) and len(body) == 200 + len(CUT), path
+        data = path.read_bytes()
+        assert b"\ndiff --git" in data and len(data) <= 8000, path
+        assert b"the hunks of app.py are not all here" in data, path
+        assert data.endswith(b'name them in "unread" -----\n'), path
 
 
 LONG = "x" * 400
@@ -501,7 +636,7 @@ def test_cut_fields_name_each_result_file_once(sb):
     run = sb.judge(
         {
             "general": result(9, improvements=general),
-            "tests": result(9, improvements=[item("T1", evidence=LONG)]),
+            "tests": result(9, improvements=[item("T1", evidence=LONG + " app.py:1")]),
         }
     )
     assert run.code == 1, run
@@ -580,8 +715,9 @@ def test_status_with_a_result_missing_names_brief(sb):
     assert sb.run("brief").code == 0
     assert sb.save("general", nine("I1")).code == 0
     want = (
-        "loop.py brief prints the briefs of the missing judges again; start them, "
-        "write each answer to its answer file, loop.py save <role>."
+        "write the answer of each missing judge to its answer file, loop.py save "
+        "<role>; resume a judge that died by its agent id; loop.py brief prints "
+        "the briefs of the judges that never started."
     )
     run = sb.run("status")
     assert run.last.endswith(f"Next: {want}"), run
@@ -604,10 +740,14 @@ def test_a_brief_that_waits_for_the_user_says_so_last(sb, row, first):
     )
     sb.change("app.py", 4, tag="r2")
     run = sb.run("brief")
+    if first:
+        assert run.code == 3, run
+        assert run.lines[0] == "waits for the user: owner row [general G1]", run
+        assert run.last.startswith("STOP: 1 decision waits for the user. "), run
+        return
     assert run.code == 0, run
-    lead = "ask the user first (the note above), then " if first else ""
     assert run.last.endswith(
-        f"Next: {lead}start each judge, write its answer to its answer file, "
+        "Next: start each judge, write its answer to its answer file, "
         "loop.py save <role>."
     ), run
 
@@ -646,7 +786,7 @@ def test_leftovers_of_a_loop_on_another_branch_only_reads(sb):
     sb.git("checkout", "-q", "-b", "feat/9-other")
     run = sb.run("leftovers", "--kind", "build", "--name", NAME)
     assert (run.code, run.last) == (
-        0,
+        3,
         "Open: 1 item open (0 blocking), the loop is not finished. "
         "Next: loop.py status.",
     ), run
@@ -722,10 +862,14 @@ def test_fallback_agents_pass_over_a_file_that_cannot_be_read(sb, how):
     rel = unreadable_agent(sb, how)
     try:
         run = sb.run("start", "build", "--agents", "fallback")
+        sb.criteria()
+        brief = sb.run("brief", "--agents", "fallback")
     finally:
         (sb.root / rel).chmod(0o755)
     assert run.code == 0, run
     assert run.lines.count(UNCHECKED.format(rel=rel)) == 1, run
+    assert brief.code == 0, brief
+    assert brief.lines.count(UNCHECKED.format(rel=rel)) == 1, brief
 
 
 @pytest.mark.parametrize("mode", ["kit", "fallback"])
@@ -746,10 +890,15 @@ def test_an_agents_folder_that_cannot_be_looked_at(sb, mode):
     run = sb.run(
         "start", "build", *(["--agents", "fallback"] if mode == "fallback" else [])
     )
+    if mode == "fallback":
+        sb.criteria()
+        brief = sb.run("brief", "--agents", "fallback")
     sb.mp.setattr(os, "lstat", real)
     if mode == "fallback":
         assert run.code == 0, run
         assert run.lines.count(UNCHECKED.format(rel=".claude/agents")) == 1, run
+        assert brief.code == 0, brief
+        assert brief.lines.count(UNCHECKED.format(rel=".claude/agents")) == 1, brief
     else:
         assert (run.code, run.last) == (3, CANNOT_CHECK.format(rel=".claude/agents"))
         assert not (sb.loopdir() / "state.json").exists()
@@ -792,7 +941,7 @@ def test_kit_agents_stop_at_what_they_cannot_check(sb, how):
         (agents / "sub").symlink_to(outside)
         rel = ".claude/agents/sub"
     elif how == "a file over 64 kB":
-        sb.write(rel, "x" * (64 * 1024 + 1))
+        sb.write(rel, "x" * (64_000 + 1))
     elif how == "a folder that cannot be listed":
         sb.write(".claude/agents/sub/helper.md", "---\nname: helper\n---\n")
         rel = ".claude/agents/sub"
@@ -857,7 +1006,7 @@ def test_fallback_agents_note_what_they_cannot_check(sb, how):
         (agents / "sub").symlink_to(outside)
         rel = ".claude/agents/sub"
     elif how == "a file over 64 kB":
-        sb.write(rel, "x" * (64 * 1024 + 1))
+        sb.write(rel, "x" * (64_000 + 1))
     else:
         agents.parent.mkdir(parents=True)
         agents.symlink_to(outside)

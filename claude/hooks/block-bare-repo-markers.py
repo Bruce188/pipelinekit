@@ -1,27 +1,44 @@
 #!/usr/bin/env python3
-"""PreToolUse hook for Write and Edit: refuse to assemble a bare git repo.
+"""PreToolUse hook for Write and Edit: bare git repos and loop stop reports.
 
 Git treats a directory holding HEAD plus objects/ and refs/ as a bare
 repository, and runs its `config` (core.fsmonitor and friends) on the next
 git command there. A file planted at the working-directory root, or one level
 down, is the known sandbox-escape pattern.
 
-Blocks a write only when, after the write, a directory at depth 0 or 1 below
+Blocks a repository marker when, after the write, a directory at depth 0 or 1 below
 cwd would hold HEAD together with config, objects or refs. A lone `config`
 (src/config, app/config) or a lone HEAD is allowed. Paths inside a real .git
 directory are allowed.
 
 Exit 0 = allow, exit 2 + stderr = block. A block is written to the kit's event
-log (kitlog.py) under the rule id `bare-repo.marker`.
+log (kitlog.py) under the rule id `bare-repo.marker` or `loop.report`, and its
+message ends with a `Next:` line that names the step to take.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
+from pathlib import Path
+
+# With PYTHONSAFEPATH set, Python leaves this folder out of sys.path.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 MARKERS = ("HEAD", "config", "objects", "refs")
+REPORTS = ("stop-report.md", "closing-report.md", "stop.md", "report.md")
+MARKER_STEP = (
+    "write the file in another directory; if a bare repository belongs here, "
+    "ask the user to make it."
+)
+REPORT_STEP = (
+    "run loop.py finish, then write the report again with every follow-up "
+    "issue number in it."
+)
+NEXT_STEP = {"bare-repo.marker": MARKER_STEP, "loop.report": REPORT_STEP}
+CHECK_STEP = "run /kit to see what is broken, then make the write again."
 
 
 def check(path: str, cwd: str) -> str | None:
@@ -45,6 +62,32 @@ def check(path: str, cwd: str) -> str | None:
     return None
 
 
+def check_report(path: str, cwd: str, tool_input: dict) -> str | None:
+    """Only import the installed helper for reports inside a judge loop."""
+    target = Path(os.path.abspath(os.path.join(cwd, path)))
+    if (
+        target.parts[-5:-3] != ("docs", "loops")
+        or target.parent.name not in ("plan", "build")
+        or target.name not in REPORTS
+    ):
+        return None
+    sys.dont_write_bytecode = True
+    helper = Path(__file__).resolve().parents[1] / "skills" / "judge-loop"
+    sys.path.insert(0, str(helper))
+    try:
+        from loop_issues import report_allowed
+
+        if report_allowed(target, tool_input):
+            return None
+    except Exception as exc:
+        name = type(exc).__name__  # logged by main() with the refusal
+        return (
+            f"cannot check the loop report ({name}); run loop.py finish, or /kit "
+            "if the helper is missing"
+        )
+    return "run loop.py finish and keep every follow-up issue number in the report"
+
+
 def record(kind: str, rule: str, reason: str, data: object = None) -> None:
     """One line in the kit's event log. A missing or failing log changes nothing."""
     try:
@@ -56,7 +99,20 @@ def record(kind: str, rule: str, reason: str, data: object = None) -> None:
         pass
 
 
+def utf8_io() -> None:
+    """Claude Code sends and reads UTF-8, whatever the locale or
+    PYTHONIOENCODING would make of these streams."""
+    for stream, errors in (
+        (sys.stdin, "strict"),
+        (sys.stdout, "strict"),
+        (sys.stderr, "backslashreplace"),
+    ):
+        with contextlib.suppress(AttributeError, ValueError, OSError):
+            stream.reconfigure(encoding="utf-8", errors=errors)  # None: no stream
+
+
 def main() -> int:
+    utf8_io()
     try:
         data = json.load(sys.stdin)
     except (ValueError, RecursionError):
@@ -64,7 +120,8 @@ def main() -> int:
     if not isinstance(data, dict):
         record("error", "input.invalid", "invalid hook input")
         print(
-            "BLOCKED: block-bare-repo-markers got invalid hook input [input.invalid]",
+            "BLOCKED: block-bare-repo-markers got invalid hook input"
+            f" [input.invalid]\nNext: {CHECK_STEP}",
             file=sys.stderr,
         )
         return 2
@@ -74,7 +131,12 @@ def main() -> int:
     if not path:
         return 0
     try:
-        reason = check(str(path), str(data.get("cwd") or os.getcwd()))
+        cwd = str(data.get("cwd") or os.getcwd())
+        rule = "bare-repo.marker"
+        reason = check(str(path), cwd)
+        if not reason:
+            rule = "loop.report"
+            reason = check_report(str(path), cwd, tool_input)
     except Exception as exc:  # a bug here refuses the write, it does not crash
         name = type(exc).__name__
         record(
@@ -82,13 +144,13 @@ def main() -> int:
         )
         print(
             f"BLOCKED: block-bare-repo-markers failed ({name}); the write was not"
-            " checked [internal.crash]",
+            f" checked [internal.crash]\nNext: {CHECK_STEP}",
             file=sys.stderr,
         )
         return 2
     if reason:
-        record("block", "bare-repo.marker", reason, data)
-        print(f"BLOCKED: {reason} [bare-repo.marker]", file=sys.stderr)
+        record("block", rule, reason, data)
+        print(f"BLOCKED: {reason} [{rule}]\nNext: {NEXT_STEP[rule]}", file=sys.stderr)
         return 2
     return 0
 

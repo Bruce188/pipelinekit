@@ -3,7 +3,7 @@
 
   astra.py status [--json] [--wait] [--worktree DIR] [--base BRANCH]
   astra.py run --role planner|builder|fixer --prompt-file F [--worktree DIR]
-               [--effort E (xhigh for the builder, else high)] [--model M]
+               [--effort E (high by default)] [--model M]
                [--timeout SECONDS (7000)] [--base BRANCH]
   astra.py hooks --commit SHA [--worktree DIR]
   astra.py agents-md [--check] [--dir DIR] [--global]
@@ -102,7 +102,6 @@ from astra_git import (  # noqa: E402
 )
 from astra_mask import never_stage, patterns  # noqa: E402
 from astra_status import (  # noqa: E402
-    EFFORT,
     MODEL_ID,
     MODEL_NAME,
     ON_ASTRA,
@@ -139,7 +138,8 @@ SANDBOX = (
     "sandbox_workspace_write.exclude_tmpdir_env_var=true",
 )
 FOOTER = (
-    "\n\nYou cannot commit; when done, write a conventional commit message "
+    "\n\nReview your own diff and fix any issues before handing it back. "
+    "You cannot commit; when done, write a conventional commit message "
     "(no AI attribution) to .astra/commit-msg.\n"
 )
 # What Codex gets from the environment: no tokens or keys (GH_TOKEN, AWS_*).
@@ -404,7 +404,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     notes = [os.path.join(folder, n) for n in ("plan.md", "changes.md")]
     notes_before = [digest(n) for n in notes]
     ch = codex_home()
-    effort, model = a.effort or EFFORT.get(a.role, "high"), a.model or MODEL_ID
+    effort, model = a.effort or "high", a.model or MODEL_ID
     # Read-only to Codex: ignored settings, and every file that held edits
     # before the run (the user's work: the commit leaves them out anyway).
     # ponytail: one bind per file; thousands of untracked files could pass
@@ -656,9 +656,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--base", help="base branch for project settings")
     r.add_argument("--prompt-file", required=True)
     r.add_argument("--worktree")
-    r.add_argument(  # default: EFFORT, xhigh for the builder, else high
-        "--effort", choices=("minimal", "low", "medium", "high", "xhigh")
-    )
+    r.add_argument("--effort", choices=("minimal", "low", "medium", "high", "xhigh"))
     r.add_argument("--model")
     # Under the 2-hour limit of a background Bash command, so the runner
     # ends by itself and still checks the hooks.

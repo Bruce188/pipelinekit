@@ -4,14 +4,22 @@ diataxis: reference
 
 # File size limit
 
-A hand-written text file (code, tests, markdown) has at most 1,500 lines and 50,000 bytes. Claude Code's Read tool returns a text file whole only up to 25,000 tokens and past that a first page, so a longer file is read in pieces or only in part. The global `pre-commit` hook runs `~/.claude/hooks/filesize.py` on the staged files. `git merge` does not run `pre-commit` for a merge it makes without conflicts, so the global `pre-merge-commit` hook runs the same check on the merged files before the merge is recorded (see [Git hooks](components.html#git-hooks)).
+A hand-written text file (code, tests, markdown) has at most 1,500 lines and 50,000 bytes. Claude Code's Read tool returns a text file whole only up to 25,000 tokens and past that a first page, so a longer file is read in pieces or only in part. The global `pre-commit` hook runs `~/.claude/hooks/filesize.py` on the staged files. `git merge` does not run `pre-commit` for a merge it makes without conflicts, so the global `pre-merge-commit` hook runs the same check on the merged files before the merge is recorded (see [Git hooks](hooks.html#git-hooks)).
 
 ## What is refused
 
 - A commit or merge that adds a file over the limit, or takes a file from under the limit to over it, is refused with `[pre-commit.file-size]`. The refusal names each file, its lines and bytes, and what it was before; a control character in a path is shown as `?`, and a byte that is not UTF-8 as an escape. The event log gets the first path and its size, never the content.
 - A refused merge is left unfinished: split the file, then `git commit` concludes the merge, and `pre-commit` checks it again.
-- A file that was already over the limit before the commit gets a warning with `[pre-commit.file-size-over]`, and the commit or merge goes on. A renamed file keeps the size it had under its old name; when a commit concludes a merge, or `git merge` records one, a file over the limit in either parent counts as already over.
+- A file that was already over the limit in `HEAD` gets a warning with `[pre-commit.file-size-over]`. A renamed file keeps the size it had under its old name.
 - A check that fails to run warns with `[pre-commit.file-size-failed]`, records an error and lets the commit or merge through.
+
+### How merges count existing files
+
+Both hooks compare the merged files with the current branch (`HEAD`). If a file is new to this branch, the hook refuses it when it exceeds either limit, even if the incoming branch already has the oversized file. If `HEAD` has the file, including under its old name, a warning is enough when any parent was over the limit.
+
+A merge also gets only a warning for a file that matches the exact contents at the same path on `origin/HEAD` (the default branch), `origin/main`, `origin/master` or `origin/release/*`. The hook uses local remote-tracking refs and skips missing refs. It never fetches.
+
+If the base has moved on, the warning still applies to a file brought in unchanged from a merged commit in that base's history. When merging several branches at once, the hook checks which parent supplied each file. The never-stage list has a similar exception for a path that is exactly as on such a base. The secret scan has none: it still checks every incoming change.
 
 ### A sample refusal
 
@@ -21,13 +29,14 @@ pre-commit: commit refused, over the file size limit of 1,500 lines and 50,000 b
 Split the file: new code that would take a file past the limit goes in a new file.
 A generated, vendored or data file can be listed in .file-size-exempt at the top of
 the repository, one pattern per line. [pre-commit.file-size]
+Next: split the file so each part is under the limit, stage the parts, then commit again.
 ```
 
-The last line is one line in the terminal; it is wrapped here.
+The `Split the file` paragraph is one line in the terminal; it is wrapped here. When the unstaged changes of `.file-size-exempt` list every refused file, the `Next:` line says to stage the list instead, and a refused merge ends with `git commit to conclude the merge`.
 
 ## What is not checked
 
-Git runs neither hook for `git rebase`, `git cherry-pick`, `git revert`, `git am` or `git stash`, so what those commands record is not checked. `git commit --no-verify` skips both hooks too; `bash-guard.py` refuses it for Claude.
+Git runs neither hook for `git rebase`, `git cherry-pick`, `git revert`, `git am` or `git stash`, so what those commands record is not checked. A merge that only moves the branch forward (a fast-forward) records no commit and runs no hook. `git commit --no-verify` skips both hooks too; `bash-guard.py` refuses it for Claude.
 
 ## What is not counted
 
