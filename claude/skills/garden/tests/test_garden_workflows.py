@@ -773,3 +773,14 @@ def test_unsupported_workflow_counts_as_unread(sb, text):
 )
 def test_unknown_runner_versions_may_be_private(sb, runner):
     assert not found(sb, job(NODE, runner))
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        NODE.replace("npm ci", "npm ci --dry-run"),
+        PYTHON.replace("pip install", "pip install --dry-run"),
+    ],
+)
+def test_dry_runs_do_not_install(sb, steps):
+    assert not found(sb, job(steps))

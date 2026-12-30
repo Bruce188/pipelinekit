@@ -256,7 +256,11 @@ def known_flags(argv):
         if word == "--":
             return True
         option = word.partition("=")[0] if word.startswith("-") else word
-        if word in HELP or (DYNAMIC in option and not value):
+        if (
+            word in HELP
+            or word in {"--dry-run", "--dry-run=true"}
+            or (DYNAMIC in option and not value)
+        ):
             return False
         value = word in values and not value
     return True
