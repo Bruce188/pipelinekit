@@ -118,3 +118,17 @@ def test_timed_out_scan_does_not_consume_first_offer(
     hook["main"]()
     assert capsys.readouterr().out == ""
     assert run(home, path)["decision"] == "block"
+
+
+def test_missing_backup_marker_is_restored_on_a_later_warning(home, tmp_path):
+    from test_fresh_session import append
+
+    path = transcript(tmp_path, boundary(), call(150_000))
+    assert run(home, path)["decision"] == "block"
+    folder = tmp_path / "state/fresh-session"
+    (folder / "s1.json.asked").unlink()
+    append(path, boundary(), call(155_000))
+    assert "decision" not in run(home, path)
+    (folder / "s1.json").unlink()
+    append(path, boundary(), call(160_000))
+    assert "decision" not in run(home, path)

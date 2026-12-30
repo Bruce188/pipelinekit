@@ -552,7 +552,7 @@ def last_suggestion(path):
     return data if isinstance(data, dict) else None
 
 
-def remember(path, saved, **state):
+def remember(path, saved, seen):
     """Commit only if no competing Stop has updated this session."""
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
@@ -560,12 +560,18 @@ def remember(path, saved, **state):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         if (last_suggestion(path) or {}) != saved:
-            return False
-        write_state(path, state)
+            return None
+        write_state(path, dict(seen, asked=True))
+        asked = seen.get("asked") is True
+        try:
+            with open(path + ".asked", "x"):
+                pass
+        except OSError:
+            asked = True
     finally:
         os.close(fd)
     prune(folder)
-    return True
+    return asked
 
 
 def write_state(path, state):
@@ -680,18 +686,12 @@ def say(line, offer, path):
 
 def notify(state, saved, seen, line, offer, path):
     """Save before asking. An exclusive marker survives a lost JSON file."""
-    asked = seen.get("asked") is True
     try:
-        if not remember(state, saved, **dict(seen, asked=True)):
-            return
+        asked = remember(state, saved, seen)
     except OSError:
         return
-    if not asked:
-        try:
-            with open(state + ".asked", "x"):
-                pass
-        except OSError:
-            asked = True
+    if asked is None:
+        return
     say(line, "" if asked else offer, path)
 
 
