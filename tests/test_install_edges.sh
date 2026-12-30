@@ -33,12 +33,42 @@ install() {
 }
 seed() { mkdir -p "$T/$1/.claude/skills"; }
 
+# An edited file retired in this upgrade has no incoming copy to hash.
+install retired
+[ "$RC" -eq 0 ] || fail "initial install" "$H/err"
+echo edited >"$H/.claude/skills/deploy/old.py"
+python3 - "$H/.claude/pipelinekit/manifest.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+m["files"]["skills/deploy/old.py"] = "0" * 64
+json.dump(m, open(sys.argv[1], "w"))
+PY
+install retired
+[ "$RC" -eq 0 ] || fail "retired skill file" "$H/err"
+grep -qF 'remove edited skills/deploy/old.py' "$H/err" || fail "silent removal"
+
+install agentcheck
+[ "$RC" -eq 0 ] || fail "agent install" "$H/err"
+# Do not silently overwrite an agent when comparison is impossible.
+echo edited >>"$H/.claude/agents/kit-judge.md"
+python3 - "$H/.claude/pipelinekit/manifest.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+m["files"]["agents/kit-judge.md"] = ""
+json.dump(m, open(sys.argv[1], "w"))
+PY
+install agentcheck
+[ "$RC" -ne 0 ] || fail "accepted an unusable agent digest"
+grep -qF 'cannot compare agents/kit-judge.md' "$H/err" || fail "no agent error"
+grep -qxF edited "$H/.claude/agents/kit-judge.md" || fail "lost agent edit"
+
 # Shell wrappers, duplicates and edited arguments are named on replacement.
 seed wiring
 hooks="$T/wiring/.claude/hooks"
 cat >"$T/wiring/.claude/settings.json" <<EOF
 {"hooks":{"PreToolUse":[{"hooks":[
   {"command":"$hooks/bash-guard.py git git"},
+  {"command":"$hooks/bash-guard.py","args":["git","git"]},
   {"command":"bash -c \\"$hooks/bash-guard.py\\""},
   {"command":"$hooks/bash-guard.py","args":["custom","git"]}
 ]}],"SessionStart":[{"hooks":[
@@ -50,6 +80,8 @@ printf '%080d  \n%081d\n' 0 1 >"$T/wiring/.claude/CLAUDE.md"
 install wiring
 [ "$RC" -eq 0 ] || fail "hook reinstall failed" "$H/out"
 grep -qF "bash -c \"$hooks/bash-guard.py\"" "$H/out" || fail "unnamed bash wrapper" "$H/out"
+grep -qF 'bash-guard.py args: ["git", "git"]' "$H/out" ||
+  fail "unnamed arguments on an unconditional guard" "$H/out"
 grep -qE 'bash-guard.py.*custom.*git' "$H/out" || fail "unnamed edited args" "$H/out"
 grep -qE 'duplicate.*session-check.py' "$H/out" || fail "unnamed duplicate" "$H/out"
 grep -qF "python3 $hooks/session-check.py" "$H/out" || fail "unnamed edit" "$H/out"
@@ -227,6 +259,17 @@ else
   fail "need two removed docs-writer files in git history"
 fi
 
+# Old identity fields with an empty email are still kit fields.
+seed identity
+first="$(git -C "$REPO_ROOT" log --format=%H -- claude/CLAUDE.md.template | tail -1)"
+git -C "$REPO_ROOT" show "$first:claude/CLAUDE.md.template" |
+  sed 's/${USER_NAME}/Old Name/g; s/${USER_EMAIL}//g' >"$T/identity/.claude/CLAUDE.md"
+grep -qxF -- "- Name: Old Name" "$T/identity/.claude/CLAUDE.md" ||
+  fail "need an old template with separate identity fields"
+install identity
+[ "$RC" -eq 0 ] || fail "identity upgrade" "$H/err"
+if grep -qF 'Old Name' "$H/.claude/CLAUDE.md"; then fail "stale name"; fi
+
 # CLAUDE_HOME a link to a folder: the kit's path rules name both the link and
 # the folder it resolves to, and the self-check misses no kit rule.
 mkdir -p "$T/lh/real"
@@ -327,6 +370,7 @@ grep -qF "kit hook no longer wired: PreToolUse Bash -> bash-guard.py" "$H/check"
   fail "the self-check does not name the missing bash-guard.py entry" "$H/check"
 install "space user"
 [ "$RC" -eq 0 ] || fail "the upgrade failed" "$H/err"
+if grep -F 'removed hook entry' "$H/out"; then fail "named an old default"; fi
 python3 -I - "$H/.claude" <<'PY' || fail "the upgrade left old bash-guard.py entries"
 import json, sys
 d = json.load(open(sys.argv[1] + "/settings.json"))
