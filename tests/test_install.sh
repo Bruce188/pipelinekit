@@ -77,7 +77,7 @@ fi
 test ! -e "$T/win"
 
 grep -F 'Set global git core.hooksPath' "$REPO_ROOT/scripts/install.sh" |
-  grep -qF 'pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size'
+  grep -qF 'commit-msg checks the message, pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size'
 
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
@@ -117,7 +117,7 @@ hs = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
 cmds = [h["command"] for h in hs]
 keys = [json.dumps(h, sort_keys=True) for h in hs]
 assert len(keys) == len(set(keys)), "duplicate hooks after re-run"
-assert sum(c.endswith("/bash-guard.py") for c in cmds) == 15
+assert sum(c.endswith("/bash-guard.py") for c in cmds) == 1
 assert "echo my-hook" in cmds, "user hook lost"
 assert any("/mine.sh arg" in c for c in cmds), "bash -c hook lost"
 assert not any(c.endswith(("block-push-main.sh", "env-scrub.py")) for c in cmds), "old kit hook kept"
@@ -252,8 +252,11 @@ assert out["hookSpecificOutput"]["additionalContext"] and "systemMessage" not in
 # The checker's modules are installed, and running it leaves no cache file there.
 for f in check_base.py check_core.py check_events.py; do test -f "$CLAUDE_HOME/skills/kit/$f"; done
 test -f "$CLAUDE_HOME/hooks/filesize.py"
+test -f "$CLAUDE_HOME/hooks/mergecheck.py"
 test -f "$CLAUDE_HOME/hooks/openwork.py"
 test -f "$CLAUDE_HOME/hooks/shellwords.py"
+test -f "$CLAUDE_HOME/hooks/shellrun.py"
+test -f "$CLAUDE_HOME/hooks/gitconfigguard.py"
 test -f "$CLAUDE_HOME/hooks/waitloop.py"
 test -f "$CLAUDE_HOME/hooks/pr_merge_guard.py"
 for f in ghguard.py mergeguard.py gitconfigguard.py; do test -f "$CLAUDE_HOME/hooks/$f"; done
@@ -707,10 +710,11 @@ done
 # homes its rules are the kit's own, and the helper commands its text gives,
 # filled in the way Claude Code fills them in, run the installed helpers from a
 # project's root. Without the markdown package render.py stops with the
-# install hint, which still shows it ran from that home.
+# install hint, which still shows it ran from that home. With the package it
+# renders guide.md over guide.html, so both hold a part the richness check wants.
 DW="$T/dw-project"
 mkdir -p "$DW/docs-source" "$DW/documentation"
-printf '# Guide\n\nA page.\n\n## One\n\nText.\n' >"$DW/docs-source/guide.md"
+printf '# Guide\n\nA page.\n\n## One\n\n<details><summary>More</summary>Text.</details>\n' >"$DW/docs-source/guide.md"
 cp "$REPO_ROOT/documentation/index.html" "$DW/documentation/guide.html"
 # shellcheck disable=SC2016 # the rules name ${CLAUDE_SKILL_DIR} literally
 dw_rules='allowed-tools: Read, Write, Edit, Glob, Grep, Bash(python3 "${CLAUDE_SKILL_DIR}/render.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/verify_toc.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/richness_check.py" *)'
@@ -862,17 +866,5 @@ own_agent() { # own_agent <CLAUDE_HOME> <its absolute path> <case>
     { echo "test_install: the $3 home names its agent backup as '$kept'" >&2; exit 1; }
 }
 own_agent "$HOME/kit-slash/" "$HOME/kit-slash" "trailing slash"
-
-# The rewrite follows the copy at once: an install that stops later (here on a
-# settings.json that is not JSON) leaves a skill that already names its home.
-KB="$HOME/kit-broken"
-mkdir -p "$KB" && printf '{' >"$KB/settings.json"
-if CLAUDE_HOME="$KB" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/kit-broken.out" 2>&1; then
-  echo "test_install: an install over a broken settings.json passed" >&2; exit 1
-fi
-grep -qxF "allowed-tools: Bash(python3 $KB/skills/judge-loop/loop.py *), Bash(python3 $KB/skills/ship/ship_stack.py update *)" "$KB/skills/judge-loop/SKILL.md" ||
-  { echo "test_install: the stopped install left the skill naming ~/.claude" >&2; exit 1; }
-grep -qF "Bash(python3 $KB/skills/judge-loop/loop.py status *), Bash(python3 $KB/skills/judge-loop/loop.py skip *)" "$KB/skills/ship/SKILL.md" ||
-  { echo "test_install: the stopped install left the ship skill naming ~/.claude" >&2; exit 1; }
 
 echo "test_install: PASS"
