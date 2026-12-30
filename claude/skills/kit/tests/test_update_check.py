@@ -5,8 +5,12 @@ The install comes from conftest.py; origin is a local repository.
 
 import json
 import os
+import shutil
 import subprocess
+import threading
 import time
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from check_fixtures import check, check_py, edit_json, state
@@ -38,9 +42,11 @@ def git(kit, cwd, *args):
     return p.stdout.strip()
 
 
-@pytest.fixture
-def tracked(kit, tmp_path):
-    """The install says it came from a checkout whose origin is a local repo."""
+@pytest.fixture(scope="module")
+def repositories(installed, tmp_path_factory):
+    """Seed both repositories once. The relative remote survives each copy."""
+    kit = installed
+    tmp_path = tmp_path_factory.mktemp("repositories")
     origin, work = tmp_path / "origin.git", tmp_path / "work"
     git(kit, tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
     git(kit, tmp_path, "init", "-q", "-b", "main", str(work))
@@ -49,9 +55,18 @@ def tracked(kit, tmp_path):
     (work / "scripts" / "install.sh").write_text("exit 0\n")
     git(kit, work, "add", "f0", "scripts")
     git(kit, work, "commit", "-qm", "feat: start")
-    git(kit, work, "remote", "add", "origin", str(origin))
+    git(kit, work, "remote", "add", "origin", "../origin.git")
     git(kit, work, "push", "-q", "origin", "main")
-    head = git(kit, work, "rev-parse", "HEAD")
+    return tmp_path, git(kit, work, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def tracked(kit, tmp_path, repositories):
+    """The install says it came from a checkout whose origin is a local repo."""
+    template, head = repositories
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    for repo in (origin, work):
+        shutil.copytree(template / repo.name, repo, symlinks=True)
     edit_json(
         kit,
         "pipelinekit/manifest.json",
@@ -327,12 +342,26 @@ def test_updates_line_is_shown_without_verbose(tracked):
     assert f"[pass] ahead of origin/main: this install is from {new[:7]}" in out
 
 
-def test_no_answer_says_when_it_was_asked_and_how_to_ask_again(tracked):
+def test_no_answer_says_when_it_was_asked_and_how_to_ask_again(
+    tracked, monkeypatch, capsys
+):
     kit = tracked["kit"]
     work = tracked["work"]
+    # Only the update clock stands still during the real probes. Otherwise
+    # their runtime can round a 30-minute-old answer up to 31 minutes.
+    now = int(time.time())
+    monkeypatch.setattr(check_py, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.chdir(kit["root"])
+
+    def report(*args):
+        with patch.dict(os.environ, {**kit["env"], **ON}, clear=True):
+            rc = check_py.main(list(args))
+        captured = capsys.readouterr()
+        assert rc == 0, captured
+        return captured.out + captured.err
+
     git(kit, work, "remote", "set-url", "origin", str(work / "no"))
-    rc, out = check(kit, env=ON)
-    assert rc == 0, out
+    out = report()
     assert (
         "[info] not checked: origin did not answer (offline, no access or no such "
         "remote), checked just now"
@@ -340,13 +369,15 @@ def test_no_answer_says_when_it_was_asked_and_how_to_ask_again(tracked):
     assert "fix: origin is asked again 1 hour after that; to ask now: python3 " in out
     assert "skills/kit/check.py --refresh" in out
     saved = json.loads(cache(kit).read_text())
-    saved["checked_at"] -= 30 * 60
-    cache(kit).write_text(json.dumps(saved))
+    assert saved["state"] == "unreachable" and saved["checked_at"] == now
+    now += 30 * 60
     git(kit, work, "remote", "set-url", "origin", str(tracked["origin"]))
-    rc, out = check(kit, env=ON)
-    assert "did not answer (offline, no access or no such remote), checked 30 " in out
-    rc, out = check(kit, "--refresh", env=ON)
-    assert rc == 0 and "[pass] up to date with origin/main" in out, out
+    out = report()
+    assert "did not answer (offline, no access or no such remote)" in out, out
+    assert "checked 30 minutes ago" in out, out
+    assert json.loads(cache(kit).read_text()) == saved
+    out = report("--refresh")
+    assert "[pass] up to date with origin/main" in out, out
     assert json.loads(cache(kit).read_text())["state"] == "ok"
 
 
@@ -393,12 +424,12 @@ def test_a_checkout_without_the_installer_is_named_so(tracked):
 
 
 def test_origin_is_asked_while_the_other_checks_run(tracked, monkeypatch, tmp_path):
-    # A remote that does not answer costs no time of its own: it is asked
-    # while the probes run, and they take seconds anyway.
+    # Neither task can finish until both have started.
+    overlap = threading.Barrier(2, timeout=3)
     asked = []
 
     def slow_remote(checkout, branch):
-        time.sleep(2)
+        overlap.wait()
         asked.append(branch)
         return {"state": "unreachable", "commit": ""}
 
@@ -406,7 +437,7 @@ def test_origin_is_asked_while_the_other_checks_run(tracked, monkeypatch, tmp_pa
     monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("HOME", str(tracked["kit"]["user"]))
     monkeypatch.setattr(check_py, "ask_remote", slow_remote)
-    monkeypatch.setattr(check_py, "probe", lambda c: time.sleep(2))
+    monkeypatch.setattr(check_py, "probe", lambda c: overlap.wait())
     monkeypatch.setattr(check_py, "check_environment", lambda c: None)
     start = time.monotonic()
     c = check_py.run_checks(str(tracked["kit"]["home"]), False)

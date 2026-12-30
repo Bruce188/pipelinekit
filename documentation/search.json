@@ -1,5 +1,11 @@
 [
   {
+    "title": "CI runners",
+    "slug": "ci-runners",
+    "excerpt": "The workflow .github/workflows/ci.yml runs on GitHub's runners. Repository variables move its jobs to larger hosted runners, such as Blacksmith's, and back, without a change to the workflow. This…",
+    "quadrant": "how-to"
+  },
+  {
     "title": "Components",
     "slug": "components",
     "excerpt": "This page lists what pipelinekit v0.1.0 installs and what each part does.",

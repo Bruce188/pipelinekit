@@ -1,4 +1,4 @@
-"""Fixtures of the kit tests: one real install per test file, and a copy per test."""
+"""Fixtures of the kit tests: one real install per worker, and a copy per test."""
 
 import os
 import shutil
@@ -10,7 +10,7 @@ from check_fixtures import (
 )
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def installed(tmp_path_factory):
     """One real install into a throwaway HOME, kept as a template."""
     root = tmp_path_factory.mktemp("kit")
@@ -62,4 +62,4 @@ def kit(installed):
     """A fresh copy of the install at the same path (settings hold that path)."""
     shutil.rmtree(installed["user"])
     shutil.copytree(installed["root"] / "template", installed["user"], symlinks=True)
-    return installed
+    return {**installed, "env": installed["env"].copy()}

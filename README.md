@@ -354,9 +354,7 @@ python3 claude/skills/docs-writer/render.py   # renders every docs-source/*.md; 
 for t in claude/hooks/tests/test_*.sh; do bash "$t"; done   # git hooks
 python3 -m pytest claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests \
   claude/skills/judge-loop/tests claude/skills/garden/tests
-bash tests/test_install.sh
-bash tests/test_install_serena.sh
-bash tests/test_install_edges.sh
+bash tests/side-by-side.sh tests/test_install*.sh
 bash claude/skills/docs-writer/tests/test_render.sh
 bash claude/skills/docs-writer/tests/test_richness_threshold.sh
 ```

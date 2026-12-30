@@ -12,69 +12,90 @@ on:
 permissions:
   contents: read
 
-concurrency:  # a newer push to the same pull request cancels the older run; every other run has a group of its own
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# A newer run cancels the older one of the same pull request, and a newer run
+# started by hand the older one of the same branch. The two kinds do not cancel
+# each other: a cancelled check on the commit under review blocks its merge.
+# Every other run has a group of its own, so nothing cancels it: pushes to main,
+# the scheduled run, and runs started by hand on main or a release branch.
+concurrency:
+  group: >-
+    ci-${{ github.workflow }}-${{ github.event.pull_request.number
+    || (github.event_name == 'workflow_dispatch' && github.ref_name != github.event.repository.default_branch
+    && !startsWith(github.ref_name, 'release/') && github.ref)
+    || github.run_id }}
+  cancel-in-progress: true
 
+# Repository variables pick the runners: CI_RUNNER for the small jobs,
+# CI_RUNNER_LARGE for the Python tests on Linux, CI_RUNNER_MACOS for macOS.
+# Without them, and for a pull request from a fork, every job runs on GitHub's.
+# hooks-python39 always does: it needs an image that has Python 3.9.
+# See docs-source/ci-runners.md. Each job has a time limit so a job that hangs
+# cannot hold its runner for six hours.
 jobs:
-  lint:
-    name: lint
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    env:
-      CI: '1'
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: '3.11'
-      - name: Restore apt cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: /var/cache/apt/archives
-          key: apt-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml') }}
-      - name: Restore pip cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: ~/.cache/pip
-          key: pip-${{ runner.os }}-${{ hashFiles('pyproject.toml') || 'no-pyproject' }}
-      - name: Install shellcheck
-        run: sudo apt-get update && sudo apt-get install -y shellcheck
-      - name: Run shellcheck
-        run: shellcheck -S warning claude/hooks/tests/*.sh claude/git-hooks/* scripts/*.sh scripts/cloud/*.sh tests/*.sh
-      - name: Install ruff
-        if: hashFiles('pyproject.toml') != ''
-        # Pinned: a new ruff can change the format or add a rule, which would
-        # fail CI with no code change. CONTRIBUTING.md names the same version.
-        run: pip install --user ruff==0.17.7
-      - name: Run ruff
-        if: hashFiles('pyproject.toml') != ''
-        # The whole repo, so a new skill is linted without editing this step.
-        run: ruff check . && ruff format --check .
-
-  selftests:
-    name: selftests
+  # List the longest Linux suites first. GitHub can hand out runners gradually.
+  tests:
+    name: tests (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu
-            runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-          - os: macos
-            runs-on: macos-latest
+          - name: ship and garden, ubuntu
+            ship: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LARGE || 'ubuntu-24.04' }}
+          - name: self-check, ubuntu
+            self-check: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LARGE || 'ubuntu-24.04' }}
+          - name: judge loop, ubuntu
+            judge: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LARGE || 'ubuntu-24.04' }}
+          - name: kit, ubuntu
+            kit: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LARGE || 'ubuntu-24.04' }}
+          - name: hooks, ubuntu
+            hooks: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LARGE || 'ubuntu-24.04' }}
+          - name: installer updates, ubuntu
+            updates: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+          - name: installer, ubuntu
+            installer: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+          - name: docs-writer, ubuntu
+            docs-writer: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+          # Both Macs use one pytest worker per core. The first finishes
+          # its shell suites before starting pytest, then runs docs-writer.
+          - name: shell, ship and hooks, macos
+            updates: true
+            installer: true
+            ship: true
+            hooks: true
+            docs-writer: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_MACOS || 'macos-latest' }}
+          - name: kit and judge loop, macos
+            self-check: true
+            kit: true
+            judge: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_MACOS || 'macos-latest' }}
     runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 30
     env:
       CI: '1'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          fetch-depth: 0  # tests/test_install.sh seeds old kit files from history
+          fetch-depth: ${{ (matrix.installer || matrix.updates) && '0' || '1' }}  # the installer tests seed old kit files from history
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.11'
+          # The installer tests need no packages, and an empty cache is an error.
+          cache: ${{ (matrix.docs-writer || (!matrix.installer && !matrix.updates)) && 'pip' || '' }}
+          cache-dependency-path: 'tests/requirements*.txt'
+      - name: Install the tests' packages
+        if: matrix.ship || matrix.hooks || matrix.kit || matrix.self-check || matrix.judge
+        run: python -m pip install --user -r tests/requirements-core.txt
       - name: Install gitleaks
         # Pinned, and checked against the release's own checksums: without it
         # the tests of the secret scan cannot show that a secret is found.
@@ -91,25 +112,62 @@ jobs:
           echo "$sum  gitleaks.tar.gz" | shasum -a 256 -c -
           mkdir -p gitleaks-bin && tar -xzf gitleaks.tar.gz -C gitleaks-bin gitleaks
           echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
+      - name: Resolve the macOS git executable once for all test steps
+        if: runner.os == 'macOS'
+        run: |
+          if [ "$(command -v git)" = /usr/bin/git ]; then
+            mkdir -p "$RUNNER_TEMP/git-bin"
+            ln -s "$(xcrun --find git)" "$RUNNER_TEMP/git-bin/git"
+            echo "$RUNNER_TEMP/git-bin" >> "$GITHUB_PATH"
+          fi
+      - name: Run installer edge cases, updates and CI reporting
+        if: matrix.updates && !cancelled()
+        run: bash tests/side-by-side.sh tests/test_install_edges.sh tests/test_install_updates.sh tests/test_ci_report.sh
       - name: Run git-hook and installer tests
-        run: |
-          for t in claude/hooks/tests/test_*.sh tests/test_*.sh; do
-            bash "$t"
-          done
-      - name: Run python hook, self-check, ship, judge loop and garden tests
-        run: python -m pip install --user pytest markdown pygments && python -m pytest -q claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests claude/skills/judge-loop/tests claude/skills/garden/tests
+        if: matrix.installer && !cancelled()
+        run: bash tests/side-by-side.sh claude/hooks/tests/test_*.sh tests/test_install.sh tests/test_install_homes.sh tests/test_install_serena.sh
+      # One worker per core of the runner, whatever its size.
+      - name: Run ship and garden tests
+        if: matrix.ship && !cancelled()
+        run: python -m pytest -q claude/skills/ship/tests claude/skills/garden/tests --numprocesses=logical --dist=worksteal --durations=40
+      - name: Run hook tests
+        if: matrix.hooks && !cancelled()
+        run: python -m pytest -q claude/hooks/tests --numprocesses=logical --dist=worksteal --durations=40
+      - name: Run judge loop tests
+        if: matrix.judge && !cancelled()
+        run: python -m pytest -q claude/skills/judge-loop/tests --numprocesses=logical --dist=worksteal --durations=40
+      # Use the same glob in both steps so each new kit test runs once.
+      - name: Run self-check tests
+        if: matrix.self-check && !cancelled()
+        run: python -m pytest -q claude/skills/kit/tests/test_check*.py --numprocesses=logical --dist=worksteal --durations=40
+      - name: Run remaining kit tests
+        if: matrix.kit && !cancelled()
+        run: python -m pytest -q claude/skills/kit/tests --ignore-glob='claude/skills/kit/tests/test_check*.py' --numprocesses=logical --dist=worksteal --durations=40
+      # A full self-check launches a browser probe whenever Playwright is
+      # installed. Only docs-writer needs it, so install it last on the Mac.
+      - name: Install docs-writer packages
+        if: matrix.docs-writer && !cancelled()
+        run: python -m pip install --user -r tests/requirements.txt
+      - name: Cache the docs-writer browser
+        if: matrix.docs-writer && !cancelled()
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/requirements.txt') }}
+      - name: Install the docs-writer tests' browser
+        if: matrix.docs-writer && !cancelled()
+        # test_interactive.py runs it without a window; it prints SKIP without one.
+        run: python -m playwright install --with-deps --only-shell chromium
       - name: Run docs-writer tests
-        run: |
-          python -m pip install --user markdown pygments playwright
-          python -m playwright install --with-deps chromium  # test_interactive.py; prints SKIP without it
-          bash claude/skills/docs-writer/tests/test_render.sh
-          bash claude/skills/docs-writer/tests/test_richness_threshold.sh
+        if: matrix.docs-writer && !cancelled()
+        run: bash tests/side-by-side.sh claude/skills/docs-writer/tests/test_*.sh
 
   hooks-python39:
     name: hooks-python39
     # The hooks start with the machine's python3, which is 3.9 on macOS.
     # setup-python has no 3.9 for the newest Ubuntu image.
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -118,7 +176,7 @@ jobs:
         with:
           python-version: '3.9'
       - name: Install gitleaks
-        # The same pinned release as in selftests.
+        # The same pinned release as in the tests jobs.
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
@@ -126,11 +184,12 @@ jobs:
           mkdir -p gitleaks-bin && tar -xzf gitleaks.tar.gz -C gitleaks-bin gitleaks
           echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
       - name: Run the hook tests on Python 3.9
-        run: python3 -m pip install pytest && python3 -c 'import sys; assert sys.version_info[:2] == (3, 9)' && python3 -m pytest -q claude/hooks/tests
+        run: python3 -m pip install pytest pytest-xdist && python3 -c 'import sys; assert sys.version_info[:2] == (3, 9)' && python3 -m pytest -q claude/hooks/tests --numprocesses=logical --dist=worksteal
 
-  install-smoke:
-    name: install-smoke
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+  lint:
+    name: lint
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
     env:
       CI: '1'
     steps:
@@ -140,14 +199,32 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.11'
+      - name: Install shellcheck
+        # GitHub's Ubuntu image has it; another runner's may not.
+        run: command -v shellcheck || { sudo apt-get update && sudo apt-get install -y shellcheck; }
+      - name: Run shellcheck
+        run: shellcheck -S warning claude/hooks/tests/*.sh claude/git-hooks/* scripts/*.sh scripts/cloud/*.sh tests/*.sh
+      - name: Install ruff
+        if: hashFiles('pyproject.toml') != ''
+        # Pinned: a new ruff can change the format or add a rule, which would
+        # fail CI with no code change. CONTRIBUTING.md names the same version.
+        run: pip install --user ruff==0.17.7
+      - name: Run ruff
+        if: hashFiles('pyproject.toml') != ''
+        # The whole repo, so a new skill is linted without editing this step.
+        run: ruff check . && ruff format --check .
       - name: Run install.sh into scratch HOME
+        if: ${{ !cancelled() }}
+        id: smoke
         run: |
           SMOKE_HOME="$(mktemp -d)"
           echo "SMOKE_HOME=$SMOKE_HOME" >> "$GITHUB_ENV"
           HOME="$SMOKE_HOME" bash scripts/install.sh --no-serena
       - name: Self-check passes on the fresh install
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         run: HOME="$SMOKE_HOME" python3 "$SMOKE_HOME/.claude/skills/kit/check.py"
       - name: Self-check reports a removed hook
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         run: |
           rm "$SMOKE_HOME/.claude/hooks/bash-guard.py"
           rc=0
@@ -158,9 +235,10 @@ jobs:
 
   report:
     name: report
-    needs: [lint, selftests, hooks-python39, install-smoke]
-    if: ${{ failure() && github.event_name == 'schedule' }}
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    needs: [tests, hooks-python39, lint]
+    if: ${{ github.event_name == 'schedule' && (failure() || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: write

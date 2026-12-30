@@ -30,6 +30,9 @@ install() {
 }
 seed() { mkdir -p "$T/$1/.claude/skills"; }
 
+# Three independent groups use separate homes under T. Keep each sequence
+# of installs in the same home together, and wait for all before cleanup.
+(
 # A json.py in the folder the installer starts from is not imported by its
 # Python steps: the install succeeds and the planted module never runs.
 mkdir -p "$T/cwd"
@@ -255,6 +258,9 @@ if grep -qF 'post-edit-format.sh' "$H/.claude/settings.json"; then
   fail "settings.json still names the retired hook"
 fi
 
+) &
+homes_pid=$!
+
 # The cases below came from test_install.sh, which installs with this identity.
 export USER_NAME="Test User" USER_EMAIL="test@example.com"
 
@@ -276,6 +282,7 @@ fd_backups() {
 }
 fd_is_kit() { diff -r "$KIT_FD" "$FH/.claude/skills/frontend-design" >/dev/null; }
 
+(
 # (a) A hand-made skill before the first install: moved to a backup once.
 fd_home a
 mkdir "$FH/.claude/skills/frontend-design"
@@ -367,6 +374,9 @@ fd_install
 B=("$FH"/.claude/pipelinekit/backup/*)
 grep -qx "a second file" "${B[0]}"
 fd_is_kit
+) &
+design_pid=$!
+
 # nothing_copied: a stopped install copied no kit file and created no folder of
 # the kit's, and left no empty backup folder behind.
 nothing_copied() {
@@ -380,6 +390,7 @@ nothing_copied() {
     echo "test_install_edges: a stopped install left an empty backup folder" >&2; exit 1
   fi
 }
+(
 # (h), (i): the own folder cannot be moved. The installer stops with one line of
 # its own, without mkdir's or mv's text, and leaves the folder as it was.
 fd_cannot_move() { # fd_cannot_move <tool whose text must not show>
@@ -662,4 +673,12 @@ if grep -qF 'kept your own' "$FH/out"; then
 fi
 cmp "$REPO_ROOT/claude/agents/kit-judge.md" "$FH/.claude/agents/kit-judge.md"
 
+) &
+backups_pid=$!
+
+failed=0
+for pid in "$homes_pid" "$design_pid" "$backups_pid"; do
+  wait "$pid" || failed=1
+done
+[ "$failed" -eq 0 ] || exit 1
 echo "test_install_edges: PASS"

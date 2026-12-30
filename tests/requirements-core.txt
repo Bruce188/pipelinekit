@@ -1,0 +1,5 @@
+# Python suite, including the rendered-page checks.
+markdown==3.11.5
+pygments==2.21.1
+pytest==9.2.0
+pytest-xdist==3.9.0

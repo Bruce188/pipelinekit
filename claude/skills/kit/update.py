@@ -65,6 +65,7 @@ MAX_SUBJECTS = 30
 ANSWER_TIMEOUT = 15  # seconds origin gets to say what it has
 FETCH_TIMEOUT = 60
 INSTALL_TIMEOUT = 900
+LEFT_CHILD_WAIT = 5  # seconds a child the installer left may hold its output open
 WARN = "[install][warn] "
 # What `git rev-parse` prints: a SHA-1 or a SHA-256 id, nothing in between.
 FULL_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -368,10 +369,10 @@ def run_installer(
         raise
     # A child the installer left running can hold the pipe open: it is ended,
     # so nothing it says comes after the result line.
-    reader.join(timeout=5)
+    reader.join(timeout=LEFT_CHILD_WAIT)
     if reader.is_alive():
         end_group()
-        reader.join(timeout=5)
+        reader.join(timeout=LEFT_CHILD_WAIT)
     done.set()
     if not reader.is_alive():
         proc.stdout.close()

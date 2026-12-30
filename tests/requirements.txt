@@ -1,0 +1,3 @@
+# Only docs-writer needs the browser.
+-r requirements-core.txt
+playwright==1.66.1

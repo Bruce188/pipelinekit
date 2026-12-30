@@ -9,6 +9,7 @@ JSON file, with head commits read from that bare repository.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -115,7 +116,7 @@ def write(repo, name, text, message):
 class Stack:
     """A work clone with main <- feat/a <- feat/b <- feat/c pushed to origin."""
 
-    def __init__(self, tmp, monkeypatch):
+    def __init__(self, tmp, monkeypatch, template=None):
         self.tmp = tmp
         bin_dir = tmp / "bin"
         bin_dir.mkdir()
@@ -140,8 +141,20 @@ class Stack:
         }.items():
             monkeypatch.setenv(key, value)
         monkeypatch.delenv("GH_HOST", raising=False)
-        git(tmp, "init", "-q", "--bare", "-b", "main", str(self.origin))
         self.work = tmp / "work"
+        if template is None:
+            self.build(tmp)
+        else:  # copying is much faster than the git commands of build()
+            for name in ("origin.git", "work"):
+                shutil.copytree(template.tmp / name, tmp / name, symlinks=True)
+            config = self.work / ".git" / "config"
+            text = config.read_text()
+            assert str(template.origin) in text
+            config.write_text(text.replace(str(template.origin), str(self.origin)))
+        monkeypatch.chdir(self.work)
+
+    def build(self, tmp):
+        git(tmp, "init", "-q", "--bare", "-b", "main", str(self.origin))
         git(tmp, "init", "-q", "-b", "main", str(self.work))
         git(self.work, "remote", "add", "origin", URL)
         git(self.work, "config", f"url.{self.origin}.insteadOf", URL)
@@ -152,7 +165,6 @@ class Stack:
             write(self.work, name, branch + "\n", f"feat: add {name}")
         git(self.work, "switch", "-q", "main")
         git(self.work, "push", "-q", "origin", "main", *STACK)
-        monkeypatch.chdir(self.work)
 
     def set_prs(self, prs):
         (self.gh / "prs.json").write_text(json.dumps(prs))
@@ -200,9 +212,15 @@ class Stack:
         return {b: self.on_origin(b) for b in STACK}
 
 
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    with pytest.MonkeyPatch.context() as patch:
+        return Stack(tmp_path_factory.mktemp("stack"), patch)
+
+
 @pytest.fixture
-def st(tmp_path, monkeypatch):
-    return Stack(tmp_path, monkeypatch)
+def st(tmp_path, monkeypatch, built):
+    return Stack(tmp_path, monkeypatch, built)
 
 
 def update(capsys, *args):

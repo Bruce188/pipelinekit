@@ -227,13 +227,34 @@ def test_a_lock_it_cannot_trust_or_open_is_skipped(tmp_path, make):
 def test_the_suite_is_the_folders_ci_runs():
     ci = (REPO / ".github" / "workflows" / "ci.yml").read_text()
     runs = [
-        ln.split("-m pytest -q", 1)[1].split()
+        [a for a in ln.split("-m pytest -q", 1)[1].split() if not a.startswith("-")]
         for ln in ci.splitlines()
         if "-m pytest -q" in ln
     ]
-    assert runs.count(SUITE) == 1
-    # Any other run is a part of the suite, such as the hooks on Python 3.9.
-    assert all(set(run) < set(SUITE) for run in runs if run != SUITE)
+    # The hooks run once more, alone, on Python 3.9.
+    runs.remove(["claude/hooks/tests"])
+    # Some kit files have a job of their own, and the run of their folder leaves
+    # them out: test_workflow.py checks that each file runs once.
+    runs.remove(["claude/skills/kit/tests/test_check*.py"])
+    # In parts, each folder in one of them.
+    assert sorted(folder for run in runs for folder in run) == sorted(SUITE)
+
+
+def test_the_full_run_with_workers_takes_the_lock_once(tmp_path):
+    pytest.importorskip("xdist")
+    lock = tmp_path / "suite.lock"
+    fd = hold(lock)
+    try:
+        ((code, out),) = finish(
+            start(tmp_path, [*SUITE, "-n2"], PIPELINEKIT_TEST_LOCK_WAIT="1")
+        )
+    finally:
+        os.close(fd)
+    assert code not in (0, 5) and "waiting for the test lock" in out, out
+    # Free again: the run takes it, and its own workers do not wait for it.
+    ((code, out),) = finish(start(tmp_path, [*SUITE, "-n2"]))
+    assert code in (0, 5) and "Another full test run" not in out, out
+    assert lock.read_text().startswith("pid ")
 
 
 @pytest.mark.skipif(not os.path.isdir("/tmp"), reason="no /tmp")

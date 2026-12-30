@@ -43,8 +43,8 @@ def stack_state(
 
 
 @pytest.fixture
-def sb(tmp_path):
-    return Sandbox(tmp_path)
+def sb(tmp_path, template):
+    return Sandbox(tmp_path, template)
 
 
 def item(pr, open_=True, settled=None):
