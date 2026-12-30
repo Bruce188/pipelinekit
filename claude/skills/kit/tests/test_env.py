@@ -73,13 +73,16 @@ def test_a_manifest_whose_env_is_not_a_table_of_texts(kit, env):
     assert "settings.env is not a table of names and values" in check(kit)[1]
 
 
-def test_the_opus_version_is_written_in_the_template_only():
-    """One place to change: the installer, /kit and the docs do not repeat it."""
+def test_only_the_template_and_one_docs_page_name_the_opus_version():
+    """The installer and /kit read the template; the docs page must match it."""
+    page = REPO / "docs-source" / "judge-models.md"
+    section = page.read_text(encoding="utf-8").split("\n## Which Opus\n")[1]
+    assert f"`{ENV[OPUS]}`" in section.split("\n## ")[0]
     roots = ("claude", "scripts", "docs-source")
     paths = [p for r in roots for p in (REPO / r).rglob("*") if p.is_file()]
     named = [
         p.relative_to(REPO).as_posix()
         for p in [*paths, REPO / "README.md"]
-        if p != TEMPLATE and ENV[OPUS].encode() in p.read_bytes()
+        if p not in (TEMPLATE, page) and ENV[OPUS].encode() in p.read_bytes()
     ]
     assert named == []
