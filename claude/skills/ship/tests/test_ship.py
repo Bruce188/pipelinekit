@@ -102,9 +102,22 @@ def test_merge_refuses_a_record_for_an_older_commit(sb):
     assert "test again" in refused(sb, "tested", 1).stdout
 
 
-def test_merge_refuses_a_failed_check(sb):
+@pytest.mark.parametrize(
+    "conclusion",
+    [
+        "FAILURE",
+        "CANCELLED",
+        "TIMED_OUT",
+        "ACTION_REQUIRED",
+        "STALE",
+        "STARTUP_FAILURE",
+    ],
+)
+def test_merge_refuses_a_failed_check(sb, conclusion):
     sb.passed()
-    sb.state(pr=sb.pr(statusCheckRollup=[check("lint"), check("selftests", "FAILURE")]))
+    sb.state(
+        pr=sb.pr(statusCheckRollup=[check("lint"), check("selftests", conclusion)])
+    )
     done = refused(sb, "ci", 1)
     assert "failed: selftests" in done.stdout
     assert "gh run view 42 --log-failed" in done.stdout
