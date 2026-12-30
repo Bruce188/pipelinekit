@@ -634,11 +634,7 @@ def done_line(st, left, actions):
     return f"{head}. Next: {steps}"
 
 
-def leftovers_next(st, actions):
-    return f"{owner_next(st)}{finish_step(st, True, actions)}{after_next(st)}"
-
-
-def budget_line(st, actions):
+def budget_line(st, left, actions):
     k, _ = open_counts(st)
     avg = average_text(st["rounds"][-1]["average"])
     head = "Budget used: "
@@ -648,15 +644,16 @@ def budget_line(st, actions):
     return (
         f"{head}{count(len(st['rounds']), 'round')}, average {avg}, "
         f"{count(k, 'item')} left{settled_suffix(st)}. "
-        f"Next: {leftovers_next(st, actions)}"
+        f"Next: {owner_next(st)}{finish_step(st, left, actions)}{after_next(st)}"
     )
 
 
-def accepted_line(st, actions):
+def accepted_line(st, left, actions):
     k, b = open_counts(st)
     return (
         f"Accepted: by the user in round {len(st['rounds'])} of {st['budget']} with "
-        f"{count(k, 'item')} left ({b} blocking). Next: {leftovers_next(st, actions)}"
+        f"{count(k, 'item')} left ({b} blocking). "
+        f"Next: {owner_next(st)}{finish_step(st, left, actions)}{after_next(st)}"
     )
 
 
@@ -692,23 +689,20 @@ def closing_line(loop, *, waiting=False, check_branches=True):
         and loop.kind == "build"
         and outcome in ("done", "budget", "accepted", "blocked", "spent", "stalled")
     )
-    entries = follow_ups(loop) if outcome == "done" or check else []
+    handover = outcome in ("done", "budget", "accepted")
+    entries = follow_ups(loop) if handover or check else []
+    left = bool(missing(entries))
     problems, actions = (
-        branch_problems(loop, issue_numbers(entries), every=False)
-        if check
-        else ([], [])
+        branch_problems(loop, issue_numbers(entries), stop=True) if check else ([], [])
     )
     lines = {
         "skip": skipped_line,
         "spent": spent_line,
         "blocked": blocked_line,
     }
-    if outcome == "done":
-        line = done_line(st, bool(missing(entries)), actions)
-    elif outcome == "budget":
-        line = budget_line(st, actions)
-    elif outcome == "accepted":
-        line = accepted_line(st, actions)
+    if handover:
+        render = {"done": done_line, "budget": budget_line, "accepted": accepted_line}
+        line = render[outcome](st, left, actions)
     elif waiting and outcome == "stalled":
         line = STALLED_WAIT
     elif waiting and outcome in ("ask", "blocked") and not stop_now(st):
@@ -722,6 +716,8 @@ def closing_line(loop, *, waiting=False, check_branches=True):
             "ask": ASK,
         }[outcome]
     head, sep, tail = line.partition(" Next: ")
+    if handover and st.get("later") and not left:
+        head += f" Later items in {loop.rel}/followups.md."
     for problem in problems:
         head += f" {problem}."
     if check and loop.ctx.branch != st["branch"]:

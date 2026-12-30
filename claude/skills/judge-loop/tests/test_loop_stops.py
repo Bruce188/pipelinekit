@@ -196,7 +196,7 @@ def test_a_round_of_nits_alone_stops_the_loop(sb):
     assert line in run.lines, run
     assert run.last.startswith("Stopped early by all-nits after round 1: 1 round"), run
     assert run.last.endswith(
-        "Next: loop.py leftovers --file, push the branch, open its pull request, "
+        "Next: loop.py leftovers --file, push the branch, fix gh (gh auth status), "
         "loop.py finish, then the acceptance test."
     ), run
     st = sb.state()

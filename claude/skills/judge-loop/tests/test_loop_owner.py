@@ -95,7 +95,7 @@ WAITS = (
     "before anything is filed and record the answer with loop.py settle <role> "
     "<id> --note <why> and --done (fixed) or --issue N (an issue opened for it, in "
     "private if it must not be public), then loop.py leftovers --file, push the "
-    "branch, open its pull request, loop.py finish, then the acceptance test."
+    "branch, fix gh (gh auth status), loop.py finish, then the acceptance test."
 )
 
 

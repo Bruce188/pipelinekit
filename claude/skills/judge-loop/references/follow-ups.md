@@ -122,8 +122,9 @@ number on their own line:
   the number, then run `round` again.
 
 End the line with `(#12)`, `(#12, #13)` or `(#12) (#13)`; a full stop may
-follow. A number earlier
-in the sentence does not file the work. Without gh, open the repository's
+follow. A number earlier in the sentence does not file the work. For a
+builder row or a decision left for later, the ship check requires a number
+other than the branch issue and the pull request. Without gh, open the repository's
 Issues tab on GitHub, choose New issue and copy the number to the end of
 the line. On GitHub, `finish` still needs gh to verify the numbers.
 Exit 2 refuses to close a round. Exit 3 at `finish` stops the handover

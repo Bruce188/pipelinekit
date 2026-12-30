@@ -142,7 +142,7 @@ WSL_SHARE = re.compile(
 FILE_URL = re.compile(r"\bfile:(?://(?=/))?(?=/)", re.I)
 # Leave URLs, relative paths and paths under the marks below intact.
 ABSOLUTE_PATH = re.compile(
-    r"(?<![\w./\\~>-])(?P<quote>[\"'`])?"
+    r"(?:(?<![\w./\\~>-])|(?<=-[IL]))(?P<quote>[\"'`])?"
     r"(?:[A-Za-z]:[\\/]|\\{2,}|(?<!:)//+|/(?!/))"
     r"(?(quote)[^\"'`\n]+(?P=quote)|[^\s\"'`<>|,;)\]]+)"
 )

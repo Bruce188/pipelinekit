@@ -149,8 +149,10 @@ def test_the_outcome_rows(sb):
     )
     assert run.last == (
         "Done: 10 from every judge in 2 rounds. "
-        "branch feat/1-x: not pushed. Next: push the branch, open its pull "
-        "request, loop.py finish, then the acceptance test."
+        "branch feat/1-x: not pushed. "
+        "branch feat/1-x: cannot check its pull request (gh is not installed). "
+        "Next: push the branch, fix gh "
+        "(gh auth status), loop.py finish, then the acceptance test."
     )
 
 
@@ -191,9 +193,11 @@ def test_done_with_two_improvements_left(sb):
     assert run.code == 0
     assert run.last == (
         "Done: 10 from every judge in 1 round, 2 improvements left. "
-        "branch feat/1-x: not pushed. Next: loop.py "
+        "branch feat/1-x: not pushed. "
+        "branch feat/1-x: cannot check its pull request (gh is not installed). "
+        "Next: loop.py "
         "leftovers --file, "
-        "push the branch, open its pull request, loop.py finish, then the acceptance "
+        "push the branch, fix gh (gh auth status), loop.py finish, then the acceptance "
         "test."
     )
 
@@ -242,7 +246,8 @@ def test_the_closing_lines_of_a_plan(sb):
 ACCEPTED_LINE = (
     "Accepted: by the user in round 1 of 4 with 1 item left (0 blocking). "
     "branch feat/1-x: not pushed. "
-    "Next: loop.py leftovers --file, push the branch, open its pull request, loop.py "
+    "branch feat/1-x: cannot check its pull request (gh is not installed). "
+    "Next: loop.py leftovers --file, push the branch, fix gh (gh auth status), loop.py "
     "finish, then the acceptance test."
 )
 
@@ -428,7 +433,12 @@ def test_a_blocked_round_shows_its_blocking_item(sb):
     run = play(sb, "build", 1, [9], blocking=True)
     assert (run.code, run.last) == (
         3,
-        loop.BLOCKED.replace(" Next:", " branch feat/1-x: not pushed. Next:"),
+        loop.BLOCKED.replace(
+            " Next:",
+            " branch feat/1-x: not pushed. "
+            "branch feat/1-x: cannot check its pull request (gh is not installed). "
+            "Next:",
+        ),
     )
     assert run.lines[1] == (
         "r1: average 9.0 | general 9 full win H risk L | "
@@ -652,7 +662,8 @@ def test_every_ten_with_a_settled_item_is_done(sb):
     done = (
         "Done: 10 from every judge in 2 rounds, 1 settled (0 blocking). "
         "branch feat/1-x: not pushed. "
-        "Next: push the branch, open its pull request, loop.py finish, then the "
+        "branch feat/1-x: cannot check its pull request (gh is not installed). "
+        "Next: push the branch, fix gh (gh auth status), loop.py finish, then the "
         "acceptance test."
     )
     assert (run.code, run.last) == (0, done)

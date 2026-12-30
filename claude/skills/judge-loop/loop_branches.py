@@ -12,10 +12,13 @@ from loop_text import GH_TIMEOUT, SHA, clean, count, say, show_branch
 
 ISSUE_REF = re.compile(r"(?<![\w/#])#([1-9][0-9]{0,8})\b")
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
-# The host of a remote URL (scheme://[user@]host or user@host:path).
-REMOTE_HOST = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]+@)?|[^@/:]+@)([^/:]+)")
+# The host of a remote URL (scheme://[user@]host or [user@]host:path).
+REMOTE_HOST = re.compile(
+    r"(?:[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]+@)?|"
+    r"(?=[^/:]{2,}:)(?:[^@/:]+@)?)([^/:]+)"
+)
 REMOTE_REPO = re.compile(
-    r"(?:[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]+@)?[^/]+/|[^@/:]+@[^/:]+:)"
+    r"(?:[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]+@)?[^/]+/|(?:[^@/:]+@)?[^/:]+:)"
     r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?"
 )
 
@@ -95,10 +98,21 @@ def missing_refs(text, numbers):
     return [f"#{n}" for n in numbers if n not in present]
 
 
-def branch_problems(loop, numbers, every=True):
+def valid_pulls(prs):
+    """Distinguish a valid empty result from an incomplete gh reply."""
+    return isinstance(prs, list) and all(
+        isinstance(p, dict)
+        and type(p.get("number")) is int
+        and p["number"] > 0
+        and p.get("state") in ("OPEN", "MERGED", "CLOSED")
+        for p in prs
+    )
+
+
+def branch_problems(loop, numbers, *, stop=False):
     """Problems and next steps for build branches and their pull requests.
     A gh that cannot answer counts as a problem.
-    Without every, a branch that is not pushed is named for that alone."""
+    On a stop line the next step refers to a single branch by default."""
     ctx = loop.ctx
     if loop.kind != "build":
         return [], []
@@ -126,8 +140,9 @@ def branch_problems(loop, numbers, every=True):
                     "number,state,headRefOid" + (",body" if numbers else ""),
                 ],
             )
-        pulls = [p for p in prs if isinstance(p, dict)] if isinstance(prs, list) else []
-        if github and not why and (not isinstance(prs, list) or len(pulls) != len(prs)):
+        pulls = prs if isinstance(prs, list) else []
+        if github and not why and not valid_pulls(prs):
+            pulls = []
             why = "gh gave no list of pull requests"
         if designated is not None:
             pulls = [p for p in pulls if p.get("number") == designated]
@@ -141,7 +156,7 @@ def branch_problems(loop, numbers, every=True):
             None,
         )
         merged = pr and pr["state"] == "MERGED"
-        subject = "each branch" if every else "the branch"
+        subject = "the branch" if stop else "each branch"
         if loop.st.get("stack"):
             subject = shown
         if pr and numbers:
@@ -189,10 +204,6 @@ def branch_problems(loop, numbers, every=True):
                 )
             else:
                 steps.append(f"push {subject}")
-            if not every:
-                if github and not pr:
-                    steps.append("open its pull request")
-                continue
         if not github:
             continue
         if why:
@@ -229,7 +240,7 @@ def on_github(ctx):
         return True
     host = hit.group(1).lower()
     # SSH configs often give each GitHub account its own github-<name> host.
-    ssh = ("@" in url and "://" not in url) or url.lower().startswith("ssh://")
+    ssh = "://" not in url or url.lower().startswith("ssh://")
     if ssh and re.fullmatch(r"github(?:\.com)?-[a-z0-9_-]+", host):
         return True
     return host in (

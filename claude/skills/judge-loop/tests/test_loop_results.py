@@ -86,8 +86,10 @@ def test_messages_walk_a_build_loop(sb):
     assert run.code == 0
     assert run.last == (
         "Done: 10 from every judge in 2 rounds. "
-        "branch feat/1-x: not pushed. Next: push the branch, open its pull "
-        "request, loop.py finish, then the acceptance test."
+        "branch feat/1-x: not pushed. "
+        "branch feat/1-x: cannot check its pull request (gh is not installed). "
+        "Next: push the branch, fix gh "
+        "(gh auth status), loop.py finish, then the acceptance test."
     )
     ends(sb.run("status"), 0, "Done: 10 from every judge in 2 rounds.")
     ends(sb.run("round"), 2, "Refused: no loop is open here.")
@@ -113,9 +115,11 @@ def test_the_five_outcome_lines_in_full(sb):
     assert run.code == 0
     assert run.last == (
         "Budget used: 2 rounds, average 9.0, 1 item left. "
-        "branch feat/1-x: not pushed. Next: loop.py leftovers "
+        "branch feat/1-x: not pushed. "
+        "branch feat/1-x: cannot check its pull request (gh is not installed). "
+        "Next: loop.py leftovers "
         f"--file (later items in docs/loops/{NAME}/build/followups.md), push the "
-        "branch, open its pull request, loop.py finish, then the acceptance test."
+        "branch, fix gh (gh auth status), loop.py finish, then the acceptance test."
     )
     sb.git("checkout", "-q", "-b", "feat/2-y", "main")
     sb.start_build(rel="b.py")
@@ -127,8 +131,9 @@ def test_the_five_outcome_lines_in_full(sb):
     assert run.last == (
         "Accepted: by the user in round 1 of 2 with 1 item left (0 blocking). "
         "branch feat/2-y: not pushed. "
+        "branch feat/2-y: cannot check its pull request (gh is not installed). "
         "Next: loop.py leftovers --kind build --name feat-2-y --file, push the "
-        "branch, open its pull request, loop.py finish --kind build --name "
+        "branch, fix gh (gh auth status), loop.py finish --kind build --name "
         "feat-2-y, then the acceptance test."
     )
     sb.git("checkout", "-q", "-b", "feat/3-z", "main")
