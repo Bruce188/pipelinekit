@@ -619,6 +619,7 @@ footer {
     <ul>
       <li class="lvl-2"><a href="#the-strongest-judge">The strongest judge</a></li>
       <li class="lvl-2"><a href="#which-model-and-why">Which model, and why</a></li>
+      <li class="lvl-2"><a href="#which-opus">Which Opus</a></li>
       <li class="lvl-2"><a href="#where-you-see-it">Where you see it</a></li>
     </ul>
   </aside>
@@ -704,6 +705,8 @@ footer {
 </tbody>
 </table>
 <p>A round counted before the loop recorded T3 cases keeps the strongest judge on Fable: the loop cannot tell whether that round showed a T3 case, so it does not guess.</p>
+<h2 id="which-opus">Which Opus</h2>
+<p>The kit's agents ask for <code>opus</code>, and left to itself each Claude Code version picks its own Opus for that name. The installer therefore sets <code>ANTHROPIC_DEFAULT_OPUS_MODEL</code> in the <code>env</code> block of <code>~/.claude/settings.json</code>, so <code>opus</code> means the same version on every machine: for the kit's agents, for <code>--model opus</code> and for <code>/model opus</code>. The version is written in one place, <code>claude/config/settings.template.json</code>; the installer and <code>/kit</code> read it from there. An install replaces another version it finds and prints both; <code>/kit</code> warns when the setting is missing or holds another version. An agent or a session that names a full model id is not affected.</p>
 <h2 id="where-you-see-it">Where you see it</h2>
 <ul>
 <li><code>loop.py brief</code> prints a <code>Model:</code> line under each judge's <code>Start:</code> line, for example <code>Model: opus (re-checks the fixes of round 2; no T3 case in it)</code>. Start each judge on the agent and model its <code>Start:</code> line names; the strongest judge on Opus starts as <code>kit-judge</code>.</li>
