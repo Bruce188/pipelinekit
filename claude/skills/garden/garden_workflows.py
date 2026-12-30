@@ -30,58 +30,290 @@ PLAIN = re.compile(r"[A-Za-z0-9_./$]")  # the start of a text without quotes
 PULL_REQUEST = re.compile(r"(?<![\w-])pull_request(?:_target)?(?![\w-])")
 
 
-def dotnet_restores(run):
-    """Check each command once, even on a line full of "dotnet"."""
-    run = run.replace("`\n", " ").replace("^\n", " ")
-    # Hide quoted separators and flags. An open quote ends at the next newline.
-    run = re.sub(r"""'[^'\n]*'?|"(?:[^"\\\n]|\\.)*"?""", '""', run)
-    if re.search(r"\bdotnet[ \t]+(?:tool[ \t]+)?restore\b", run):
-        return True
-    # --no-build also skips the implicit restore.
-    return any(
-        re.search(r"\bdotnet[ \t]+(?:build|test|publish|pack|run)\b", command)
-        and not re.search(r"[ \t]--no-(?:restore|build)(?=\s|$)", command)
-        for command in re.split(r"[\n;&|()]", run)
+# An Actions string can contain "}}" and two adjoining quotes stand for one.
+EXPRESSION = re.compile(r"(?:[^'}]|}(?!})|'[^']*')*}}")
+DYNAMIC = "\0"
+UNREADABLE = "\x01"
+VARIABLE = re.compile(r"\$(?:\{[^}]*\}|[\w@:*#?!-]+)|%[\w:]+%|!\w+!")
+HEREDOC = re.compile(r"""<<-?[ \t]*(['"]?)([\w.-]+)\1(?=\s|[;&|)]|$)""")
+
+
+def mask_expressions(run):
+    """Replace each expression before interpreting any shell syntax."""
+    parts = []
+    start = 0
+    while (at := run.find("${{", start)) >= 0:
+        parts.append(run[start:at])
+        end = EXPRESSION.match(run, at + 3)
+        if not end:
+            parts.append(UNREADABLE)
+            return "".join(parts)
+        parts.append(DYNAMIC)
+        start = end.end()
+    parts.append(run[start:])
+    return "".join(parts)
+
+
+def commands(run):
+    """Yield the words of each readable command. Never expand or run anything."""
+    run = mask_expressions(run) + "\n"
+    command, word, documents = [], [], []
+    quote = ""
+    outer_quotes = []
+    uncertain = False
+    i = 0
+    while i < len(run):
+        char = run[i]
+        if char == UNREADABLE:
+            return
+        if quote and char == quote:
+            quote = ""
+        elif quote == "'":
+            word.append(char)
+        elif char in "\\`^" and run.startswith("\n", i + 1):
+            i += 1
+        elif char == "\\" and i + 1 < len(run):
+            i += 1
+            word.append(run[i])
+        elif char == "`":
+            end = run.find("`", i + 1)
+            if end < 0:
+                return
+            uncertain = True
+            i = end
+        elif (
+            run.startswith("$(", i)
+            or (not quote and run.startswith(("<(", ">("), i))
+            or (outer_quotes and not quote and char == "(")
+        ):
+            # A substitution invalidates its command. Balance its own quotes
+            # and groups so a later command can still be checked.
+            outer_quotes.append(quote)
+            quote = ""
+            uncertain = True
+            word = []
+            if char != "(":
+                i += 1
+        elif char in "$%!" and (variable := VARIABLE.match(run, i)):
+            word.append(DYNAMIC)
+            i = variable.end()
+            continue
+        elif quote:
+            word.append(char)
+        elif char in "'\"":
+            quote = char
+            word.append("")  # even empty quotes start a word
+        elif char == "#" and not word:
+            i = run.index("\n", i)
+            continue
+        elif run.startswith("<<", i):
+            marker = HEREDOC.match(run, i)
+            if not marker or outer_quotes:
+                return
+            documents.append(marker.group(2))
+            uncertain = True
+            i = marker.end()
+            continue
+        elif outer_quotes:
+            if char == ")":
+                quote = outer_quotes.pop()
+            word = [] if char in " \t\n;&|" else [char]
+        elif char in " \t\n;&|()":
+            if word:
+                command.append("".join(word))
+                word = []
+            if char not in " \t":
+                if command and not uncertain:
+                    yield command
+                command = []
+                uncertain = False
+            if char == "\n" and documents:
+                for marker in documents:
+                    end = run.find("\n" + marker + "\n", i)
+                    if end < 0:
+                        return
+                    i = end + len(marker) + 1
+                documents.clear()
+        else:
+            word.append(char)
+        i += 1
+
+
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+HELP = {"--help", "-h", "--version"}
+PREFIXES = {"then", "do", "if", "elif", "else", "while", "until", "!", "{"}
+WRAPPERS = {
+    "sudo": {"-u", "-g", "--user", "--group"},
+    "nice": {"-n", "--adjustment"},
+    "time": {"-f", "-o"},
+    "env": {"-u", "--unset", "-C", "--chdir"},
+    "exec": {"-a"},
+}
+
+
+def executable(command):
+    """Step over assignments, shell keywords and common command wrappers."""
+    i = 0
+    while i < len(command):
+        name = command[i]
+        if name in PREFIXES or ASSIGNMENT.match(name):
+            i += 1
+        elif name in WRAPPERS:
+            i += 1
+            while i < len(command) and command[i].startswith("-"):
+                flag = command[i]
+                i += 1
+                if flag == "--":
+                    break
+                if flag in HELP or DYNAMIC in flag:
+                    return []
+                if flag in WRAPPERS[name]:
+                    i += 1
+        else:
+            return command[i:]
+    return []
+
+
+NODE_VALUES = {
+    "--prefix",
+    "--dir",
+    "--cwd",
+    "--filter",
+    "--omit",
+    "--registry",
+    "--network-timeout",
+    "-C",
+    "-F",
+}
+PIP_VALUES = {"-r", "--requirement", "-e", "--editable"}
+VALUE_OPTIONS = {
+    "dotnet": {
+        "-c",
+        "--configuration",
+        "--filter",
+        "--logger",
+        "--project",
+        "-f",
+        "--framework",
+        "-r",
+        "--runtime",
+        "-o",
+        "--output",
+    },
+    "npm": NODE_VALUES,
+    "pnpm": NODE_VALUES,
+    "yarn": NODE_VALUES,
+    "pip": PIP_VALUES,
+    "pip3": PIP_VALUES,
+}
+
+
+def before_separator(argv):
+    return argv[: argv.index("--")] if "--" in argv else argv
+
+
+def known_flags(argv):
+    """An expansion in a known value slot (e.g. -c CONFIG) is not a flag."""
+    values = VALUE_OPTIONS.get(argv[0], ())
+    value = False
+    for word in argv:
+        if word == "--":
+            return True
+        option = word.partition("=")[0] if word.startswith("-") else word
+        if word in HELP or (DYNAMIC in option and not value):
+            return False
+        value = word in values and not value
+    return True
+
+
+def install_commands(run):
+    for command in commands(run):
+        argv = executable(command)
+        if (
+            argv
+            and argv[0] in {"python", "python3", "py"}
+            and argv[1:3] == ["-m", "pip"]
+        ):
+            argv = argv[2:]
+        if argv and known_flags(argv):
+            yield argv
+
+
+def dotnet_restores(argv):
+    if argv[0] != "dotnet" or len(argv) < 2:
+        return False
+    args = before_separator(argv)[1:]
+    if not args or "--no-build" in args or "--no-restore" in args:
+        return False
+    if args[0] == "test" and any(a.lower().endswith(".dll") for a in args):
+        return False
+    return args[0] in {"restore", "build", "test", "publish", "pack", "run"} or (
+        args[:2] == ["tool", "restore"]
     )
 
 
-# Flags with or without a value, and an install that names no package: only
-# flags up to the end of the command. The limit keeps a long line quick to read.
-FLAGS = (
-    r"(?:\s+(?:(?:--(?:prefix|dir|cwd|filter|omit|registry|network-timeout)|-C|-F)"
-    r"\s+[^\s;&|-][^\s;&|]*|-[^\s;&|]*)){0,20}"
-)
-FLAGS_ONLY = FLAGS + r"\s*(?:$|[\n;&|#])"
+def node_installs(argv):
+    tool = argv[0]
+    if tool not in {"npm", "pnpm", "yarn"}:
+        return False
+    # npm/pnpm install with a named package has no lock file to cache.
+    args = []
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--":
+            args.extend(argv[i + 1 :])
+            break
+        if arg == "-v":
+            return False
+        if arg in NODE_VALUES:
+            i += 1
+            if i == len(argv):
+                return False
+        elif not arg.startswith("-"):
+            args.append(arg)
+        i += 1
+    if tool == "yarn":
+        return not args or args[0] == "install"
+    return (tool == "npm" and args[:1] == ["ci"]) or args in (["install"], ["i"])
+
+
+def python_installs(argv):
+    if argv[0] in {"pip", "pip3"} and argv[1:2] == ["install"]:
+        return any(
+            arg == "."
+            or arg.startswith((".[", "-r", "-e", "--requirement=", "--editable="))
+            or arg in PIP_VALUES
+            for arg in before_separator(argv)[2:]
+        )
+    return argv[:2] in (
+        ["poetry", "install"],
+        ["pipenv", "install"],
+        ["pipenv", "sync"],
+        ["uv", "sync"],
+    )
+
+
+def java_installs(argv):
+    tool = argv[0].removeprefix("./")
+    return (
+        tool in {"mvn", "mvnw", "gradle", "gradlew"}
+        and len(argv) > 1
+        and "-v" not in argv
+    )
+
+
 NODE = "actions/setup-node"
-# Setup actions that cache nothing unless told to, with the input that turns the
-# cache on and the commands that install what it would keep. A `pip install` of a
-# named tool is left out: it has no lock file to key a cache on.
 INSTALLS = {
-    NODE: (
-        "cache",
-        rf"\bnpm{FLAGS}\s+ci\b|\b(?:npm|pnpm){FLAGS}\s+(?:install|i){FLAGS_ONLY}"
-        rf"|\byarn{FLAGS}\s+install\b"
-        # A bare `yarn` installs too, but only where a command starts:
-        # `npm install -g yarn` does not.
-        r"|(?:^|[\n;&|(])[ \t]*(?:\w+=[^\s;&|]*[ \t]+)*yarn"
-        rf"(?![^\n;&|]*\s-(?:v|h|-version|-help)\b){FLAGS_ONLY}",
+    NODE: ("cache", node_installs),
+    "actions/setup-python": ("cache", python_installs),
+    "actions/setup-java": ("cache", java_installs),
+    "actions/setup-dotnet": ("cache", dotnet_restores),
+    "ruby/setup-ruby": (
+        "bundler-cache",
+        lambda argv: argv[:2] == ["bundle", "install"],
     ),
-    "actions/setup-python": (
-        "cache",
-        r"\bpip3?\s+install\b[^\n;&|]{0,200}?\s(?:-r|--requirement|"
-        r"-e|--editable|[\"']?\.(?=[\s\[\"']|$))|\b(?:poetry\s+install|"
-        r"pipenv\s+(?:install|sync)|uv\s+sync)\b",
-    ),
-    "actions/setup-java": (
-        "cache",
-        r"\b(?:mvnw?|gradlew?)\s+(?!-v|--version)\S",
-    ),
-    "ruby/setup-ruby": ("bundler-cache", r"\bbundle\s+install\b"),
 }
-INSTALLS = {
-    action: (name, re.compile(rx).search) for action, (name, rx) in INSTALLS.items()
-}
-INSTALLS["actions/setup-dotnet"] = ("cache", dotnet_restores)
 # Actions that keep a cache; setup-uv and setup-gradle do so without being told.
 CACHING = re.compile(r"cache|setup-uv|setup-gradle|gradle-build-action")
 PNPM = "pnpm/action-setup"  # keeps the pnpm store when its `cache` is on
@@ -109,6 +341,46 @@ CANCEL = re.compile(r"""cancel-in-progress["']?\s*:\s*["']?(\$\{\{|\w*)""")
 
 class Unclear(Exception):
     """The file is not in the plain form this reader knows."""
+
+
+YAML_ESCAPE = re.compile(r"\\(x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|.)")
+YAML_CHAR = {
+    "0": "\0",
+    "a": "\a",
+    "b": "\b",
+    "t": "\t",
+    "n": "\n",
+    "v": "\v",
+    "f": "\f",
+    "r": "\r",
+    "e": "\x1b",
+    " ": " ",
+    "\t": "\t",
+    '"': '"',
+    "/": "/",
+    "\\": "\\",
+    "N": "\x85",
+    "_": "\xa0",
+    "L": "\u2028",
+    "P": "\u2029",
+}
+
+
+def unquote_run(text):
+    """Resolve YAML escapes before looking for shell quotes or separators."""
+    if text.startswith("'"):
+        return text[1:-1].replace("''", "'")
+
+    def decode(match):
+        escape = match[1]
+        if len(escape) > 1:
+            return chr(int(escape[1:], 16))
+        return YAML_CHAR[escape]
+
+    try:
+        return YAML_ESCAPE.sub(decode, text[1:-1])
+    except (KeyError, ValueError, OverflowError):
+        return None
 
 
 class Table(dict):
@@ -183,7 +455,7 @@ class Reader:
                 raise Unclear
             self.i += 1
             out.at[key] = n
-            out[key] = self.value(m.group(2) or "", indent, depth)
+            out[key] = self.value(m.group(2) or "", indent, depth, run=key == "run")
         if self.peek()[0] > indent:
             raise Unclear
         return out
@@ -199,7 +471,7 @@ class Reader:
             self.i += 1
         return glue.join(out)
 
-    def value(self, rest, indent, depth, listed=False):
+    def value(self, rest, indent, depth, listed=False, run=False):
         if not rest or rest.startswith("#"):
             at, item = self.peek()
             if at > indent:
@@ -215,13 +487,15 @@ class Reader:
         more = self.deeper(indent, "\n" if rest[0] == "|" else " ")
         if BLOCK_TEXT.fullmatch(rest):
             return more
-        if more:
+        if more and run and rest[0] in "\"'":
+            rest = f"{rest} {more}"
+        elif more:
             return f"{rest} {more}"
         if rest[0] in "\"'":
             m = QUOTED.fullmatch(rest)
             if not m:
                 raise Unclear
-            return m.group(1)[1:-1]
+            return unquote_run(m.group(1)) if run else m.group(1)[1:-1]
         return re.split(r"\s#", rest, maxsplit=1)[0].rstrip()
 
 
@@ -364,7 +638,7 @@ def uncached_setup(job, steps, node_caches):
     """The line of a setup action whose installs nothing caches, or None."""
     if not on_github_runner(job):
         return None
-    setups, cached, installs, unknown = [], set(), [], False
+    setups, cached, installs, unknown = {}, set(), {}, False
     for step in steps:
         uses, _, ref = words(step.get("uses")).partition("@")
         uses = uses.lower()
@@ -379,16 +653,18 @@ def uncached_setup(job, steps, node_caches):
                 uses == NODE and caches_by_itself(ref, inputs, node_caches)
             ):
                 cached.add(uses)
-            setups.append((step.at["uses"], uses))
+            setups.setdefault(uses, step.at["uses"])
         elif uses == PNPM:
             unknown = unknown or turned_on(inputs.get("cache", ""))
         elif uses and uses not in NO_CACHE:
             unknown = True
-        # A line that ends in a backslash goes on in the next one.
-        run = words(step.get("run")).replace("\\\n", " ")
-        if run and not unknown:
-            installs += [s for s in setups if INSTALLS[s[1]][1](run)]
-    return next((line for line, uses in installs if uses not in cached), None)
+        run = step.get("run")
+        if setups and not unknown and isinstance(run, str):
+            for argv in install_commands(run):
+                for action, line in setups.items():
+                    if action not in installs and INSTALLS[action][1](argv):
+                        installs[action] = line
+    return next((line for uses, line in installs.items() if uses not in cached), None)
 
 
 def read_workflow(text, node_caches):

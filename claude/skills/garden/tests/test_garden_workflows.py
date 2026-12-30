@@ -217,47 +217,170 @@ def test_a_setup_that_installs_without_a_cache(sb, action, command):
     assert found(sb, job(cached)) == {}
 
 
+CONFIG = "${{ github.ref == 'refs/heads/main' && 'Release' || 'Debug' }}"
+LOGGER = r'"dotnet test --logger \"trx;LogFileName=r.trx\"'
+FILTER = "'dotnet test --filter ''A|B''"
+DOTNET_CASES = [
+    ("dotnet test --no-build", set()),
+    ("dotnet test --no-restore", set()),
+    ("dotnet build --no-restore", set()),
+    ("dotnet publish --no-build", set()),
+    ("dotnet publish app.csproj -c Release --no-restore -o out", set()),
+    ("dotnet pack --no-build", set()),
+    ("dotnet pack --no-restore", set()),
+    ("dotnet run --no-build", set()),
+    ("dotnet run --no-restore", set()),
+    ('dotnet test --logger "trx;LogFileName=r.trx" --no-build', set()),
+    ('dotnet test --filter "A|B" --no-build', set()),
+    ('dotnet test --filter "Category!=Slow&Category!=Db" --no-restore', set()),
+    ("dotnet test --logger 'console;verbosity=normal' --no-build", set()),
+    ('dotnet publish "-p:A=1;B=2" --no-build', set()),
+    ("(dotnet build --no-restore)", set()),
+    ("|\n          dotnet test `\n            --no-build", set()),
+    ("|\n          dotnet publish ^\n            --no-restore", set()),
+    ('dotnet test --filter "a --no-build b"', {CACHE}),
+    ("dotnet build '-p:Name=a --no-restore b'", {CACHE}),
+    ('dotnet pack --no-build && dotnet run --filter "A|B"', {CACHE}),
+    ("dotnet run --no-restore | dotnet pack", {CACHE}),
+    ("dotnet tool restore; dotnet build --no-restore", {CACHE}),
+    ('|\n          echo "unfinished\n          dotnet test', set()),
+    ("dotnet build --no-restore && dotnet test --no-build", set()),
+    ("dotnet restore && dotnet test --no-build", {CACHE}),
+    ("dotnet build && dotnet test --no-build", {CACHE}),
+    ("dotnet test --no-restore; dotnet publish", {CACHE}),
+    ("|\n          dotnet test\n          dotnet publish --no-build", {CACHE}),
+    ("dotnet test --no-build\n      - run: dotnet restore", {CACHE}),
+    ("dotnet pack", {CACHE}),
+    ("dotnet run", {CACHE}),
+    ("dotnet tool restore", {CACHE}),
+    ("dotnet tool restore --no-build", set()),
+    ("dotnet tool restore --no-restore", set()),
+    ("dotnet run -- --no-build", {CACHE}),
+    ("dotnet test bin/T.dll", set()),
+    ('dotnet test "dir with spaces/T.dll"', set()),
+    ("dotnet test --help", set()),
+    ("dotnet pack -h", set()),
+    ("dotnet restore --version", set()),
+    (f"dotnet test -c {CONFIG} --no-build", set()),
+    (f"dotnet test -c {CONFIG}", {CACHE}),
+    (LOGGER + ' --no-build"', set()),
+    (LOGGER + '"', {CACHE}),
+    (FILTER + " --no-build'", set()),
+    (FILTER + "'", {CACHE}),
+    (r'"dotnet test --filter \x22A|B\x22"', {CACHE}),
+    (r'"dotnet test --filter \x22A|B\x22 --no-build"', set()),
+    ("dotnet test '--no-restore'", set()),
+    ("dotnet run -- --help", {CACHE}),
+    ("dotnet test ${{ inputs.opts && '--no-build' || '' }}", set()),
+    ("dotnet test ${{ inputs.opts || 'x'; dotnet build", set()),
+    ("dotnet test $(echo $(echo x); dotnet pack)", set()),
+    ("dotnet test <(dotnet pack)", set()),
+    ("dotnet test `echo --no-build`; dotnet pack", {CACHE}),
+    ("|\n          echo x # ignored \\\n          dotnet build", {CACHE}),
+    ('dotnet te"st" --no-"build"', set()),
+    ("dotnet 'te'st", {CACHE}),
+    ("dotnet test ${{ inputs.flags }}", set()),
+    ('dotnet test "$FLAGS"', set()),
+    ("dotnet test --no-${{ inputs.skip }}", set()),
+    ("dotnet build $env:FLAGS", set()),
+    ("dotnet test %FLAGS%", set()),
+    ("dotnet ${{ inputs.command }}", set()),
+    ("${{ inputs.tool }} test", set()),
+    ("dotnet test $(echo --no-build)", set()),
+    ("echo $(dotnet restore)", set()),
+    ("echo `dotnet restore`", set()),
+    ("dotnet test $(flags) && dotnet restore", {CACHE}),
+    ("dotnet test $FLAGS || dotnet pack", {CACHE}),
+    ('dotnet test "unfinished', set()),
+    ("dotnet restore; echo 'unfinished", {CACHE}),
+    ("|\n          cat <<EOF\n          dotnet build\n          EOF", set()),
+    (
+        "|\n          cat <<'END'\n          x\n          END\n          dotnet test",
+        {CACHE},
+    ),
+    ("dotnet test # --no-restore", {CACHE}),
+    ("echo dotnet restore", set()),
+    ("|\n          dotnet test \\\n            --no-restore", set()),
+]
+
+
 @pytest.mark.parametrize(
-    "run, keys",
-    [
-        ("dotnet test --no-build", set()),
-        ("dotnet test --no-restore", set()),
-        ("dotnet build --no-restore", set()),
-        ("dotnet publish --no-build", set()),
-        ("dotnet publish app.csproj -c Release --no-restore -o out", set()),
-        ("dotnet pack --no-build", set()),
-        ("dotnet pack --no-restore", set()),
-        ("dotnet run --no-build", set()),
-        ("dotnet run --no-restore", set()),
-        ('dotnet test --logger "trx;LogFileName=r.trx" --no-build', set()),
-        ('dotnet test --filter "A|B" --no-build', set()),
-        ('dotnet test --filter "Category!=Slow&Category!=Db" --no-restore', set()),
-        ("dotnet test --logger 'console;verbosity=normal' --no-build", set()),
-        ('dotnet publish "-p:A=1;B=2" --no-build', set()),
-        ("(dotnet build --no-restore)", set()),
-        ("|\n          dotnet test `\n            --no-build", set()),
-        ("|\n          dotnet publish ^\n            --no-restore", set()),
-        ('dotnet test --filter "a --no-build b"', {CACHE}),
-        ("dotnet build '-p:Name=a --no-restore b'", {CACHE}),
-        ('dotnet pack --no-build && dotnet run --filter "A|B"', {CACHE}),
-        ("dotnet run --no-restore | dotnet pack", {CACHE}),
-        ("dotnet tool restore; dotnet build --no-restore", {CACHE}),
-        ('|\n          echo "unfinished\n          dotnet test', {CACHE}),
-        ("dotnet build --no-restore && dotnet test --no-build", set()),
-        ("dotnet restore && dotnet test --no-build", {CACHE}),
-        ("dotnet build && dotnet test --no-build", {CACHE}),
-        ("dotnet test --no-restore; dotnet publish", {CACHE}),
-        ("|\n          dotnet test\n          dotnet publish --no-build", {CACHE}),
-        ("dotnet test --no-build\n      - run: dotnet restore", {CACHE}),
+    "setup, run, keys",
+    [("dotnet", run, keys) for run, keys in DOTNET_CASES]
+    + [
+        ("node", 'echo "npm ci"', set()),
+        ("node", "echo npm ci", set()),
+        ("node", "echo ok # npm ci", set()),
+        ("node", "echo ${{ 'a; npm ci || b' }}", set()),
+        ("node", "npm ${{ inputs.command }}", set()),
+        ("node", "npm ci ${{ inputs.options }}", set()),
+        ("node", "npm ci --registry=${{ inputs.registry }}", {CACHE}),
+        ("node", "npm ${{ inputs.command }}=ci", set()),
+        ("node", 'echo x && npm --prefix "ui; kit" ci', {CACHE}),
+        ("node", "npm ci --help", set()),
+        ("node", "env --help npm ci", set()),
+        ("node", "npm ci ${{ inputs.extra }} && npm ci", {CACHE}),
+        ("node", "npm ci & echo ok # npm install", {CACHE}),
+        ("node", "echo 'unfinished\n      - run: npm ci", {CACHE}),
+        (
+            "node",
+            "if ok; then CI=1 sudo nice -n 5 time env X=y exec npm ci; fi",
+            {CACHE},
+        ),
+        ("node", "for x in a; do ! yarn; done", {CACHE}),
+        ("node", "echo $(echo 'x) ; npm ci')", set()),
+        ("node", "echo $(oops; npm ci", set()),
+        ("node", "echo ${{ '}}; npm ci; ' }}", set()),
+        ("node", "echo ${{ inputs.x }} & npm ci", {CACHE}),
+        ("node", ">\n          npm\n          ci", {CACHE}),
+        ("python", "echo 'pip install -r file'", set()),
+        ("python", "echo pip install .", set()),
+        ("python", "echo ${{ 'x && poetry install' }}", set()),
+        ("python", "pip install ruff # -r file", set()),
+        ("python", "pip install -- -r file", set()),
+        ("python", "pip install -r req --version", set()),
+        ("python", "python3 -m pip install '-r' requirements.txt", {CACHE}),
+        ("python", "echo x | uv sync", {CACHE}),
+        ("python", "pip install --requirement=${{ matrix.file }}", {CACHE}),
+        ("java", "chmod +x gradlew", set()),
+        ("java", "echo mvn verify", set()),
+        ("java", "echo './gradlew build'", set()),
+        ("java", "echo ${{ 'x || mvn test' }}", set()),
+        ("java", "chmod +x gradlew # build", set()),
+        ("java", "mvn -h", set()),
+        ("java", "mvn test -Dmode=${{ inputs.mode }}", {CACHE}),
+        ("java", 'chmod +x gradlew && "./gradlew" build', {CACHE}),
+        ("ruby", "echo bundle install", set()),
+        ("ruby", 'echo "bundle install"', set()),
+        ("ruby", "echo ${{ 'x; bundle install' }}", set()),
+        ("ruby", "echo ok # bundle install", set()),
+        ("ruby", "bundle install --help", set()),
+        ("ruby", "bundle install --jobs=${{ inputs.jobs }}", {CACHE}),
+        ("ruby", "echo ok || bundle 'install'", {CACHE}),
+        ("caller", None, set()),
+        ("called", "dotnet test", {CACHE}),
     ],
 )
-def test_dotnet_only_needs_a_cache_for_commands_that_restore(sb, run, keys):
-    steps = (
-        "      - uses: actions/setup-dotnet@v4\n"
-        "      - uses: actions/download-artifact@v4\n"
-        f"      - run: {run}\n"
-    )
-    assert set(found(sb, job(steps))) == keys
+def test_only_commands_that_install_need_a_cache(sb, setup, run, keys):
+    if setup == "caller":
+        text = "on: push\njobs:\n  a:\n    uses: org/repo/.github/workflows/ci.yml@v1\n"
+    else:
+        called = setup == "called"
+        if called:
+            setup = "dotnet"
+        owner = "ruby" if setup == "ruby" else "actions"
+        steps = (
+            f"      - uses: {owner}/setup-{setup}@v4\n"
+            "      - uses: actions/download-artifact@v4\n"
+            f"      - run: {run}\n"
+        )
+        text = job(steps)
+        if called:
+            text = text.replace("on: push", "on: workflow_call")
+    sb.write(CI, text)
+    scan = sb.scan_json()
+    assert scan["friction"]["workflows"]["unread"] == 0
+    assert {f["key"] for f in scan["findings"] if f["key"] in KEYS} == keys
 
 
 @pytest.mark.parametrize(
