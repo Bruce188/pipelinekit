@@ -31,6 +31,8 @@ Every job has a time limit (`timeout-minutes`). A job that hangs would otherwise
 | `CI_RUNNER_LARGE` | `blacksmith-8vcpu-ubuntu-2604` | `blacksmith-4vcpu-ubuntu-2604`, `blacksmith-16vcpu-ubuntu-2604`, `blacksmith-32vcpu-ubuntu-2604` |
 | `CI_RUNNER_MACOS` | not set: GitHub's macOS runners are free for a public repository | `blacksmith-6vcpu-macos-latest`, `blacksmith-12vcpu-macos-latest` |
 
+In a measured run of this repository, the installer and docs-writer jobs were no faster on the 2 vCPU label than on GitHub's runners, so `CI_RUNNER` can stay unset.
+
 ## What the free minutes cover
 
 Blacksmith gives an organization 3,000 free minutes a month, counted in minutes of a 2 vCPU Linux runner. A larger runner uses them up faster:
@@ -44,12 +46,12 @@ Blacksmith gives an organization 3,000 free minutes a month, counted in minutes 
 
 With the recommended labels, add the minutes for the small jobs to four times the combined minutes for the three jobs on 8 vCPU. Check the total against Blacksmith's usage page after the first runs. macOS on Blacksmith would change that: 10 minutes on the 6 vCPU runner already count 200, so the free minutes cover about 15 runs.
 
-Use above the free minutes is billed. Prices and factors change, so compare them with [Blacksmith's documentation](https://docs.blacksmith.sh/blacksmith-runners/overview.md) first.
+Blacksmith bills for use beyond the free minutes unless you set a $0 limit that blocks new work. With a higher limit, jobs already running can finish and take spending a little past the limit. Prices and factors change, so compare them with [Blacksmith's documentation](https://docs.blacksmith.sh/blacksmith-runners/overview.md) first.
 
 ## Switch to Blacksmith
 
 1. Install Blacksmith's GitHub app for the organization and give it this repository.
-2. Set a spend limit in Blacksmith before the first run. Without one, use above the free minutes is invoiced.
+2. As an organization admin, set a limit in the *GitHub Actions* section of Blacksmith's *Settings, Spend limits*. Set *When reached* to *Block new work* because a new limit only notifies you and billing continues. At $0 with this setting, jobs run until the free minutes run out, with no charge for runner minutes.
 3. Set the variables, under *Settings, Secrets and variables, Actions, Variables* or with `gh`:
 
 ```bash
@@ -69,7 +71,7 @@ gh variable delete CI_RUNNER_LARGE
 gh variable delete CI_RUNNER_MACOS
 ```
 
-New runs use GitHub's runners again. Nothing falls back by itself: once the spend limit is reached, new jobs on Blacksmith fail until the variables are deleted. Then run CI again on the commits that failed.
+New runs use GitHub's runners again. With *Block new work*, new Blacksmith jobs fail before their first step once spending reaches the limit. They do not switch to GitHub automatically. Blacksmith accepts new jobs again when you raise or delete the limit or the next billing period starts. Run CI again on the commits that failed.
 
 ## Which run cancels which
 

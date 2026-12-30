@@ -701,6 +701,7 @@ footer {
 </tr>
 </tbody>
 </table>
+<p>In a measured run of this repository, the installer and docs-writer jobs were no faster on the 2 vCPU label than on GitHub's runners, so <code>CI_RUNNER</code> can stay unset.</p>
 <h2 id="what-the-free-minutes-cover">What the free minutes cover</h2>
 <p>Blacksmith gives an organization 3,000 free minutes a month, counted in minutes of a 2 vCPU Linux runner. A larger runner uses them up faster:</p>
 <table>
@@ -735,11 +736,11 @@ footer {
 </tbody>
 </table>
 <p>With the recommended labels, add the minutes for the small jobs to four times the combined minutes for the three jobs on 8 vCPU. Check the total against Blacksmith's usage page after the first runs. macOS on Blacksmith would change that: 10 minutes on the 6 vCPU runner already count 200, so the free minutes cover about 15 runs.</p>
-<p>Use above the free minutes is billed. Prices and factors change, so compare them with <a href="https://docs.blacksmith.sh/blacksmith-runners/overview.md">Blacksmith's documentation</a> first.</p>
+<p>Blacksmith bills for use beyond the free minutes unless you set a $0 limit that blocks new work. With a higher limit, jobs already running can finish and take spending a little past the limit. Prices and factors change, so compare them with <a href="https://docs.blacksmith.sh/blacksmith-runners/overview.md">Blacksmith's documentation</a> first.</p>
 <h2 id="switch-to-blacksmith">Switch to Blacksmith</h2>
 <ol>
 <li>Install Blacksmith's GitHub app for the organization and give it this repository.</li>
-<li>Set a spend limit in Blacksmith before the first run. Without one, use above the free minutes is invoiced.</li>
+<li>As an organization admin, set a limit in the <em>GitHub Actions</em> section of Blacksmith's <em>Settings, Spend limits</em>. Set <em>When reached</em> to <em>Block new work</em> because a new limit only notifies you and billing continues. At $0 with this setting, jobs run until the free minutes run out, with no charge for runner minutes.</li>
 <li>Set the variables, under <em>Settings, Secrets and variables, Actions, Variables</em> or with <code>gh</code>:</li>
 </ol>
 <div class="codehilite"><pre><span></span><code>gh<span class="w"> </span>variable<span class="w"> </span><span class="nb">set</span><span class="w"> </span>CI_RUNNER<span class="w"> </span>--body<span class="w"> </span>blacksmith-2vcpu-ubuntu-2604
@@ -756,7 +757,7 @@ gh<span class="w"> </span>variable<span class="w"> </span>delete<span class="w">
 gh<span class="w"> </span>variable<span class="w"> </span>delete<span class="w"> </span>CI_RUNNER_MACOS
 </code></pre></div>
 
-<p>New runs use GitHub's runners again. Nothing falls back by itself: once the spend limit is reached, new jobs on Blacksmith fail until the variables are deleted. Then run CI again on the commits that failed.</p>
+<p>New runs use GitHub's runners again. With <em>Block new work</em>, new Blacksmith jobs fail before their first step once spending reaches the limit. They do not switch to GitHub automatically. Blacksmith accepts new jobs again when you raise or delete the limit or the next billing period starts. Run CI again on the commits that failed.</p>
 <h2 id="which-run-cancels-which">Which run cancels which</h2>
 <ul>
 <li>A newer push to a pull request cancels the older run of that pull request.</li>
