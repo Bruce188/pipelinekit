@@ -1139,6 +1139,7 @@ def hold_back(
         restore = ("restore", "--source=HEAD", "--worktree", *SPEC)
         if git(wt, *restore, pin=pin, input=literal(tracked)).returncode:
             return f"{failed} (git restore failed)", None
+        pin["restored"] = {p: head[p] for p in tracked}
     shown = show_paths(blobs)
     kept, stuck = [], []
     for p in files:

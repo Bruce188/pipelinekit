@@ -82,3 +82,14 @@ for i in range(4):
     entries = record.read_text().splitlines()
     assert len(entries) == 5
     assert "custom/pre-commit (hard link removed)" in entries
+
+
+def test_restored_crlf_checkout_is_not_still_active(box):  # noqa: F811
+    wt = box["wt"]
+    git(wt, "config", "core.autocrlf", "true")
+    code, out = build(box, FAKE_SCRIPT='write("CLAUDE.md", "changed\\n")')
+    assert code == 0 and "held back" in out, out
+    assert (wt / "CLAUDE.md").read_bytes() == b"# Project rules\r\n"
+    assert git(wt, "show", "HEAD:hello.txt") == "hello"
+    (patch,) = (wt / ".astra").glob("held-*.patch")
+    assert b"+changed\n" in patch.read_bytes()
