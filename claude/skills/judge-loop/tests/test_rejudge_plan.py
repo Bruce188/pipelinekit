@@ -51,3 +51,11 @@ def test_plan_reverted_during_start_keeps_the_result(sb, plan, monkeypatch):
     monkeypatch.setattr(loop_start, "check_roles", revert)
     assert sb.run("start", "plan", "--name", "p1").code == 3
     assert sb.state("plan", "p1")["outcome"] == "done"
+
+
+def test_copied_plan_must_fit_the_budget(sb, plan):
+    plan.write_bytes(b"step\n" * 20000)
+    run = sb.run("start", "plan", "--name", "p1", "--tokens", "100k")
+    assert run.code == 2, run
+    assert "does not cover one round" in run.last
+    assert sb.state("plan", "p1")["outcome"] == "done"

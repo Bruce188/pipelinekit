@@ -945,10 +945,12 @@ def new_state(**fields):
     return st
 
 
-def input_size(ctx, kind, base_sha, plan):
+def input_size(ctx, kind, base_sha, plan, changed_plan):
     """(the bytes the judges read, assumed): the diff of a build and the plan it
-    follows; the plan of a plan loop is not written when the loop starts."""
+    follows, or the copied plan when restarting a plan loop."""
     if kind == "plan":
+        if changed_plan:
+            return len(changed_plan), False
         return PLAN_BYTES, True
     from loop_inputs import hunks_size
 
@@ -1021,7 +1023,7 @@ def cmd_start(args):
     full_final = args.full_final or (line["value"] == "full" if line else off)
     if stack:
         budget = min(budget, loop_stack.STACK_BUDGET)
-    nbytes, assumed = input_size(ctx, kind, base_sha, plan)
+    nbytes, assumed = input_size(ctx, kind, base_sha, plan, changed_plan)
     fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, full_final)
     rounds, budget = budget, fit["cap"]
     moved = move_aside(loop) if old else ""
