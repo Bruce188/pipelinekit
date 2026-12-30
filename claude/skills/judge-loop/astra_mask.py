@@ -217,10 +217,8 @@ def git_dirs(wt: str) -> list[str]:
         + ["--git-common-dir"],
         cwd=wt,
         capture_output=True,
-        encoding="utf-8",
-        errors="surrogateescape",
     )
-    return p.stdout.split("\n")[:2] if p.returncode == 0 else []
+    return os.fsdecode(p.stdout).split("\n")[:2] if p.returncode == 0 else []
 
 
 def main_checkout(wt: str) -> str | None:

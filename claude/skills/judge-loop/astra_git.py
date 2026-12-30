@@ -27,8 +27,6 @@ import time
 from collections.abc import Iterable
 from enum import Enum
 
-from astra_recovery import preserve
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.dirname(os.path.dirname(HERE))  # claude/ in the repo, ~/.claude
 # The flags of every diff the runner reads: no textconv or external diff.
@@ -58,6 +56,9 @@ def git(cwd: str, *args: str, pin: dict | None = None, **kw):
 
 
 def git_out(cwd: str, *args: str, pin: dict | None = None) -> str:
+    if args[0] == "rev-parse":
+        p = git(cwd, *args, pin=pin, text=False)
+        return os.fsdecode(p.stdout.removesuffix(b"\n")) if not p.returncode else ""
     p = git(cwd, *args, pin=pin)
     return p.stdout.strip() if p.returncode == 0 else ""
 
@@ -399,6 +400,8 @@ def disarm(
     their execute bits, and a .git file gets its old content back, also when
     Codex made it a folder. Not under skip. (what changed, what was disarmed,
     why a step failed); only active_hooks() says whether it worked."""
+    from astra_recovery import preserve
+
     acted: list[str] = []
     why: dict = {}
 
@@ -1058,7 +1061,7 @@ def hold_back(
     read-only). A nested repository is only named: it stays, untracked, out
     of the commit."""
     files = [p for p in paths if not p.endswith("/")]
-    from astra_hold import candidates, isolate, verify
+    from astra_hold import candidates, isolate, restore_filtered, verify
 
     try:
         files, head = candidates(wt, pin, files)
@@ -1076,7 +1079,8 @@ def hold_back(
     try:
         with side_index(pin) as side:
             isolate(wt, side)
-            steps = [git(wt, "read-tree", "HEAD", pin=side)]
+            base = "--empty" if pin.get("unborn") else "HEAD"
+            steps = [git(wt, "read-tree", base, pin=side)]
             direct = pin.get("direct", set()).intersection(files)
             ordinary = [p for p in files if p not in direct]
             if ordinary:
@@ -1136,7 +1140,14 @@ def hold_back(
     where = os.path.relpath(patch, wt)
     if git(wt, "apply", "--check", "-R", patch, pin=pin).returncode:
         return failed + f" (the patch {where} does not match)", None
-    tracked = [p for p in files if p not in before and p in head]
+    originals = pin.get("filtered", {})
+    restored = set(files).intersection(originals)
+    for name in restored:
+        try:
+            restore_filtered(wt, name, originals[name])
+        except OSError as e:
+            return f"{failed} (cannot restore {name}: {e.strerror})", None
+    tracked = [p for p in files if p not in before and p in head and p not in restored]
     if tracked:
         restore = ("restore", "--source=HEAD", "--worktree", *SPEC)
         if git(wt, *restore, pin=pin, input=literal(tracked)).returncode:
@@ -1145,7 +1156,7 @@ def hold_back(
     shown = show_paths(blobs)
     kept, stuck = [], []
     for p in files:
-        if p in tracked:
+        if p in tracked or p in restored:
             continue
         if p in before and before[p] is not None:  # the user's own: left
             kept.append(p)

@@ -121,7 +121,6 @@ from astra_git import (  # noqa: E402
     write_astra,
 )
 from astra_mask import never_stage, patterns  # noqa: E402
-from astra_recovery import git_pipes  # noqa: E402
 from astra_status import (  # noqa: E402
     EFFORT,
     MODEL_ID,
@@ -234,6 +233,8 @@ def secure(
     files held with their blobs). With an empty pin (filled in here) no git
     ran in the worktree yet, and none does while its .git file is not the old
     one."""
+    from astra_recovery import git_pipes
+
     wt, roots = m["worktree"], m.get("roots") or []
     before = {p: tuple(v) for p, v in (m.get("hooks") or {}).items()}
     dotgit = base64.b64decode(m["dotgit"]) if m.get("dotgit") else None
@@ -625,6 +626,9 @@ def cmd_run(a: argparse.Namespace) -> int:
         scan_notes(pin)
         emit(f"fallback: Opus: {why}")
         return 3
+    from astra_hold import remember_filtered
+
+    remember_filtered(wt, pin, files_before)
     marker = marker_path(wt)
     cfg_before = codex_configs(ch)
     saw = {

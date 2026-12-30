@@ -354,3 +354,46 @@ def test_alternate_depth(box, depth):  # noqa: F811
     assert (wt / ".claude/a").read_bytes() == b"original\n"
     git(wt, "apply", str(next((wt / ".astra").glob("held-*.patch"))))
     assert (wt / ".claude/a").read_bytes() == b"changed"
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+def test_filtered_settings(box, refresh):  # noqa: F811
+    wt = box["wt"]
+    git(wt, "config", "filter.case.clean", "tr a-z A-Z")
+    git(wt, "config", "filter.case.smudge", "tr A-Z a-z")
+    (wt / ".gitattributes").write_text(".claude/a filter=case\n")
+    path = wt / ".claude/a"
+    path.parent.mkdir()
+    path.write_bytes(b"original\n")
+    git(wt, "add", ".gitattributes", ".claude/a")
+    git(wt, "commit", "-qm", "test: track filtered file")
+    assert git(wt, "show", "HEAD:.claude/a") == "ORIGINAL"
+    if refresh:
+        git(wt, "update-index", "--refresh")
+    else:
+        path.write_bytes(b"original\n")
+    code, out = build(box, FAKE_SCRIPT='write(".claude/a", "changed")')
+    assert code == 0 and path.read_bytes() == b"original\n", out
+    assert b"+changed" in next((wt / ".astra").glob("held-*.patch")).read_bytes()
+
+
+@pytest.mark.parametrize("checkout", ["main", "wt"])
+def test_cr_checkout(box, checkout):  # noqa: F811
+    new = box["tmp"] / "carriage\rreturn"
+    if checkout == "main":
+        box["main"].rename(new)
+        git(new, "worktree", "repair", str(box["wt"]))
+    else:
+        git(box["main"], "worktree", "move", str(box["wt"]), str(new))
+        box["wt"] = new
+    code, out = build(box)
+    assert code == 0 and git(box["wt"], "show", "HEAD:hello.txt") == "hello", out
+
+
+def test_unborn_hold(box):  # noqa: F811
+    wt = box["wt"]
+    git(wt, "switch", "--orphan", "new")
+    code, out = build(box, mode="none", FAKE_SCRIPT='write(".claude/a", "first")')
+    assert code == 0, out
+    git(wt, "apply", str(next((wt / ".astra").glob("held-*.patch"))))
+    assert (wt / ".claude/a").read_bytes() == b"first"
