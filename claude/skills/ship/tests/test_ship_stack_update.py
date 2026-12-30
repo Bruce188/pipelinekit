@@ -54,7 +54,8 @@ def opt(name):
 def oid(branch):
     p = subprocess.run(
         ["git", "--git-dir", os.environ["FAKE_GH_ORIGIN"], "rev-parse",
-         "refs/heads/" + branch], capture_output=True, text=True)
+         "--verify", "--quiet", "refs/heads/" + branch],
+        capture_output=True, text=True)
     return p.stdout.strip() or "0" * 40
 
 
