@@ -700,6 +700,7 @@ footer {
 </code></pre></div>
 
 <ul>
+<li>Only a line feed (LF) ends a transcript row. This also handles CRLF line endings and keeps a carriage return (CR) between JSON tokens as whitespace within the same row.</li>
 <li>Only the latest compaction can trigger this line. A row with <code>compactMetadata</code> marks a compaction even if its subtype is damaged. Even a cut compaction has an unescaped key, so an escaped mention of <code>compactMetadata</code> is prose. An unfinished compaction, a broken parent link or an unreadable first call leaves the restart size unknown. The restart size is what the first call after the compaction sent, and the other number the size at which it compacted. Both come from the session's transcript (<code>transcript.py</code>). When one is missing, or the transcript is over 1 GB or takes more than 4 seconds to read, nothing is shown and the turn ends as usual.</li>
 <li>The line also comes while background work runs. The other suggestion of this hook waits until nothing runs.</li>
 <li>Claude asks whether to move only once per session across both rules. If the hook cannot save its state, it stays silent. If only the backup marker cannot be created, the line appears without a question. Each later compaction that leaves no room gets its line, for you only.</li>
