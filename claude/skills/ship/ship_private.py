@@ -28,16 +28,8 @@ from itertools import accumulate, product
 
 from ship_edits import place, rewrite
 from ship_records import Refused
+from ship_source import BARE_URL, FILE_URL, SOURCE, SOURCE_URL, WORD_BOUNDARY, decorator
 from ship_withheld import field_name, fields, withheld
-
-
-def decorator(m):
-    # A literal newline escape followed by a test decorator.
-    return (
-        m[0] == "n@pytest.mark.skip"
-        and m.string[m.start() - 1 : m.start()] == "\\"
-        and m.string[m.end() : m.end() + 1] != "/"
-    )
 
 
 def tree(words):
@@ -121,13 +113,6 @@ HYPHEN = re.compile(f"[{''.join(map(chr, HYPHENS))}]")
 
 PART = r"[^\\/\s\"'`<>|:*?,;()\[\]{}]+"
 REST = rf"(?:[\\/]+{PART})*"
-# file:///x is the path /x.
-FILE_URL = re.compile(r"\bfile:(?://)?(?=[\\/])", re.I)
-SOURCE_URL = re.compile(r"\bfile:(?!//(?:[\s\"'`]|\Z))(?://)?(?=[\\/])", re.I)
-# The others are source text: they stay, but the scan reads them as //.
-BARE_URL = re.compile(r"\bfile:(?=//)", re.I)
-# What `restore` may keep: the forms of source text.
-SOURCE = re.compile(r"(?i:\bfile://)(?=[\s\"'`]|\Z)|\\band\\b|\\n@pytest\.mark\.skip")
 HOME_LEFT = re.compile(r"[\\/](?:home|users)[\\/]+[^\\/\s]", re.I)
 # A mark of a diff, a comment or a script right before a path that starts a line.
 MARKED = re.compile(
@@ -414,7 +399,7 @@ def coded(match, masked, sources=False):
     if not css:
         return True
     # A regex word between two boundary assertions. Other codes still count.
-    if sources and css == "ba" and match.string.startswith(r"\band\b", match.start()):
+    if sources and WORD_BOUNDARY.match(match.string, match.start()):
         return False
     if not match["end"]:
         text, start, end = match.string, match.start(), match.end()
@@ -932,7 +917,7 @@ class Hider:
             if i in bad:
                 safe = (
                     i not in omitted
-                    and r"\band\b" in line
+                    and WORD_BOUNDARY.search(line)
                     and not HOME_LEFT.search(line)
                 )
             else:

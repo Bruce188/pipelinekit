@@ -25,3 +25,26 @@ def test_percent_padding(hider, many):
 
     baseline = elapsed(ordinary)
     assert elapsed(padded) < baseline + 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "file://,",
+        "(file://)",
+        "file://{path}",
+        r"\bAND\b",
+        r"\band|or\b",
+        r"\n@pytest.mark.skipif",
+        r"\t@pytest.mark.skip",
+    ],
+)
+def test_source(hider, text):
+    assert hider.hide(text) == text
+    assert not hider.check(text, sources=True)[0]
+
+
+def test_source_with_private_text(hider):
+    assert hider.hide("file:///home/zork/x") == "~/x"
+    assert hider.hide(r"\ba here") == "***"
+    assert "example.org" not in hider.hide(r"\nlocal@example.org")
