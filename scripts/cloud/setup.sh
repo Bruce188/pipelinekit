@@ -485,7 +485,7 @@ checkout() {
 }
 
 get_kit() {
-  local rc=0 backup changes commits target="${KIT_DIR}" repair=""
+  local rc=0 backup changes commits target="${KIT_DIR}" repair="" tags=refs/tags
   local advice="save your work and move the folder aside before retrying"
   clean_staging
   if [ -e "${KIT_DIR}" ]; then
@@ -498,7 +498,7 @@ get_kit() {
       repair=1
     else
       [ "$url" = "$REPO" ] || fail "$invalid"
-      commits="$(kit_git rev-list -1 HEAD --branches --not --remotes=origin --tags)" ||
+      commits="$(kit_git rev-list -1 HEAD --branches --not --remotes=origin --tags --glob="refs/pipelinekit/origin-tags/*")" ||
         fail "cannot check local commits; ${advice}"
       [ -z "${commits}" ] || fail "${KIT_DIR} has local commits; ${advice}"
       if [ -e "$KIT_DIR/.git/index.lock" ] || [ -e "$KIT_DIR/.git/pipelinekit-checkout" ]; then
@@ -520,7 +520,16 @@ get_kit() {
     KIT_DIR="${STAGING}/checkout"
     limited "${GET_LIMIT}" git clone --quiet "${REPO}" "${KIT_DIR}" || rc=$?
   else
-    limited "${GET_LIMIT}" git -C "${KIT_DIR}" fetch --quiet --prune --tags origin || rc=$?
+    # Keep the remote's tags separate from local tags, which may point
+    # at unpublished work. Prune only the remote copies.
+    tags=refs/pipelinekit/origin-tags
+    limited "${GET_LIMIT}" git -C "${KIT_DIR}" fetch --quiet --prune --no-tags origin \
+      '+refs/heads/*:refs/remotes/origin/*' "+refs/tags/*:$tags/*" || rc=$?
+    if [ "$rc" = 0 ]; then
+      commits="$(kit_git rev-list -1 HEAD --branches --not --remotes=origin --glob="$tags/*")" ||
+        fail "cannot check local commits; ${advice}"
+      [ -z "$commits" ] || fail "${KIT_DIR} has local commits; ${advice}"
+    fi
   fi
   [ "${rc}" = 0 ] || fail "$(why "${rc}" "${GET_LIMIT}")"
 
@@ -530,8 +539,8 @@ get_kit() {
     checkout --detach "${REF}" || rc=$?
   elif kit_git show-ref --verify --quiet "refs/remotes/origin/${REF}"; then
     checkout -B "${REF}" "refs/remotes/origin/${REF}" || rc=$?
-  elif kit_git show-ref --verify --quiet "refs/tags/${REF}"; then
-    checkout --detach "refs/tags/${REF}" || rc=$?
+  elif kit_git show-ref --verify --quiet "$tags/${REF}"; then
+    checkout --detach "$tags/${REF}" || rc=$?
   else
     fail "${REPO} has no branch, tag or full commit id named ${REF}"
   fi

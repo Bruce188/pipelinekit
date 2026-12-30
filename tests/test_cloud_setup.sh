@@ -280,6 +280,15 @@ run main
 git -C "$K" tag -d origin/main >/dev/null
 fresh
 
+# A local tag is no evidence that the branch has been pushed.
+git clone -q "$K" "$dest"
+git -C "$dest" commit -qm 'feat: local' --allow-empty
+git -C "$dest" tag mine
+run main
+failed "get the kit" 'local commits'
+[ "$(git -C "$dest" rev-parse HEAD)" = "$(git -C "$dest" rev-parse mine)" ] || fail "reset local branch"
+fresh
+
 disk_error
 killed_update
 download
