@@ -12,7 +12,7 @@ import sys
 
 import pytest
 from test_astra import ASTRA_PY, astra, box, build, git, mask, run, state  # noqa: F401
-from test_astra_after import built_by, commit_ignore, files_in_head
+from test_astra_after import commit_ignore, files_in_head
 
 ag = sys.modules["astra_git"]
 B = 'write("b.txt", "b\\n")\nmsg("feat: b\\n")\n'
@@ -181,23 +181,6 @@ def test_a_held_file_with_the_users_edits_keeps_them(box):
     args = outer(box)
     at = args.index(str(wt / "CLAUDE.md"))
     assert args[at - 1 : at + 2] == ["--ro-bind", *[str(wt / "CLAUDE.md")] * 2]
-
-
-def test_a_held_patch_the_session_commits_counts_as_astras(box):
-    wt = box["wt"]
-    script = 'write(".github/workflows/x.yml", "on: push\\n")\nmsg("ci: x\\n")\n'
-    code, out = build(box, mode="none", FAKE_SCRIPT=script)
-    assert code == 0, out
-    patch = next((wt / ".astra").glob("held-*.patch"))
-    git(wt, "apply", str(patch))
-    git(wt, "add", ".github/workflows/x.yml")
-    git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "ci: x")
-    astra_only = "Built by: GPT-6.3 Astra through Codex (xhigh effort)"
-    assert built_by(box) == astra_only  # Codex's run and its applied patch
-    (wt / ".github" / "workflows" / "x.yml").write_text("on: pull_request\n")
-    git(wt, "add", ".github/workflows/x.yml")
-    git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "ci: mine")
-    assert built_by(box) == astra_only + " and Claude Opus"  # not the held blob
 
 
 def test_status_json_stays_one_object_after_a_killed_run_with_held_files(box):

@@ -1048,8 +1048,8 @@ def hold_back(
 ) -> tuple[str, dict | None]:
     """Keep what Codex changed at these paths in .astra/held-<time>.patch
     (against HEAD) and take it off the disk: (the line that names them, each
-    file held with the blob Codex wrote, which built_by() matches). Only
-    once the patch is written and reverses cleanly; else every file stays
+    file held with the blob Codex wrote, for the run record). Only once the
+    patch is written and reverses cleanly; else every file stays
     as it is and the files are None: the caller refuses the run. A path that held edits
     before the run (in before) is put back as it was: removed if it was
     gone, else left (Codex could not change it: outer_args binds it

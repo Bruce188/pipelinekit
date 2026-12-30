@@ -838,8 +838,7 @@ def test_only_what_codex_changed_is_committed(box):
 
 
 def test_the_run_row_holds_a_patch_id_a_rebase_keeps(box):
-    """The ship skill's Built by line still finds Astra's commit after the
-    branch is rebased onto its base."""
+    """The record still names the commit after the branch is rebased."""
     assert build(box)[0] == 0
     row = json.loads((state(box) / "astra-runs.jsonl").read_text().splitlines()[-1])
     assert row["patch_id"]

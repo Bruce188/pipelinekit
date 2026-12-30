@@ -209,10 +209,8 @@ kit used to ship, so those parts are gone.
   effort) and fixes run on GPT-6.3 Astra through Codex
   (`claude/skills/judge-loop/astra.py`), named with `-m`, with the role file
   of `kit-planner` or `kit-builder` in the prompt; judges stay on Claude. `AGENTS.md` is generated from `CLAUDE.md`
-  on every run, `/kit` has a Codex section, and `astra.py built-by` prints
-  the pull request's `Built by:` line, matching commits by SHA or patch id,
-  so it survives a rebase, and a held patch the session commits by the
-  content Codex wrote. See the new Model roles page.
+  on every run, and `/kit` has a Codex section. Pull requests and commits do
+  not name the model that built them. See the new Model roles page.
 - Codex runs in the task's worktree with no network and cannot write outside
   it or push. An outer `bwrap` makes the root and the git directory
   (also a linked worktree's `.git` file) read-only, keeps every file with

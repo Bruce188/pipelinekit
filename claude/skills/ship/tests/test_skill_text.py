@@ -1,5 +1,6 @@
 """Text checks for the ship skill: the brief a tester agent gets, the issue links."""
 
+import re
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1] / "SKILL.md"
@@ -125,10 +126,9 @@ def test_the_skill_may_run_only_status_and_skip_of_the_loop_helper():
     head = SKILL.read_text(encoding="utf-8").split("\n---\n", 1)[0]
     line = next(x for x in head.splitlines() if x.startswith("allowed-tools:"))
     loop = "python3 ~/.claude/skills/judge-loop/loop.py"
-    astra = "python3 ~/.claude/skills/judge-loop/astra.py"
     assert line == (
         "allowed-tools: Bash(python3 *skills/ship/ship.py*), "
-        f"Bash({loop} status*), Bash({loop} skip *), Bash({astra} built-by*)"
+        f"Bash({loop} status*), Bash({loop} skip *)"
     )
 
 
@@ -143,19 +143,13 @@ def test_the_skill_says_what_on_the_remote_means_as_the_docs_do():
     assert "that the remote has" not in skill
 
 
-def test_the_pr_body_names_the_model_that_built_the_change():
-    for text in (SKILL.read_text(encoding="utf-8"), TEMPLATE.read_text()):
-        assert "`Built by: GPT-6.3 Astra through Codex (xhigh effort)`" in text
-        assert "`Built by: Claude Opus`" in text
-        assert "commits carry no attribution" in text
-        assert (
-            "`Built by: GPT-6.3 Astra through Codex (xhigh effort) and Claude Opus`"
-            in text
-        )
-    skill = SKILL.read_text(encoding="utf-8")
-    # One helper prints the line; the matching rules live in astra_git.built_by.
-    assert (
-        "`python3 ~/.claude/skills/judge-loop/astra.py built-by --base origin/<base>`"
-        in skill
-    )
-    assert "patch id" in skill
+def test_no_kit_text_asks_for_a_line_that_names_the_model():
+    """The kit once told agents to end a pull request with one."""
+    kit = TEMPLATE.parent
+    texts = [TEMPLATE, *kit.glob("skills/**/*.md"), *kit.glob("agents/*.md")]
+    texts += (kit.parent / "docs-source").glob("*.md")
+    assert len(texts) > 20
+    for path in texts:
+        text = path.read_text(encoding="utf-8").lower()
+        assert not re.search(r"built[ -]by:? *(gpt|claude|opus|<)", text), path
+        assert "astra.py built-by" not in text, path

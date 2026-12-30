@@ -1,6 +1,5 @@
-"""How astra.py commits what Codex built, replays the repository's own commit
-hooks on that commit once the session read them, and names the model that
-built a branch. Stdlib only.
+"""How astra.py commits what Codex built and replays the repository's own commit
+hooks on that commit once the session read them. Stdlib only.
 """
 
 from __future__ import annotations
@@ -436,57 +435,3 @@ def repo_id(cwd: str) -> str:
     worktree and every branch name of the repository shares."""
     common = git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
     return os.path.realpath(common) if common else ""
-
-
-def built_by(cwd: str, base: str, rows: list[dict]) -> str:
-    """The Built by line of a pull request: the branch's commits in
-    base..HEAD against the runs that committed, by SHA (any run) or by the
-    patch id a rebase or cherry-pick keeps (a run in this repository; a row
-    from before rows named it: on this branch). A run on this branch wins a
-    tie. A commit the session made of a held patch is Astra's when every
-    file it changes holds the blob Codex wrote in this repository."""
-    branch, repo = git_out(cwd, "branch", "--show-current"), repo_id(cwd)
-
-    def here(r: dict) -> bool:
-        return r["repo"] == repo if r.get("repo") else r.get("branch") == branch
-
-    ran = [r for r in rows if r.get("exit") == 0 and r.get("role") != "planner"]
-    rows = [r for r in ran if r.get("head_after") != r.get("head_before")]
-    commits = git_out(cwd, "log", "--no-merges", "--format=%H", f"{base}..HEAD").split()
-    log = git(cwd, "log", "-p", "--no-merges", *PATCH_FLAGS, f"{base}..HEAD").stdout
-    ids = {}
-    for line in git(cwd, "patch-id", "--stable", input=log).stdout.splitlines():
-        pid, _, sha = line.partition(" ")
-        ids[sha] = pid
-    blobs = {
-        (p, b): r
-        for r in ran
-        if isinstance(r.get("held"), dict) and here(r)
-        for p, b in r["held"].items()
-    }
-    found, opus = [], False
-    for c in commits:
-        hits = [r for r in rows if r.get("head_after") == c] or [
-            r
-            for r in rows
-            if here(r) and r.get("patch_id") and r.get("patch_id") == ids.get(c)
-        ]
-        if hits:
-            found.append(next((r for r in hits if r.get("branch") == branch), hits[0]))
-            continue
-        tree = ("diff-tree", "-r", "-z", "--no-commit-id", "--no-renames")
-        raw = git(cwd, *tree, "--no-abbrev", c).stdout.split("\0")
-        pairs = [
-            (p, m.split()[3]) for m, p in zip(raw[0::2], raw[1::2], strict=False) if m
-        ]
-        mine = [blobs.get(pair) for pair in pairs]
-        if pairs and all(mine):
-            found += mine
-        else:
-            opus = True
-    labels = dict.fromkeys(
-        f"{r.get('model')} through Codex ({r.get('effort')} effort)" for r in found
-    )
-    if not labels:
-        return "Built by: Claude Opus"
-    return f"Built by: {', '.join(labels)}{' and Claude Opus' if opus else ''}"

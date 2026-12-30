@@ -29,7 +29,7 @@ from test_astra import (  # noqa: F401
     run,
     state,
 )
-from test_astra_after import built_by, commit_ignore, files_in_head, opus_commit
+from test_astra_after import commit_ignore, files_in_head
 
 ac = sys.modules["astra_commit"]
 st = sys.modules["astra_status"]
@@ -207,40 +207,6 @@ def test_a_stopped_runs_config_check_keeps_a_change_made_since(box):
     assert code == 5 and "kept in" in out, out
     kept = list(state(box).glob("astra-codex-config-*/config.toml"))
     assert kept and kept[0].read_text() == 'model = "b"\n'
-
-
-def test_built_by_keeps_astra_after_a_branch_rename(box):
-    assert build(box)[0] == 0
-    git(box["wt"], "branch", "-m", "feat/2-renamed")
-    assert built_by(box) == "Built by: GPT-6.3 Astra through Codex (xhigh effort)"
-
-
-def test_a_run_of_another_repo_with_the_same_branch_and_patch_is_not_ours(box):
-    opus_commit(box)
-    show = git(box["wt"], "log", "-1", "-p", "HEAD")
-    pid = subprocess.run(
-        ["git", "patch-id", "--stable"],
-        input=show + "\n",
-        capture_output=True,
-        text=True,
-    ).stdout.split()[0]
-    row = {
-        "role": "builder",
-        "exit": 0,
-        "repo": "/elsewhere/.git",
-        "branch": "feat/1-x",
-        "head_before": "a" * 40,
-        "head_after": "b" * 40,
-        "patch_id": pid,
-        "model": "GPT-6.3 Astra",
-        "effort": "xhigh",
-    }
-    state(box).mkdir(parents=True, exist_ok=True)
-    (state(box) / "astra-runs.jsonl").write_text(json.dumps(row) + "\n")
-    assert built_by(box) == "Built by: Claude Opus"
-    row["repo"] = ac.repo_id(str(box["wt"]))
-    (state(box) / "astra-runs.jsonl").write_text(json.dumps(row) + "\n")
-    assert built_by(box) == "Built by: GPT-6.3 Astra through Codex (xhigh effort)"
 
 
 ROLLOUT = {
