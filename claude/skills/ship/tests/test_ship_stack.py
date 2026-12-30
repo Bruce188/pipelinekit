@@ -354,3 +354,21 @@ def test_nothing_above_moves_nothing(sb):
 def test_the_stack_code_has_no_way_past_a_review():
     text = STACK.read_text()
     assert "--admin" not in text and "--auto" not in text
+
+
+def test_an_upper_blocker_does_not_stop_a_clear_lower_pr(sb):
+    path = judged_pair(sb, outcome="blocked")
+    st = json.loads(path.read_text())
+    st["items"]["tests:I1"]["kind"] = "blocking"
+    path.write_text(json.dumps(st))
+    report = gates(sb.ship("status", "--json"))
+    assert report["stack"]["state"] == "pass"
+    assert report["judged"]["state"] == "pass", report["judged"]
+
+
+def test_a_mismatched_upper_identity_does_not_cover_the_lower_pr(sb):
+    path = judged_pair(sb)
+    st = json.loads(path.read_text())
+    st["name"] = "another-loop"
+    path.write_text(json.dumps(st))
+    assert gates(sb.ship("status", "--json"))["judged"]["state"] == "fail"

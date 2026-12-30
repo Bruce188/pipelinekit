@@ -1085,3 +1085,8 @@ def test_round_refuses_an_edited_plan(sb, which):
     assert run.code == 2
     assert run.last.startswith(BRIEF)
     assert sb.rounds("plan", "p1") == 0
+
+
+@pytest.mark.parametrize("text", ["see app.py:0", "see https://example.org:8080/"])
+def test_invalid_location_is_not_evidence(text):
+    assert not loop.names_a_place(text)

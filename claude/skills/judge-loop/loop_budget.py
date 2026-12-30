@@ -295,8 +295,12 @@ def rejudge_check(args, old, kind, ctx):
 
 
 def round_first(st, rnd):
-    """True for a round whose judges read the work for the first time."""
-    return rnd["n"] == 1 or (combines(st) and panel_of(st, rnd) == "full")
+    """Charge the full read estimated for first and final rounds."""
+    return (
+        rnd["n"] == 1
+        or bool(rnd.get("final"))
+        or (combines(st) and panel_of(st, rnd) == "full")
+    )
 
 
 def spent(st):

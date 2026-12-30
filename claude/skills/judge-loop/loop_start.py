@@ -837,6 +837,20 @@ def prepare(args, stack=None, starting=False):
             "Refused: no base branch found. Next: the same command with --base "
             "<branch>.",
         )
+    if (
+        starting
+        and kind == "build"
+        and not stack
+        and ctx.branch == base
+        and ctx.has_remote
+        and base_ref.startswith("refs/heads/")
+    ):
+        target = show_branch(f"{ctx.remote}/{base}")
+        raise Exit(
+            2,
+            f"Refused: {show_branch(base)} is the base branch. Next: fetch the base "
+            f"into {target}, then switch to the work branch or pass --name.",
+        )
     if name is None:
         if ctx.branch == base:
             raise on_base(base, starting, stack, ctx.has_remote)

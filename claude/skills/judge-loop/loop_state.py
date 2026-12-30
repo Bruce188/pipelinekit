@@ -651,8 +651,8 @@ def sweep_fields_ok(st):
         and 1 <= len(steps) <= 2
     ):
         return False
-    names = ("first", "final")[: len(steps)]
-    if not all(sweep_step_ok(s, w) for s, w in zip(steps, names, strict=True)):
+    names = ("first", "final")
+    if not all(sweep_step_ok(step, names[i]) for i, step in enumerate(steps)):
         return False
     if steps[0]["state"] == "not needed":
         return False
