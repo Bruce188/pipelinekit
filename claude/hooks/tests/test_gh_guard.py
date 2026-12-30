@@ -208,6 +208,10 @@ def test_other_groups_leave_gh_alone(tmp_path):
         "gh pr create -b 'Author: _Claude Opus_'",
         "gh issue create -b 'Author: [Claude Code](https://example.org/a_(b))'",
         "gh issue create -b 'Author: Claude Opus 4.6 via Claude Code'",
+        "gh api graphql -f 'query=mutation {addComment(input:{"
+        'subjectId:"x",body:"Author: Claude"}){clientMutationId}}\'',
+        "gh api graphql -f 'query=mutation($text:String!){addComment(input:{"
+        "subjectId:\"x\",body:$text}){clientMutationId}}' -f 'text=Codex'",
     ],
 )
 def test_attribution_in_title_or_body(cmd, tmp_path):
@@ -232,6 +236,8 @@ def test_attribution_in_title_or_body(cmd, tmp_path):
         'gh api -X PATCH repos/o/r/pulls/1 -f state="$S"',
         "gh api 'repos/o/r/pulls?per_page=5' --jq '.[] | select(.b == \"Built by\")'",
         "echo 'Built by: Claude' && gh pr edit 12 --add-label docs",
+        'gh api graphql -f \'query=query{search(query:"Built by",'
+        "type:ISSUE,first:1){issueCount}}'",
     ],
 )
 def test_clean_or_unrelated_text(cmd, tmp_path):

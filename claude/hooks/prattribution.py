@@ -171,14 +171,14 @@ def api_texts(args: list[str], cwd: str) -> Iterator[str]:
     import ghguard
     from shellwords import runtime
 
-    method, endpoint, fields, _ = ghguard.read_api(args)
+    method, endpoint, _, _ = ghguard.read_api(args)
     if not method or method in ghguard.READS:
         return
     path = ghguard.path_of(endpoint)
-    if path.lower().rstrip("/") in ghguard.GRAPHQL:
-        yield from fields
-        return
-    if not API_TEXT.search("/" + path):
+    graphql = path.lower().rstrip("/") in ghguard.GRAPHQL
+    variables = []
+    query = ""
+    if not graphql and not API_TEXT.search("/" + path):
         return
     rest = iter(args)
     for arg in rest:
@@ -210,6 +210,13 @@ def api_texts(args: list[str], cwd: str) -> Iterator[str]:
             key, eq, value = value.partition("=")
             if not eq and dynamic:
                 raise ValueError
+            if graphql:
+                # ghguard already refuses GraphQL files and unknown queries.
+                if key == "query":
+                    query = literal(value, dynamic)
+                else:
+                    variables.append((value, dynamic))
+                continue
             if not API_FIELD.search(key):
                 continue
             if name in ("-F", "--field") and value.startswith("@"):
@@ -218,6 +225,22 @@ def api_texts(args: list[str], cwd: str) -> Iterator[str]:
                 yield body_file(value[1:], cwd)
             else:
                 yield literal(value, dynamic)
+
+    if graphql:
+        # A query also uses POST. Ignore comments and quoted strings when
+        # deciding whether this document contains a mutation.
+        tokens = re.compile(
+            r'#.*?$|""".*?"""|"(?:[^"\\]|\\.)*"|\bmutation\b', re.M | re.S
+        )
+        if any(m[0] == "mutation" for m in tokens.finditer(query)):
+            for value, dynamic in variables:
+                yield literal(value, dynamic)
+            for match in tokens.finditer(query):
+                token = match[0]
+                if token.startswith('"""'):
+                    yield token[3:-3]
+                elif token.startswith('"'):
+                    yield json.loads(token)
 
 
 def check(args: list[str], cwd: str, Block: type) -> None:  # noqa: N803
