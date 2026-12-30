@@ -203,8 +203,16 @@ def own(skill):
                 sys.exit(f"[install][error] cannot compare {shown(rel)}: invalid hash in the install manifest")
             try:
                 current = sha256(p)
-                if current != digest and current != sha256(os.path.join(src, rel)):
-                    print(f"[install][warn] will replace edited {shown(rel)} without a backup", file=sys.stderr)
+                if current == digest:
+                    return True
+                incoming = os.path.join(src, rel)
+                action = "remove"
+                if os.path.isfile(incoming):
+                    if current == sha256(incoming):
+                        return True
+                    action = "replace"
+                print(f"[install][warn] will {action} edited {shown(rel)} "
+                      "without a backup", file=sys.stderr)
             except OSError as exc:
                 sys.exit(f"[install][error] cannot compare {shown(rel)} ({exc.strerror})")
             return True
@@ -286,7 +294,13 @@ home, src = sys.argv[1:3]
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(src, "skills/kit"))
 from check_base import sha256
-m = json.load(open(os.path.join(home, "pipelinekit/manifest.json"), encoding="utf-8"))
+try:
+    with open(os.path.join(home, "pipelinekit/manifest.json"), encoding="utf-8") as f:
+        m = json.load(f)
+except (FileNotFoundError, ValueError):
+    m = {}
+except OSError as exc:
+    sys.exit(f"[install][error] cannot read the install manifest ({exc.strerror})")
 files = m.get("files") if isinstance(m, dict) else None
 for name in sys.argv[3:]:
     rel = "agents/" + name
@@ -295,14 +309,17 @@ for name in sys.argv[3:]:
     print(rel)
     path = os.path.join(home, rel)
     digest = files[rel]
-    if os.path.islink(path) or not os.path.isfile(path) or not re.fullmatch("[0-9a-f]{64}", str(digest)):
+    if os.path.islink(path) or not os.path.isfile(path):
         continue
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+        sys.exit(f"[install][error] cannot compare {rel}: invalid manifest hash")
     try:
         current = sha256(path)
         if current != digest and current != sha256(os.path.join(src, rel)):
             print("edited " + rel)
-    except OSError:
-        pass' "$CLAUDE_HOME" "$REPO_ROOT/claude" "${KIT_AGENTS[@]}" 2>/dev/null)" || listed_agents=""
+    except OSError as exc:
+        sys.exit(f"[install][error] cannot compare {rel} ({exc.strerror})")' \
+    "$CLAUDE_HOME" "$REPO_ROOT/claude" "${KIT_AGENTS[@]}")" || stop
 for a in "${KIT_AGENTS[@]}"; do
   dst="$CLAUDE_HOME/agents/$a"
   if [[ ! -L "$dst" && -e "$dst" ]] && { [[ ! -f "$dst" ]] || { ! cmp -s "$dst" "$REPO_ROOT/claude/agents/$a" &&
@@ -597,7 +614,7 @@ for i in range(local_at):
     if not pair and old[i:i+2] == ["## User Identity", ""] and i + 3 < local_at:
         if ("- Name: ${USER_NAME}\n- Email: ${USER_EMAIL}" in previous
                 and re.fullmatch(r"- Name: .+", old[i+2])
-                and re.fullmatch(r"- Email: \S+@\S+", old[i+3])):
+                and re.fullmatch(r"- Email:(?: \S+@\S+)?", old[i+3].rstrip())):
             fields.update((i + 2, i + 3))
             pair = True
 
@@ -769,7 +786,10 @@ for event in list(hooks):
                 if event == "SessionStart" and name == "session-check.py":
                     sessions += 1
                 matches = any(
-                    args == item["args"] and ("if" not in h or h["if"] == item.get("if"))
+                    args == item["args"] and (
+                        ("args" not in h and "if" not in h)
+                        or h.get("if") == item.get("if")
+                    )
                     for item in expected.get((event, name), [])
                 )
                 if "args" in h:
