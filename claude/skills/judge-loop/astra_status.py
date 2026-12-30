@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from astra_git import ineligible  # noqa: E402
+from astra_git import hook_roots, ineligible, snapshot, unchecked  # noqa: E402
 from astra_mask import claude_home, list_path, never_stage, patterns  # noqa: E402
 from loop_start import (  # noqa: E402
     AT_LIMIT,
@@ -54,7 +54,7 @@ def state_path(name: str) -> str:
 
 def read_json(path: str) -> dict:
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
@@ -63,7 +63,7 @@ def read_json(path: str) -> dict:
 
 def write_json(path: str, data: dict) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
         json.dump(data, f)
 
 
@@ -122,7 +122,7 @@ def protection(bwrap: str | None) -> str:
         return "bwrap not installed, so never-stage files cannot be hidden from Codex"
     with tempfile.TemporaryDirectory() as d:
         probe = os.path.join(d, "probe")
-        with open(probe, "w") as f:
+        with open(probe, "w", encoding="utf-8", errors="surrogateescape") as f:
             f.write("visible")
         try:
             p = subprocess.run(
@@ -136,7 +136,8 @@ def protection(bwrap: str | None) -> str:
                     *("sh", probe),
                 ],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="surrogateescape",
                 timeout=20,
             )
         except (OSError, subprocess.TimeoutExpired) as e:
@@ -149,7 +150,7 @@ def protection(bwrap: str | None) -> str:
 
 def setup_path(wt: str) -> str:
     return state_path(
-        f"astra-setup-{hashlib.sha256(wt.encode()).hexdigest()[:16]}.json"
+        f"astra-setup-{hashlib.sha256(os.fsencode(wt)).hexdigest()[:16]}.json"
     )
 
 
@@ -351,7 +352,7 @@ def wait_path(job: dict) -> str:
     # Distinct briefs can wait in a worktree. Retrying one never clears another.
     key = json.dumps(
         [job["worktree"], job["branch"], job["role"], job["prompt_file"]]
-    ).encode()
+    ).encode("utf-8", "surrogateescape")
     return state_path(f"astra-wait-{hashlib.sha256(key).hexdigest()[:16]}.json")
 
 
@@ -394,7 +395,8 @@ def status(wt: str | None = None, base: str | None = None) -> dict:
         p = subprocess.run(
             [out["codex"], "login", "status"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
             timeout=30,
         )
         signed_in = p.returncode == 0
@@ -405,7 +407,7 @@ def status(wt: str | None = None, base: str | None = None) -> dict:
         out.update(kind="login", reason="Codex is not signed in (codex login)")
     elif why := protection(out["bwrap"]):
         out.update(kind="protect", reason=why)
-    elif wt and (why := ineligible(wt)):
+    elif wt and (why := ineligible(wt) or unchecked(snapshot(hook_roots(wt)))):
         out.update(kind="project", reason=why)
     elif out.get("until", 0) > time.time():
         out.update(
@@ -428,13 +430,15 @@ def status_line(st: dict) -> str:
 
 
 def marker_path(wt: str) -> str:
-    return state_path(f"astra-run-{hashlib.sha256(wt.encode()).hexdigest()[:16]}.json")
+    return state_path(
+        f"astra-run-{hashlib.sha256(os.fsencode(wt)).hexdigest()[:16]}.json"
+    )
 
 
 def lock(wt: str) -> int | None:
     """An exclusive lock on runs in this worktree, held until the process
     ends or closes the fd; None when another process holds it."""
-    path = state_path(f"astra-lock-{hashlib.sha256(wt.encode()).hexdigest()[:16]}")
+    path = state_path(f"astra-lock-{hashlib.sha256(os.fsencode(wt)).hexdigest()[:16]}")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
@@ -453,11 +457,12 @@ def started(pid: int) -> str | None:
                 ["/bin/ps", "-p", str(pid), "-o", "lstart="],
                 env={"LC_ALL": "C", "TZ": "UTC"},
                 stderr=subprocess.DEVNULL,
-                text=True,
+                encoding="utf-8",
+                errors="surrogateescape",
                 timeout=5,
             )
             return start.strip() or None
-        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="surrogateescape") as f:
             return f.read().rsplit(")", 1)[1].split()[19]  # field 22
     except (OSError, IndexError, subprocess.SubprocessError):
         return None
@@ -504,7 +509,7 @@ def read_regular(path: str, follow: bool = True) -> str | None:
     with os.fdopen(fd, "rb") as f:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             raise OSError("not a regular file")
-        return f.read().decode("utf-8", "replace")
+        return f.read().decode("utf-8", "surrogateescape")
 
 
 def agents_md(
@@ -537,7 +542,7 @@ def agents_md(
         except OSError:
             return 2, "generated from a CLAUDE.md that is gone; cannot remove it"
         return 0, "removed, its CLAUDE.md is gone"
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
     want = HEADER.format(digest) + "\n\n" + text
     if have is not None and not have.startswith(HEADER_START):
         return 2, "not generated by pipelinekit; left as it is"
@@ -551,7 +556,7 @@ def agents_md(
         fd = os.open(dst, flags, 0o644)
     except OSError:
         return 2, "a link or not a regular file; left as it is"
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
+    with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
         f.write(want)
     return 0, "written"
 

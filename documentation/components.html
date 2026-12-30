@@ -1152,19 +1152,19 @@ footer {
 <td><code>astra.git-hook</code></td>
 <td><code>astra.py</code> (judge-loop)</td>
 <td>block</td>
-<td>Codex changed a git hook path (the git directory's <code>hooks/</code>, an in-tree <code>core.hooksPath</code>, the <code>.git</code> file): nothing committed, the change disarmed; <code>status</code> checks it after a killed run (see <a href="model-roles.html">Model roles</a>)</td>
+<td>Codex changed a git hook path (the git directory's <code>hooks/</code>, an in-tree <code>core.hooksPath</code>, the <code>.git</code> file): nothing committed, the change disarmed, or named as <code>still active</code> until it is; <code>status</code> checks it after a killed run (see <a href="model-roles.html">Model roles</a>)</td>
 </tr>
 <tr>
 <td><code>astra.codex-config</code></td>
 <td><code>astra.py</code> (judge-loop)</td>
 <td>block</td>
-<td>Codex changed its config in <code>~/.codex</code> (<code>*.toml</code>, <code>rules/</code>, <code>skills/</code>, <code>prompts/</code>, <code>AGENTS.md</code>): nothing committed, the files put back, the changed copies kept in <code>~/.claude/state/astra-codex-config-&lt;time&gt;/</code>; <code>status</code> checks it after a killed run</td>
+<td>Codex changed its config in <code>~/.codex</code> (<code>*.toml</code>, <code>rules/</code>, <code>skills/</code>, <code>prompts/</code>, <code>AGENTS.md</code>): nothing committed, the files put back (or named as <code>still active</code>), the changed copies kept in <code>~/.claude/state/astra-codex-config-&lt;time&gt;/</code>; <code>status</code> checks it after a killed run</td>
 </tr>
 <tr>
 <td><code>astra.hold-back</code></td>
 <td><code>astra.py</code> (judge-loop)</td>
 <td>block</td>
-<td>A path to hold back for review could not be taken off the disk: nothing committed; <code>status</code> checks again until it is gone</td>
+<td>A path to hold back for review could not be taken off the disk: nothing committed, the path named as <code>still active</code>; <code>status</code> checks again until it is gone</td>
 </tr>
 <tr>
 <td><code>astra.gitleaks-allow</code></td>

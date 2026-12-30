@@ -1,0 +1,115 @@
+"""Check the exact entries that a held patch may replace."""
+
+import os
+import stat
+
+from astra_commit import secret
+from astra_git import git
+
+
+def candidates(wt, pin, files):
+    """Stop at the first obstruction. Never give Git a directory pathspec."""
+    tree = git(wt, "ls-tree", "-rt", "-z", "HEAD", pin=pin)
+    if tree.returncode:
+        raise OSError("cannot read HEAD")
+    head = {
+        row.partition("\t")[2]: row.split(" ", 1)[0]
+        for row in tree.stdout.split("\0")
+        if row
+    }
+    blocked = pin["blocked"] = {}
+    safe = []
+    for name in files:
+        parts = name.split("/")
+        for i in range(1, len(parts) + 1):
+            rel = "/".join(parts[:i])
+            path = os.path.join(wt, rel)
+            if rel in blocked:
+                break
+            try:
+                mode = os.lstat(path).st_mode
+            except FileNotFoundError:
+                mode = 0
+            except OSError:
+                blocked[rel] = ""
+                break
+            if rel != name:
+                if not mode or (
+                    stat.S_ISDIR(mode)
+                    and not os.path.lexists(os.path.join(path, ".git"))
+                ):
+                    continue
+            elif (
+                head.get(rel) in (None, "100644", "100755", "120000")
+                and not secret(rel)
+                and (
+                    not mode
+                    or (stat.S_ISREG(mode) and os.access(path, os.R_OK))
+                    or (stat.S_ISLNK(mode) and head.get(rel) in (None, "120000"))
+                )
+            ):
+                safe.append(rel)
+                break
+            blocked[rel] = ""
+            break
+    return safe, head
+
+
+def isolate(wt, side):
+    """Discard even unreachable blobs when the proposed patch is unsafe."""
+    env = side["env"]
+    result = git(
+        wt,
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "objects",
+        pin=side,
+        text=False,
+    )
+    if result.returncode:
+        raise OSError("cannot locate Git objects")
+    objects = result.stdout.removesuffix(b"\n")
+    temp = os.path.join(os.path.dirname(env["GIT_INDEX_FILE"]), "objects")
+    os.mkdir(temp)
+    env["GIT_OBJECT_DIRECTORY"] = temp
+    # Quote the repository entry so Git treats colons as part of the path.
+    escaped = (
+        objects.replace(b"\\", b"\\\\").replace(b'"', b'\\"').replace(b"\n", b"\\n")
+    )
+    entry = os.fsdecode(b'"' + escaped + b'"')
+    inherited = env.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+    if inherited:
+        entry += os.pathsep + inherited
+    env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = entry
+
+
+def matches(wt, side, name, blob):
+    from astra_git import saved
+
+    path = os.path.join(wt, name)
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return not blob.strip("0")
+    if saved(path, blob, mode):
+        return True
+    if not stat.S_ISREG(mode):
+        return False
+    checkout = git(
+        wt, "cat-file", "--filters", "--path=" + name, blob, pin=side, text=False
+    )
+    with open(path, "rb") as stream:
+        return checkout.returncode == 0 and checkout.stdout == stream.read()
+
+
+def verify(wt, side, files, raw):
+    cells = raw.split("\0")
+    blobs = {
+        p: m.split()[3] for m, p in zip(cells[0::2], cells[1::2], strict=False) if m
+    }
+    if set(blobs) != set(files):
+        return {}
+    if not all(matches(wt, side, p, blob) for p, blob in blobs.items()):
+        return {}
+    return blobs

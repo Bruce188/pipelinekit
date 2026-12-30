@@ -109,7 +109,7 @@ def patterns(secret: bool = False) -> list[str]:
     path = list_path()
     if not path:
         return []
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", errors="surrogateescape") as f:
         rows = [ln.strip() for ln in f]
     rows = [ln for ln in rows if ln and not ln.startswith("#")]
     if not secret:
@@ -217,7 +217,8 @@ def git_dirs(wt: str) -> list[str]:
         + ["--git-common-dir"],
         cwd=wt,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="surrogateescape",
     )
     return p.stdout.split("\n")[:2] if p.returncode == 0 else []
 
@@ -245,10 +246,10 @@ def mask_args(wt: str, codex: str | None = None, codex_home: str = "") -> list[s
     wt = os.path.realpath(wt)
     pats = patterns(secret=True)
     out: list[str] = []
-    _walk(wt, pats, out, [wt])
+    _walk(wt, pats, out, [wt, os.path.join(wt, ".astra", "tmp")])
     main = main_checkout(wt)
     if main and main != wt:
-        _walk(main, pats, out, [wt])
+        _walk(main, pats, out, [wt, os.path.join(main, ".astra", "tmp")])
     home = os.path.realpath(os.path.expanduser("~"))
     keep = [os.path.realpath(k) for k in (wt, main, codex_home) if k]
     keep += [os.path.realpath(f) for f in NET_FILES if os.path.exists(f)]
@@ -347,12 +348,14 @@ def scrubbed_configs(wt: str) -> list[str]:
         for name in ("config", "config.worktree"):
             path = os.path.join(d, name)
             try:
-                with open(path, encoding="utf-8", errors="replace") as f:
+                with open(path, encoding="utf-8", errors="surrogateescape") as f:
                     text = f.read()
             except OSError:
                 continue
             clean = HEADER.sub("", CRED.sub(r"\1", text))
             if clean != text:
-                copy = write_astra(wt, f"git-{n}-{name}", clean.encode())
+                copy = write_astra(
+                    wt, f"git-{n}-{name}", clean.encode("utf-8", "surrogateescape")
+                )
                 args += ["--ro-bind", copy, path]
     return args

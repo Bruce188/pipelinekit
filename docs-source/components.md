@@ -129,9 +129,9 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` or `PIPE
 | `session-check.timeout` | `session-check` | error | The session-start check took longer than 4 seconds and was dropped |
 | `session-check.failed` | `session-check` | error | The session-start check could not run: `check.py` is missing or gave no report |
 | `astra.never-stage` | `astra.py` (judge-loop) | block | A path Codex changed is on the never-stage list: nothing committed (see [Model roles](model-roles.html)) |
-| `astra.git-hook` | `astra.py` (judge-loop) | block | Codex changed a git hook path (the git directory's `hooks/`, an in-tree `core.hooksPath`, the `.git` file): nothing committed, the change disarmed; `status` checks it after a killed run (see [Model roles](model-roles.html)) |
-| `astra.codex-config` | `astra.py` (judge-loop) | block | Codex changed its config in `~/.codex` (`*.toml`, `rules/`, `skills/`, `prompts/`, `AGENTS.md`): nothing committed, the files put back, the changed copies kept in `~/.claude/state/astra-codex-config-<time>/`; `status` checks it after a killed run |
-| `astra.hold-back` | `astra.py` (judge-loop) | block | A path to hold back for review could not be taken off the disk: nothing committed; `status` checks again until it is gone |
+| `astra.git-hook` | `astra.py` (judge-loop) | block | Codex changed a git hook path (the git directory's `hooks/`, an in-tree `core.hooksPath`, the `.git` file): nothing committed, the change disarmed, or named as `still active` until it is; `status` checks it after a killed run (see [Model roles](model-roles.html)) |
+| `astra.codex-config` | `astra.py` (judge-loop) | block | Codex changed its config in `~/.codex` (`*.toml`, `rules/`, `skills/`, `prompts/`, `AGENTS.md`): nothing committed, the files put back (or named as `still active`), the changed copies kept in `~/.claude/state/astra-codex-config-<time>/`; `status` checks it after a killed run |
+| `astra.hold-back` | `astra.py` (judge-loop) | block | A path to hold back for review could not be taken off the disk: nothing committed, the path named as `still active`; `status` checks again until it is gone |
 | `astra.gitleaks-allow` | `astra.py` (judge-loop) | block | A line Codex added says `gitleaks:allow`, which hides it from the secret scan: nothing committed |
 | `commit-msg.format` | `commit-msg` | block | The subject is not a conventional commit |
 | `commit-msg.subject-length` | `commit-msg` | block | The subject is longer than 100 characters |
