@@ -436,7 +436,7 @@ hub_base_back
 # The guard cannot run (here: missing from a partial install): the push goes on,
 # the line says so with its rule id and /kit, and the log has it.
 mkdir -p "$TMP/kit/hooks" "$TMP/kit/config"; cp -R "$KIT_HOOKS" "$TMP/kit/git-hooks"
-cp "$KIT_HOOKS"/../hooks/{kitlog,outgoing,bash-guard,shellwords,shellrun,gitconfigguard}.py "$TMP/kit/hooks/"
+cp "$KIT_HOOKS"/../hooks/{kitlog,outgoing,bash-guard,guardcore,shellwords,shellrun,gitconfigguard}.py "$TMP/kit/hooks/"
 cp "$KIT_HOOKS/../config/never-stage.txt" "$TMP/kit/config/"
 git -C "$P" config core.hooksPath "$TMP/kit/git-hooks"
 n=$(events)
