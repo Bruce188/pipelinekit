@@ -289,11 +289,19 @@ def salvage(text, about, rel, known=None):
     object, and whether all the rest of it can be read as clean."""
     out, parts, last, clean_items = [], [], 0, True
     text = SCORES.sub('"dimensions": ', text)
+    blocking = False
     for start, end, value in objects_in(text):
-        parts.append(text[last:start])
+        gap = text[last:start]
+        parts.append(gap)
+        # A cut outer object leaves its list members as standalone objects.
+        # Keep the list's severity even if a member carries the wrong label.
+        if gap.strip() != ",":
+            blocking = bool(re.search(r'"blocking"\s*:\s*\[\s*\Z', gap))
         last = end
         scope = "result"
-        if is_serious(value, about) or is_sorted(value, about):
+        if blocking:
+            value = {"blocking": [value]}
+        elif is_serious(value, about) or is_sorted(value, about):
             scope = "item"
         elif set(value) == ANSWERS:
             scope = "answers"
