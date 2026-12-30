@@ -409,6 +409,8 @@ def panel_field_ok(st, kind):
 
 def round_extras_ok(rnd, panel):
     """The fields of a counted round that the amendment added; each optional."""
+    if "input" in rnd and not tokens_ok(rnd["input"], False):
+        return False
     if "modes" in rnd and not modes_ok(rnd["modes"], panel):
         return False
     if "models" in rnd and not models_ok(rnd["models"], panel):
@@ -613,6 +615,15 @@ def stack_fields_ok(st):
 
 def budget_fields_ok(st):
     """Only older plan and build loops can lack a token budget."""
+    if "uncounted" in st:
+        cost = st["uncounted"]
+        if not (
+            isinstance(cost, list)
+            and len(cost) == 3
+            and all(is_type(n, int) and n >= 0 for n in cost)
+            and cost[2] <= cost[1]
+        ):
+            return False
     budget = st.get("token_budget")
     if budget is None:
         return st.get("outcome") != "spent" and st.get("kind") != "job"
@@ -665,7 +676,7 @@ def sweep_fields_ok(st):
     ):
         return False
     names = ("first", "final")[: len(steps)]
-    if not all(sweep_step_ok(s, w) for s, w in zip(steps, names, strict=True)):
+    if not all(sweep_step_ok(step, names[i]) for i, step in enumerate(steps)):
         return False
     if steps[0]["state"] == "not needed":
         return False
@@ -773,6 +784,14 @@ def state_ok(st, kind, name, git):
         if not modes_ok(pending.get("modes", {}), judges):
             return False
         if not models_ok(pending.get("models", {}), judges):
+            return False
+        if not is_type(pending.get("replacing", False), bool):
+            return False
+        if pending.get("replacing") and (
+            "input" not in pending or not st.get("token_budget")
+        ):
+            return False
+        if "input" in pending and not tokens_ok(pending["input"], False):
             return False
         if not tokens_ok(pending.get("fix_tokens")):
             return False

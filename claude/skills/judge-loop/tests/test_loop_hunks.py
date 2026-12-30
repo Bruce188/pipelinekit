@@ -478,3 +478,23 @@ def test_the_docs_describe_the_budget_and_the_count():
         text = path.read_text()
         for words in ("hunks.patch", "about 30 tool calls", "--calls"):
             assert words in text, (path.name, words)
+
+
+@pytest.mark.parametrize(
+    "closed, mode", [(True, "changes"), (False, "changes"), (True, "full")]
+)
+def test_read_cap_after_round_one(sb, closed, mode):
+    sb.start_build()
+    answer = nine("I1", blocking=() if closed else ("B1",))
+    if mode == "full":
+        answer = result(9, improvements=[item("I1")], read="part", unread="app.py")
+    assert sb.judge({"general": answer}).code == 1
+    sb.change("app.py", 4)
+    _, prompt = brief_of(sb.run("brief"), "general", 2)
+    assert sb.state()["pending"]["modes"]["general"] == mode
+    text = "\n".join(prompt)
+    assert "about 30 tool calls" in text and '"read": "part"' in text
+    assert '"unread" what you did not finish' in text
+    delta = closed and mode == "changes"
+    assert ("The whole read before a 10 has no cap." in text) == (not delta)
+    assert ("a read that is not full" in text) == (not delta)

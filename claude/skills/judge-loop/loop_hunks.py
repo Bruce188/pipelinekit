@@ -98,14 +98,14 @@ def mark_moved(files):
             if line[:1] in sides and key(line):
                 sides[line[:1]].add(key(line))
         here = sides[b"-"] & sides[b"+"]
-        in_place.append(here)
+        in_place.append((hunk, here))
         for line in hunk.lines:
             k = key(line)
             if line[:1] in seen and k and k not in here:
                 seen[line[:1]][k] += 1
     pool = {k: min(n, seen[b"+"][k]) for k, n in seen[b"-"].items() if k in seen[b"+"]}
     left = {b"-": Counter(pool), b"+": Counter(pool)}
-    for hunk, here in zip(hunks, in_place, strict=True):
+    for hunk, here in in_place:
         for j, line in enumerate(hunk.lines):
             tag, k = line[:1], key(line)
             if tag in left and k and k not in here and left[tag][k] > 0:

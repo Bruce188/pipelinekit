@@ -63,7 +63,7 @@ def test_a_job_fits_the_project_panel_and_rounds_to_the_project_budget(sb):
     run = sb.judge({"correctness": 9, "tests": 9}, *JOB)
     assert run.code == 3, run
     assert "whether to spend more" in run.last
-    assert "Cost so far: 252k of 252k" in run.out
+    assert "Cost so far: 248k of 252k" in run.out
     assert "correctness 9" in run.out and "[tests I1]" in run.out
     assert "revised" in (folder / "judge/r2_tests.delta.diff").read_text()
     assert sb.run("brief").code == 3
@@ -72,7 +72,7 @@ def test_a_job_fits_the_project_panel_and_rounds_to_the_project_budget(sb):
         sb.run("resume", "--tokens", "200k", "--rounds", "1", "--note", "more").code
         == 0
     )
-    assert "Cost so far: 252k of 452k" in sb.run("status").out
+    assert "Cost so far: 248k of 452k" in sb.run("status").out
 
 
 def test_a_job_stops_before_an_unaffordable_first_round(sb):
@@ -99,7 +99,7 @@ def test_a_flat_score_does_not_hide_the_budget_question(sb):
         (sb.loopdir(*JOB) / "input.md").write_text(f"revision {n}\n")
         run = sb.judge({"general": 9}, *JOB)
     assert run.code == 3, run
-    assert "Cost so far: 188k of 188k" in run.out
+    assert "Cost so far: 180k of 188k" in run.out
     assert "whether to spend more" in run.last and "--rounds" in run.last
     assert "general 9" in run.out and "[general I1]" in run.out
 
@@ -179,3 +179,92 @@ def test_job_arguments_do_not_change_plan_or_build_starts(sb):
     assert sb.run("start", "job", "--input", "study.md").code == 2
     assert sb.run(*START, "--plan-loop", "p1").code == 2
     assert sb.run("start", "plan", "--name", "p1", "--input", "study.md").code == 2
+
+
+def test_job_usage_counts_growth_since_the_last_read(sb):
+    start_job(sb)
+    assert sb.judge({"general": scored(9)}, *JOB).code == 1
+    (sb.loopdir(*JOB) / "input.md").write_text("data" * 50000)
+    run = sb.run("brief", "--usage-left", "150k", "--usage-reset", "2099-01-01T18:00Z")
+    assert run.code == 3 and "Usage: the wave needs about 160k" in run.out, run
+
+
+def test_first_budget_stop_offers_a_complete_resume_and_no_accept(sb):
+    start_job(sb, "--tokens", "150k")
+    (sb.loopdir(*JOB) / "input.md").write_text("data" * 100000)
+    run = sb.run("brief")
+    assert run.code == 3, run
+    after = run.last.split("Next: ")[1]
+    assert "accept" not in after and "abandon" in after
+    assert "loop.py resume --tokens N --note <summary>" in after
+    command = after.split("loop.py ", 1)[1].split(" or ", 1)[0]
+    command = command.replace(" N ", " 500k ").replace("<summary>", "continue")
+    assert sb.run(*command.split()).code == 0
+
+
+@pytest.mark.parametrize("restore", [True, False])
+def test_changed_job_with_a_saved_answer_and_a_usage_wait(sb, restore):
+    sb.two_judges()
+    start_job(sb, "--tokens", "200k")
+    path = sb.loopdir(*JOB) / "input.md"
+    assert sb.run("brief").code == 0
+    assert sb.save("general", 9, *JOB).code == 0
+    flags = ("--usage-reset", "2099-01-01T18:00Z", "--usage-left")
+    assert sb.run("brief", *flags, "0").code == 3
+    path.write_text("data" * 100000)
+    run = sb.run("brief", *flags, "2M")
+    assert run.code == 3 and "token budget" in run.last, run
+    assert "64k of 200k" in run.last
+    if restore:
+        path.write_text("data" * 1000)
+        copy = path.with_name("input.r1.md")
+        copy.write_text("changed")
+        for command in ("status", "brief"):
+            refused = sb.run(command)
+            assert refused.code == 2 and "briefed input" in refused.last
+        copy.write_bytes(path.read_bytes())
+        assert loop.BRIEF_WAVE in sb.run("status").last
+        assert sb.run("brief").code == 2
+        run = sb.run("brief", *flags, "2M")
+        assert run.code == 0 and "1 of 2 results kept" in run.out, run
+    else:
+        resume = sb.run("resume", "--tokens", "1M", "--note", "continue")
+        assert resume.code == 0 and "about 720k" in resume.out, resume
+        before = json.loads(sb.run("status", "--json").out)["cost"]
+        assert before["next_round"] == 720000
+        run = sb.run("brief", *flags, "2M")
+        assert run.code == 0 and "wave needs about 720k" in run.out, run
+        assert json.loads(sb.run("status", "--json").out)["cost"] == before
+
+
+def test_accept_keeps_unfinished_round_cost(sb):
+    sb.two_judges()
+    start_job(sb)
+    assert sb.judge({"general": 9, "tests": 9}, *JOB).code == 1
+    (sb.loopdir(*JOB) / "input.md").write_text("revised")
+    assert sb.run("brief").code == 0
+    assert sb.save("general", 9, *JOB, which=("--tokens", "70000")).code == 0
+    assert sb.save("tests", 9, *JOB).code == 0
+    before = json.loads(sb.run("status", "--json").out)["cost"]
+    assert before["runs"] == 4 and before["estimated"] == 3
+    assert sb.run("accept", "--note", "enough").code == 0
+    assert json.loads(sb.run("status", "--json").out)["cost"] == {
+        **before,
+        "next_round": None,
+    }
+
+
+def test_resume_prices_the_current_job_and_requires_readable_input(sb):
+    start_job(sb, "--tokens", "100k")
+    path = sb.loopdir(*JOB) / "input.md"
+    path.write_text("data" * 20000)
+    assert sb.run("brief").code == 3
+    path.write_text("")
+    resume = ("resume", "--tokens", "500k", "--note", "continue")
+    refused = sb.run(*resume)
+    assert refused.code == 2 and "input.md is missing or empty" in refused.last
+    path.write_text("data" * 50000)
+    assert "about 260k" in sb.run(*resume).out
+    assert "about 260k" in sb.run("status").out
+    run = sb.run("brief", "--usage-left", "1M", "--usage-reset", "2099-01-01T18:00Z")
+    assert "wave needs about 260k" in run.out

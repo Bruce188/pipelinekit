@@ -196,8 +196,11 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
         lines.append(READ_FULL)
     else:
         lines += [READ_HUNKS, TEN_READ_WHOLE]
+    delta_only = closed and mode == "changes"
     if final:
         lines.append(READ_TOUCHED)
+    elif delta_only:
+        lines.append(PART_READ)
     else:
         lines.append(READ_CAP)
     if counting_rows(st, rows, role):
@@ -208,7 +211,10 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
     lines += [HALF_STEPS, VERDICT_RULE]
     if n >= 3:
         lines.append(REAL_DEFECT)
-    lines.append(SCHEMA_TEXT)
+    schema = SCHEMA_TEXT
+    if delta_only:
+        schema = schema.replace("a read that is not full", "a part read")
+    lines.append(schema)
     kinds = owner_kinds(st["switches"], st["kind"])
     if kinds:
         lines.append(OWNER_KIND_RULE.format(kinds=", ".join(kinds)))
@@ -221,7 +227,7 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
 
 
 def brief_inputs(loop, agents):
-    """Check criteria and any copied plan. Return the plan or job input."""
+    """Return the document bytes to price alongside any build hunks."""
     rel = loop.rel
     criteria = loop.read("criteria.md")
     if not criteria or not criteria.strip():
@@ -245,7 +251,8 @@ def brief_inputs(loop, agents):
                 f"Next: {action}, then loop.py brief.",
             )
         return data
-    plan_copy_ok(loop)
+    plan = plan_copy_ok(loop)
+    return plan + criteria if plan else b""
 
 
 def save_next(loop, st, skipped=None):
@@ -269,6 +276,7 @@ def plan_copy_ok(loop):
             f"Next: tell the user; loop.py abandon, then loop.py start build "
             f"--plan-loop {name}.",
         )
+    return copy
 
 
 def build_work(loop, n):
@@ -297,14 +305,13 @@ def build_work(loop, n):
     return {"round": n, "commit": head, "base_sha": base}, base != before
 
 
-def write_inputs(loop, n, work):
+def write_inputs(loop, n, work, hunks):
     """The judges' input of a build round, built again at every brief from the
     work it was briefed for: the full diff, the hunks and the stack map."""
     ctx, st = loop.ctx, loop.st
-    full = f"{loop.rel}/judge/r{n}.diff"
     loop.write(f"judge/r{n}.diff", diff_text(ctx, work["base_sha"], work["commit"]))
     final = bool(st.get("final"))
-    hunks = Hunks(ctx, work["base_sha"], work["commit"], full)
+    hunks.full = f"{loop.rel}/judge/r{n}.diff"
     st["pending"].pop("tests_apart", None)
     if write_hunks(loop, "hunks.patch", hunks, final):
         st["pending"]["tests_apart"] = True
@@ -374,19 +381,50 @@ def agents_note(agents):
         say(FALLBACK_SENTENCE)
 
 
+def restored_input(loop, data=None):
+    """A stopped replacement can still finish the original brief on its own input."""
+    st = loop.st
+    pending = st["pending"]
+    if st["outcome"] != "spent" or not pending.get("replacing") or loop.kind == "build":
+        return False
+    if data is None:
+        data = brief_inputs(loop, st["agents"])
+    copy = loop.read(loop.work_file(pending["round"]))
+    if not copy or sha256(copy) != pending["sha256"]:
+        raise Exit(
+            2,
+            "Refused: the briefed input is missing or changed. "
+            "Next: restore the round copy.",
+        )
+    if sha256(data) != pending["sha256"]:
+        return False
+    pending.pop("replacing")
+    st["token_budget"]["input"] = pending["input"]
+    if over_budget(st, saved_meta(loop)):
+        pending["replacing"] = True
+        return False
+    return True
+
+
+def keep_saved_cost(loop):
+    """Carry the cost of saved answers when their brief leaves without a round."""
+    st = loop.st
+    if st.get("token_budget") and (saved := saved_meta(loop)):
+        st["uncounted"] = spent(st, saved, history=False)
+
+
 def cmd_brief(args):
     fix_tokens = whole(args.fix_tokens, "--fix-tokens")
     ctx = Ctx()
     loop = pick(ctx, args, "brief")
     st = loop.st
     check_branch(loop)
+    if restored_input(loop):
+        st["outcome"] = "open"
     if st["outcome"] != "open":
         raise state_exit(loop)
     if not st["pending"] and st.get("held"):
         held_check(loop, briefing=True)
-    if not st["pending"] and stop_at_budget(loop):
-        loop.save()
-        raise state_exit(loop)
     brief_check(loop)
     agents = args.agents or st["agents"]
     check_agents(ctx, agents, "brief", st["panel"])
@@ -397,11 +435,32 @@ def cmd_brief(args):
     moved = False
     if loop.kind == "build":
         work, moved = build_work(loop, n)
+        hunks = Hunks(ctx, work["base_sha"], work["commit"], "")
         if st.get("stack"):
             check_criteria(loop)
             work["heads"] = stack_heads(loop)
     else:
         work = {"round": n, "sha256": sha256(document)}
+    pending = st["pending"]
+    same = False
+    if pending:
+        same = all(pending.get(key) == value for key, value in work.items())
+        if same and loop.kind != "build":
+            copy = loop.read(loop.work_file(n))
+            same = bool(copy) and sha256(copy) == pending["sha256"]
+    if st.get("token_budget"):
+        size = len(document)
+        if loop.kind == "build":
+            length = len(hunks.whole())
+            size += length if st.get("final") else min(length, HUNKS_CAP)
+        price_input(st, size)
+        if pending and not same:
+            pending["replacing"] = True
+        elif pending:
+            pending.pop("replacing", None)
+        if not same and stop_at_budget(loop, saved_meta(loop)):
+            loop.save()
+            raise state_exit(loop)
     if loop.kind == "build" and stop_before_brief(loop, work, moved, fix_tokens):
         write_followups(loop)
         log_stop(loop)
@@ -411,13 +470,6 @@ def cmd_brief(args):
         sweep_gate(loop, work, agents, args)
     areas = read_areas(loop)
     rows = change_rows(loop)
-    pending = st["pending"]
-    same = False
-    if pending:
-        same = all(pending.get(key) == value for key, value in work.items())
-        if same and loop.kind != "build":
-            copy = loop.read(loop.work_file(n))
-            same = bool(copy) and sha256(copy) == pending["sha256"]
     if not same and not moved:
         unchanged_check(loop, work, agents, rows)
     stale = bool(pending) and not same
@@ -458,20 +510,27 @@ def cmd_brief(args):
             agents_note(args.agents)
         raise
     if not kept:
+        if stale:
+            keep_saved_cost(loop)
         st["pending"] = {**work, "modes": modes, "panel": kind}
         if fix_tokens is not None:
             st["pending"]["fix_tokens"] = fix_tokens
+    if st.get("token_budget"):
+        st["pending"]["input"] = st["token_budget"]["input"]
     # computed at every brief from the state; a judge that saved its result keeps
     # the record of the brief it ran on
     ran = saved_roles(loop) if kept else []
     old = st["pending"].get("models", {})
-    st["pending"]["models"] = {
-        role: old[role]
-        if role in ran and role in old
-        else dict(zip(("model", "why"), judge_model(loop, role, mode), strict=True))
-        for role, mode in modes.items()
-        if mode != "skipped"
-    }
+    models = {}
+    for role, mode in modes.items():
+        if mode == "skipped":
+            continue
+        if role in ran and role in old:
+            models[role] = old[role]
+        else:
+            model, why = judge_model(loop, role, mode)
+            models[role] = {"model": model, "why": why}
+    st["pending"]["models"] = models
     loop.check_size()
     if not kept:
         if stale:
@@ -489,7 +548,7 @@ def cmd_brief(args):
         if st["rounds"]:
             print_notes(st, rows)
     if loop.kind == "build":
-        write_inputs(loop, n, work)
+        write_inputs(loop, n, work, hunks)
     if agents_changed:
         agents_note(args.agents)
     st.pop("waiting", None)
@@ -964,6 +1023,9 @@ def count_round(loop, results):
             "new": sum(1 for it in st["items"].values() if it["first"] == n),
         },
     }
+    if st.get("token_budget"):
+        rnd["input"] = pending.get("input", st["token_budget"]["input"])
+        st["token_budget"]["input"] = rnd["input"]
     if st.get("final"):
         rnd["final"] = True
     if "fix_tokens" in pending:

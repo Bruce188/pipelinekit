@@ -673,13 +673,16 @@ def skipped_line(st):
 def show_stop_details(loop):
     """The scores and open items to put to the user at a stop."""
     st = loop.st
-    say(averages_line(st))
-    say(below_ten(st))
+    if st["rounds"]:
+        say(averages_line(st))
+        say(below_ten(st))
     k, _ = print_items(loop)
     if st["outcome"] == "spent":
         if not k:
             say("Open items: 0")
-        say(cost_line(st, ahead=False))
+        from loop_modes import saved_meta
+
+        say(cost_line(st, ahead=False, cost=cost_data(st, saved_meta(loop))))
 
 
 def state_exit(loop):
@@ -710,10 +713,13 @@ def closing_line(loop):
         "budget": budget_line,
         "accepted": accepted_line,
         "skip": skipped_line,
-        "spent": spent_line,
         "blocked": blocked_line,
     }
-    if st["outcome"] in lines:
+    if st["outcome"] == "spent":
+        from loop_modes import saved_meta
+
+        line = spent_line(st, saved_meta(loop))
+    elif st["outcome"] in lines:
         line = lines[st["outcome"]](st)
     else:
         line = {
