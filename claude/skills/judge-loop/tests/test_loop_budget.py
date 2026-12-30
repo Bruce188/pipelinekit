@@ -370,19 +370,144 @@ def test_a_rejudge_asks_first(sb):
     ]
 
 
-def test_a_rejudge_of_changed_work_says_so(sb):
+@pytest.mark.parametrize("merge", [False, True])
+def test_new_commits_the_merge_check_accepts_still_ask(sb, merge):
     sb.start_build()
     assert sb.judge({"general": 10}).code == 0
     short = sb.head()[:7]
-    sb.change("app.py", 5)
+    if merge:
+        sb.on_base("base.txt", "more\n")
+        sb.git("merge", "-q", "--no-edit", "main")
+    else:
+        sb.change("app.py", 5)
     run = sb.run("start", "build")
     assert run.code == 3, run
-    assert f"on {short} (the branch has changed since). Next: " in run.last
+    assert f"on {short} (new commits since, which the merge check accepts)" in run.last
 
 
-def test_a_rejudge_of_a_plan_asks_first(sb):
+def amend(sb):
+    sb.git("commit", "--amend", "-qm", "fix: amended")
+
+
+def test_an_amended_commit_starts_a_fresh_loop_and_keeps_the_result(sb):
+    sb.start_build("--tokens", "200k")
+    assert sb.judge({"general": 10}).code == 0
+    short = sb.head()[:7]
+    rounds = sb.state()["rounds"]
+    amend(sb)
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    why = f"the judged commit {short} is no longer on this branch (rebased or amended)"
+    assert (
+        f"Re-judge: {why}; the earlier result: done after 1 round, average 10.0, "
+        f"0 items left, on {short} (the branch has changed since)"
+    ) in run.lines
+    assert "Earlier loop moved to docs/loops/feat-1-x/build.1" in run.lines
+    old = sb.state("build.1")
+    assert old["outcome"] == "done" and old["rounds"] == rounds
+    assert "Token budget: 2.5M weighted tokens (the default)" in run.lines
+    assert "Budget: 4 rounds" in run.lines
+    assert sb.state()["rounds"] == []
+    assert sb.state()["notes"] == [{"round": 0, "action": "rejudge", "text": why}]
+
+
+def test_a_judged_commit_already_on_the_base_starts_again(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    short = sb.head()[:7]
+    sb.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    sb.change("app.py", 5)
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    assert f"Re-judge: the judged commit {short} is already on main; " in run.out
+
+
+def test_another_base_starts_again(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    sb.git("branch", "release", "main")
+    run = sb.run("start", "build", "--base", "release")
+    assert run.code == 0, run
+    why = "it was judged against main, this loop goes to release"
+    assert f"Re-judge: {why}; the earlier result: " in run.out
+    assert "(the checked-out commit)" in run.out
+
+
+def test_a_result_without_a_commit_still_asks(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    sb.set_state(commit="")
+    amend(sb)
+    assert sb.run("start", "build").code == 3
+
+
+@pytest.mark.parametrize("outcome", ["budget", "accepted"])
+def test_an_amendment_after_budget_or_acceptance_starts_again(sb, outcome):
+    sb.start_build()
+    if outcome == "budget":
+        sb.set_state(budget=1)
+    sb.judge({"general": scored(9)})
+    if outcome == "accepted":
+        assert sb.run("accept", "--note", "good enough").code == 0
+    assert sb.state()["outcome"] == outcome
+    amend(sb)
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    assert f"the earlier result: {loop.outcome_words(outcome)} after 1 round" in run.out
+    assert "(the branch has changed since)" in run.out
+
+
+def test_an_explicit_rejudge_after_an_amendment_keeps_the_decision(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    amend(sb)
+    decision = "whether to merge before the release"
+    run = sb.run("start", "build", "--rejudge", decision)
+    assert run.code == 0, run
+    assert f"Re-judge: {decision}; the earlier result: done " in run.out
+    assert sb.state()["notes"][0]["text"] == decision
+
+
+def test_an_amendment_does_not_replace_an_open_loop(sb):
+    sb.start_build()
+    assert sb.judge({"general": scored(9)}).code == 1
+    amend(sb)
+    run = sb.run("start", "build")
+    assert run.code == 2, run
+    assert run.last.startswith("Refused: this loop is not finished (open, ")
+
+
+def test_a_changed_plan_starts_again(sb):
     sb.start_plan()
     assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    (sb.loopdir("plan", "p1") / "plan.md").write_text("step two\n")
+    run = sb.run("start", "plan", "--name", "p1")
+    assert run.code == 0, run
+    why = "plan.md changed since that result"
+    assert f"Re-judge: {why}; the earlier result: done " in run.out
+
+
+@pytest.mark.parametrize(
+    "change", ["none", "mark", "missing", "empty", "no copy", "link", "too large"]
+)
+def test_a_plan_without_a_known_change_still_asks(sb, change):
+    sb.start_plan(plan="step one\n")
+    assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    folder = sb.loopdir("plan", "p1")
+    live = folder / "plan.md"
+    if change == "mark":
+        live.write_text("step one (#12)\n")
+    elif change == "missing":
+        live.unlink()
+    elif change == "empty":
+        live.write_text("")
+    elif change == "no copy":
+        (folder / "plan.r1.md").unlink()
+    elif change == "link":
+        live.unlink()
+        live.symlink_to("criteria.md")
+    elif change == "too large":
+        live.write_text("x" * (loop.MAX_TEXT_FILE + 1))
     run = sb.run("start", "plan", "--name", "p1")
     assert run.code == 3, run
     assert run.last.startswith(
@@ -393,15 +518,20 @@ def test_a_rejudge_of_a_plan_asks_first(sb):
 
 def test_an_abandoned_loop_starts_again_without_asking(sb):
     sb.start_build()
+    amend(sb)
     sb.published()
     assert sb.run("abandon", "--note", "x").code == 0
     run = sb.run("start", "build")
     assert run.code == 0, run
+    assert "Re-judge:" not in run.out
 
 
-def test_an_empty_rejudge_is_refused(sb):
+@pytest.mark.parametrize("changed", [False, True])
+def test_an_empty_rejudge_is_refused(sb, changed):
     sb.start_build()
     assert sb.judge({"general": 10}).code == 0
+    if changed:
+        amend(sb)
     run = sb.run("start", "build", "--rejudge", "  ")
     assert run.code == 2, run
     assert run.last == (
@@ -440,6 +570,7 @@ def test_the_skill_describes_the_budget():
         "--rejudge",
         "`spent`",
         "re-judge",
+        "Only unchanged work, new commits on top included, exits 3",
     ):
         assert words in text, words
 
@@ -450,4 +581,5 @@ def test_the_docs_describe_the_budget():
         assert "`Judge budget: N`" in text, rel
         assert "weighted tokens" in text, rel
     assert "Judge budget: N" in repo_text("documentation/skills.html")
+    assert "judges it again without asking" in repo_text("docs-source/skills.md")
     assert "Judge budget" in repo_text("CHANGELOG.md")

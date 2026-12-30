@@ -1,6 +1,6 @@
 """The token budget of a loop: what its judges are expected to cost, the round
 cap that keeps the estimate within the budget, the cost so far, and the
-question before a loop with a judge result is judged again."""
+decision to judge a loop again."""
 
 # ruff: noqa: F403, F405
 from __future__ import annotations
@@ -234,10 +234,40 @@ def fit_lines(fit, panel, rounds, nbytes, assumed, full_final=False):
 # A re-judge ---------------------------------------------------------------------
 
 
-def earlier_result(old, kind, head):
-    """The judge result of the earlier loop in words; '' when it has none."""
-    if not old or old.get("outcome") not in JUDGE_RESULTS or not old.get("rounds"):
+def build_change(old, ctx, head, base, base_ref):
+    """Why the result no longer counts, mirroring base_mismatch and outcome_gate
+    in ship_judged.py."""
+    commit = old.get("commit") or ""
+    if not SHA.fullmatch(commit):
         return ""
+    if old["base"] != base:
+        was = show_branch(old["base"])
+        return f"it was judged against {was}, this loop goes to {show_branch(base)}"
+    judged = f"the judged commit {short(commit)}"
+    if commit != head and not ctx.is_ancestor(commit, head):
+        return f"{judged} is no longer on this branch (rebased or amended)"
+    if ctx.is_ancestor(commit, base_ref):
+        return f"{judged} is already on {show_branch(base)}"
+    return ""
+
+
+def plan_change(loop, n):
+    """A change beyond issue marks, only when both plans can be read."""
+    from loop_issues import marks_only
+
+    folder = loop.path()
+    try:
+        live = read_plain(folder / "plan.md", MAX_TEXT_FILE)
+        judged = read_plain(folder / f"plan.r{n}.md", MAX_TEXT_FILE)
+        if live and judged and not marks_only(judged.decode(), live.decode()):
+            return "plan.md changed since that result"
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return ""
+
+
+def earlier_result(old, kind, head, changed):
+    """The judge result of the earlier loop in words."""
     from loop_results import open_counts
 
     k, _ = open_counts(old)
@@ -248,16 +278,19 @@ def earlier_result(old, kind, head):
     )
     commit = old.get("commit") or ""
     if kind == "build" and SHA.fullmatch(commit):
-        now = "the checked-out commit"
-        if commit != head:
+        if commit == head:
+            now = "the checked-out commit"
+        elif changed:
             now = "the branch has changed since"
+        else:
+            now = "new commits since, which the merge check accepts"
         words += f", on {short(commit)} ({now})"
     return words
 
 
-def rejudge_check(args, old, kind, ctx):
-    """(the decision a new result would change, the earlier result), both ''
-    for a loop with no earlier result. A loop that has one asks first."""
+def rejudge_check(args, old, loop, base, base_ref):
+    """(the user's decision or what changed, the earlier result), both ''
+    for a loop with no earlier result. Ask when the result still counts."""
     text = None
     if args.rejudge is not None:
         text = clean(args.rejudge).strip()
@@ -267,24 +300,31 @@ def rejudge_check(args, old, kind, ctx):
                 "Refused: --rejudge is empty. Next: the same command with the decision "
                 "a new result would change in a few words.",
             )
-    earlier = earlier_result(old, kind, ctx.head() if kind == "build" else "")
-    if text is None:
-        if earlier:
-            raise Exit(
-                3,
-                f"STOP: this {kind} loop already has a judge result: {earlier}. Next: "
-                "ask the user what decision a new result would change (the skill's "
-                "options for a re-judge); with their answer, the same command with "
-                "--rejudge and that decision in a few words.",
-            )
-        return "", ""
-    if not earlier:
+    if not old or old.get("outcome") not in JUDGE_RESULTS or not old.get("rounds"):
+        if text is None:
+            return "", ""
         raise Exit(
             2,
             "Refused: this loop has no earlier judge result. Next: the same command "
             "without --rejudge.",
         )
-    return text, earlier
+    kind = loop.kind
+    if kind == "build":
+        head = loop.ctx.head()
+        reason = build_change(old, loop.ctx, head, base, base_ref)
+    else:
+        head = ""
+        reason = plan_change(loop, old["rounds"][-1]["n"])
+    earlier = earlier_result(old, kind, head, reason)
+    if text or reason:
+        return text or reason, earlier
+    raise Exit(
+        3,
+        f"STOP: this {kind} loop already has a judge result: {earlier}. Next: "
+        "ask the user what decision a new result would change (the skill's "
+        "options for a re-judge); with their answer, the same command with "
+        "--rejudge and that decision in a few words.",
+    )
 
 
 # The cost so far ----------------------------------------------------------------

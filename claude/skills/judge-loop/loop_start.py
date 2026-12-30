@@ -998,7 +998,7 @@ def cmd_start(args):
             f"round {current_round(old)} of {old['budget']}). "
             "Next: loop.py status; loop.py accept or abandon ends it.",
         )
-    rejudge, earlier = rejudge_check(args, old, kind, ctx)
+    rejudge, earlier = rejudge_check(args, old, loop, base, base_ref)
     if not 1 <= args.sweep_share <= 100:
         raise Exit(
             2,
