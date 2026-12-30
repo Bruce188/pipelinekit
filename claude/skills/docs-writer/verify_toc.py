@@ -44,6 +44,8 @@ class PageLinks(HTMLParser):
         attributes = dict(attrs)
         if anchor := attributes.get("id"):
             self.ids.add(anchor)
+        if tag == "a" and (anchor := attributes.get("name")):
+            self.ids.add(anchor)
         if tag == "a" and (href := attributes.get("href")) and "#" in href:
             self.links.add(href)
 

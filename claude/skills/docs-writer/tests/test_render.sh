@@ -424,7 +424,9 @@ fi
 
 # Cross-page links are relative to the source file, even without a sidebar.
 mkdir -p "$TMP/guide"
+echo '<a name="setup"></a><input name="lost">' > "$TMP/named.html"
 cat > "$TMP/guide/links.html" <<'EOF'
+<a href="../named.html#setup">Named anchor</a>
 <a href="../toc-test.html#setup-2">Existing heading</a>
 <a href="https://example.org/other.html#external">External</a>
 <a href="//example.org/other.html#external">External</a>
@@ -436,10 +438,11 @@ else
 fi
 cat >> "$TMP/guide/links.html" <<'EOF'
 <a href='../toc-test.html#lost'>Missing heading</a>
+<a href="../named.html#lost">Form field</a>
 <a href="missing.html#setup">Missing page</a>
 EOF
 python3 "$SKILL_DIR/verify_toc.py" "$TMP/guide/links.html" > "$TMP/links.txt" && rc=0 || rc=$?
-if [ "$rc" -eq 1 ] && grep -q '2 broken' "$TMP/links.txt"; then
+if [ "$rc" -eq 1 ] && grep -q '3 broken' "$TMP/links.txt"; then
   PASS=$((PASS + 1)); RESULTS+=("  PASS  broken cross-page links fail verification")
 else
   FAIL=$((FAIL + 1)); RESULTS+=("  FAIL  broken cross-page links: rc=$rc")
