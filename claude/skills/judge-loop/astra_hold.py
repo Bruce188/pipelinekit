@@ -84,7 +84,7 @@ def isolate(wt, side):
     env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = entry
 
 
-def matches(wt, side, name, blob):
+def matches(wt, side, name, blob, changes):
     from astra_git import saved
 
     path = os.path.join(wt, name)
@@ -96,6 +96,15 @@ def matches(wt, side, name, blob):
         return True
     if not stat.S_ISREG(mode):
         return False
+    # Applying the patch starts without the attributes being held back.
+    # Do not rely on those rules to reconstruct normalized bytes.
+    parent = os.path.dirname(name)
+    while True:
+        if os.path.join(parent, ".gitattributes") in changes:
+            return False
+        if not parent:
+            break
+        parent = os.path.dirname(parent)
     checkout = git(
         wt, "cat-file", "--filters", "--path=" + name, blob, pin=side, text=False
     )
@@ -110,6 +119,6 @@ def verify(wt, side, files, raw):
     }
     if set(blobs) != set(files):
         return {}
-    if not all(matches(wt, side, p, blob) for p, blob in blobs.items()):
+    if not all(matches(wt, side, p, blob, blobs) for p, blob in blobs.items()):
         return {}
     return blobs
