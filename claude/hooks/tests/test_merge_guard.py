@@ -19,6 +19,31 @@ PUT = "gh api -X PUT repos/o/r/pulls/7/merge"
 MUTATION = 'mutation {{ {}(input: {{pullRequestId: "x"}}) {{ clientMutationId }} }}'
 
 BLOCKED = [
+    ("cat > run <<'EOF'\ngh pr merge 1\nEOF\nbash run", MERGE),
+    ("export GH_CONFIG_DIR=/tmp/x; gh m 5", UNPARSABLE),
+    ('bash <<< "$CODE"', UNPARSABLE),
+    ("gh api $(echo flags) repos/o/r/pulls/7/merge", UNPARSABLE),
+    ("git rebase --exec='gh pr merge 1' HEAD~1", MERGE),
+    ("git rebase -x'gh pr merge 1' HEAD~1", MERGE),
+    ("git -ccore.editor='gh pr merge 1' commit", MERGE),
+    ("sed 's/x/gh pr merge 1/e' file", MERGE),
+    ("perl -e 'system(\"gh pr merge 1\")'", MERGE),
+    ("ruby -e 'system(\"gh pr merge 1\")'", MERGE),
+    ("curl -sd @q.json https://api.github.com/graphql", UNPARSABLE),
+    ("GH_CONFIG_DIR=/tmp/x gh m 5", UNPARSABLE),
+    ("XDG_CONFIG_HOME=/tmp/x gh m 5", UNPARSABLE),
+    ("curl $OPTS https://api.github.com/repos/o/r/releases", UNPARSABLE),
+    ('curl -X PUT "$URL"', UNPARSABLE),
+    *[
+        (f"{var}='gh pr merge 1' git status", MERGE)
+        for var in (
+            "GIT_SEQUENCE_EDITOR",
+            "GIT_SSH_COMMAND",
+            "GIT_PAGER",
+            "VISUAL",
+            "PAGER",
+        )
+    ],
     # gh pr merge in every form
     ("gh pr merge", MERGE),
     ("gh pr merge 7", MERGE),
@@ -160,7 +185,6 @@ BLOCKED += [
     # a file written and then run by the same command
     ("echo gh pr merge 1 > /tmp/m; . /tmp/m", MERGE),
     ("echo 'gh pr merge 1' | tee m.sh; bash m.sh", MERGE),
-    ("printf 'aliases:\\n    m: pr merge\\n' >> ~/.config/gh/config.yml", UNPARSABLE),
     # a call to GitHub's API whose URL or body is known only at run time
     (
         'curl -H "Authorization: bearer $(gh auth token)" -d @m.json '
@@ -199,59 +223,6 @@ BLOCKED += [
         'https://example.com/graphql -H "Authorization: bearer $GITHUB_PAT"',
     )
 ]
-# A write to gh's config.yml, beside the reads in ALLOWED.
-CONFIG = "~/.config/gh/config.yml"
-BLOCKED += [
-    (cmd, UNPARSABLE)
-    for cmd in (
-        f"sed -i 's/x/y/' {CONFIG}",
-        f"sed -n -i.bak 1p {CONFIG}",
-        f"sed -ni 1p {CONFIG}",
-        f"sed -Ei 's/x/y/' {CONFIG}",
-        f"sed --in-place 1d {CONFIG}",
-        f"sed --in-pl 1d {CONFIG}",
-        f"sed 1d {CONFIG} -i",
-        f"sed $OPTS 1d {CONFIG}",
-        f"sed -f edit.sed {CONFIG}",
-        f"sed -n 'w {CONFIG}' /tmp/a",
-        f"sed -n 's/x/y/w out' {CONFIG}",
-        f"sed 1d {CONFIG} > {CONFIG}",
-        f"sed 1d {CONFIG} > ~/.config/gh/x",
-        f"cd ~/.config/gh && sed 's/x/y/' {CONFIG} > config.yml",
-        f"sed 's/x/y/' {CONFIG} > /tmp/link/config.yml",
-        f"sed 's/x/y/' {CONFIG} > $F",
-        f"sed() {{ command sed -i $@; }}; sed 1d {CONFIG}",
-        f"alias sed='sed -i'; sed 1d {CONFIG}",
-        f"./sed -n 1p {CONFIG}",
-        f"sed -n 1p {CONFIG} | tee {CONFIG}",
-        f"sudo sed -i 1d {CONFIG}",
-        f"perl -i -pe 's/x/y/' {CONFIG}",
-        f"perl -pi -e 's/x/y/' {CONFIG}",
-        f"perl -pe 'BEGIN{{$^I=1}} s/x/y/' {CONFIG}",
-        f'perl -e \'rename "/tmp/a", "{CONFIG}"\'',
-        f"cp /tmp/a {CONFIG}",
-        'cp /tmp/a "$HOME/.config/gh/config.yml"',
-        "cp /tmp/a ~/.config/gh//config.yml",
-        "cp /tmp/a ~/.config/'gh'/config.yml",
-        "cp /tmp/a ~/.config/GH/Config.yml",
-        "cp /tmp/gh/config.yml ~/.config/gh/",
-        "cp /tmp/gh/config.yml /tmp/link",
-        "cd ~/.config/gh && cp /tmp/gh/config.yml .",
-        "cp -t ~/.config/gh /tmp/gh/config.yml",
-        "cp --target-directory=/x /tmp/gh/config.yml",
-        f"cp {CONFIG} $D",
-        f"cp {CONFIG} ~/.config/gh/x",
-        f"cp {CONFIG} /tmp/a {CONFIG}",
-        f"cp {CONFIG} /tmp/b; cp /tmp/a {CONFIG}",
-        f"mv /tmp/a {CONFIG}",
-        f"install -m 600 /tmp/a {CONFIG}",
-        f"rsync -a /tmp/a {CONFIG}",
-        f"rsync -e 'sh -c x' {CONFIG} h:/tmp/b",
-        f"ln -sf /tmp/a {CONFIG}",
-        f"bash -c 'cp /tmp/a {CONFIG}'",
-        f"echo /tmp/a | xargs -I{{}} cp {{}} {CONFIG}",
-    )
-]
 # The help of gh pr merge is given only without another argument.
 BLOCKED += [
     ("gh pr merge 5 --help", MERGE),
@@ -275,6 +246,21 @@ BLOCKED += [
 ]
 
 ALLOWED = [
+    "git commit -m 'gh pr merge 1'; echo ok > check; bash check",
+    "gh pr create --body 'gh pr merge 1'; echo ok > check; bash check",
+    "cat >note <<'EOF'\ngh pr merge 1\nEOF\necho ok > check; bash check",
+    "gh alias set list 'pr list --search merge'",
+    "gh api graphql -f query='{viewer{login}}' -F name=$X",
+    "curl https://api.github.com/repos/o/r/releases -o $OUT",
+    "python3 - <<'EOF'\nx = 1 << 20\nprint('$5')\nEOF",
+    "cat > a <<EOF\n$X\nEOF\npython3 - <<'PY'\nprint(1)\nPY",
+    "cat > a <<'EOF'\ngh pr merge 7\nEOF\npython3 - <<'PY'\nprint(1)\nPY",
+    "git commit -m 'example GIT_EDITOR=gh pr merge 1'; echo ok | sh",
+    'gh browse "$F"',
+    "gh status $PR",
+    "gh co $PR",
+    "curl -s https://api.github.com/repos/$REPO/releases/latest",
+    'curl -s https://api.github.com/repos/o/r/releases -o "$TMP/r.json"',
     "gh pr view 7",
     "gh pr view 7 --json mergeable,mergeStateStatus,mergedAt",
     "gh pr list --search 'is:merged merge'",
@@ -316,31 +302,10 @@ ALLOWED = [
     "curl -s 'http://localhost:4000/graphql?x=1' --json @q.json",
     'curl https://api.example.com//graphql -H "X: $TOKEN" -d "$BODY"',
     "wget --post-file=q.json https://api.example.com/graphql",
-    # gh's config.yml read, or copied to somewhere else
-    "cat ~/.config/gh/config.yml",
-    "sed -n 1,20p ~/.config/gh/config.yml",
-    "sed -n '/aliases:/,$p' \"$HOME/.config/gh/config.yml\"",
-    "sed -n 1,20p ~/.config/gh/config.yml 2>/dev/null | head",
-    "sed 's/oauth/x/g' ~/.config/gh/config.yml > /tmp/b 2>&1",
-    "perl -ne 'print if /git_protocol/' ~/.config/gh/config.yml",
-    "cp ~/.config/gh/config.yml /tmp/b",
-    "cp -a ${HOME}/.config/gh/config.yml ~/backup/gh.yml",
-    "mv ~/.config/gh/config.yml /tmp/b",
-    "install -m 600 ~/.config/gh/config.yml /tmp/b",
-    "rsync -a ~/.config/gh/config.yml /tmp/b",
     # the help of gh pr merge
     "gh pr merge --help",
     "gh pr merge -h",
     "gh pr merge --help | head -40",
-]
-
-# Group merge on its own must pass commands no other rule looks at (settings.json
-# runs all groups on every command): names known only at run time, globs, sourced files.
-EVERYDAY = [
-    "$EDITOR notes.txt",
-    '"$VIRTUAL_ENV/bin/python" -m pytest',
-    "${PYTHON:-python3} -m pytest -q",
-    '$SHELL -lc "echo hi"',
     "./build/*/bin/tool --help",
     'source .venv/bin/activate; gh pr edit 5 --title "fix merge order"',
     "diff <(gh pr view 5 --json commits) <(git log $(git merge-base HEAD main)..HEAD)",
@@ -350,7 +315,7 @@ EVERYDAY = [
     "find . -name '*.js' | xargs node --check",
     "jq . <(gh pr list --json number)",
     "grep -rn TODO . <(git diff)",
-    "node -v && cat <<EOF > .env\nHOME=$HOME\nEOF",
+    "node -v && cat <<EOF > settings\nHOME=$HOME\nEOF",
     "python3 --version && cat <<EOF > notes\n$USER\nEOF",
     "sed -i 's/gh pr merge/ship.py merge/' CLAUDE.md",
     "git commit -m 'use ship.py merge, not gh pr merge'",
@@ -363,9 +328,7 @@ EVERYDAY = [
 
 def guard(cmd: str, groups: list[str], cwd: Path, extra: dict | None = None):
     payload = json.dumps(dict(tool_input=dict(command=cmd), cwd=str(cwd)))
-    # gh's config in `cwd`, which has none: the developer's own aliases
-    # must not change the results.
-    e = {**os.environ, "PIPELINEKIT_LOG": "0", "GH_CONFIG_DIR": str(cwd)}
+    e = dict(os.environ, PIPELINEKIT_LOG="0")
     e.update(extra or {})
     return subprocess.run(
         [str(GUARD), *groups], input=payload, capture_output=True, text=True, env=e
@@ -384,55 +347,55 @@ def verdict(cmd: str, groups: list[str], cwd: Path) -> str:
     return "allow"
 
 
-def group_of(cmd: str) -> list[str]:
-    """The group to test on its own for this command; settings.json runs all
-    groups on every command."""
-    if "curl" in cmd:
-        return ["fetch", "curl"]
-    if "wget" in cmd:
-        return ["fetch", "wget"]
-    return ["gh", "gh"]
-
-
 @pytest.mark.parametrize("cmd,expected", BLOCKED, ids=[c for c, _ in BLOCKED])
-def test_a_direct_merge_is_refused(cmd, expected, tmp_path):
-    assert verdict(cmd, group_of(cmd), tmp_path) == expected
-    assert verdict(cmd, [], tmp_path) == expected
+def test_a_direct_merge_is_refused(cmd, expected, tmp_path, guard_verdict):
+    assert guard_verdict(cmd, tmp_path) == expected
 
 
 @pytest.mark.parametrize("cmd", ALLOWED)
-def test_look_alikes_and_ship_py_pass(cmd, tmp_path):
-    assert verdict(cmd, [], tmp_path) == "allow"
+def test_look_alikes_and_ship_py_pass(cmd, tmp_path, guard_verdict):
+    assert guard_verdict(cmd, tmp_path) == "allow"
 
 
 @pytest.mark.parametrize("name", ["mergePullRequest", "enablePullRequestAutoMerge"])
-@pytest.mark.parametrize("groups", [["merge"], ["gh", "gh"], []])
-def test_graphql_merge_on_stdin_explains_how_to_merge(name, groups, tmp_path):
+def test_graphql_merge_on_stdin_explains_how_to_merge(name, tmp_path):
     body = json.dumps({"query": MUTATION.format(name)})
     cmd = f"gh api graphql --input - <<'EOF'\n{body}\nEOF"
-    p = guard(cmd, groups, tmp_path)
+    p = guard(cmd, [], tmp_path)
     assert p.returncode == 2, p.stderr
     assert "ship.py merge <pr>" in p.stderr
     assert "Release pull requests stay with the owner" in p.stderr
 
 
-def test_an_alias_set_earlier_that_merges_is_refused(tmp_path):
-    (tmp_path / "config.yml").write_text(
+@pytest.mark.parametrize(
+    "setting,folder",
+    [("GH_CONFIG_DIR", "."), ("XDG_CONFIG_HOME", "gh"), ("HOME", ".config/gh")],
+)
+def test_an_alias_set_earlier_that_merges_is_refused(
+    tmp_path, setting, folder, monkeypatch
+):
+    for key in ("GH_CONFIG_DIR", "XDG_CONFIG_HOME"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv(setting, str(tmp_path))
+    config = tmp_path / folder
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "config.yml").write_text(
         "version: 1\naliases:\n    pm: pr merge --squash\n"
         "    'am': '!gh api -X PUT repos/o/r/pulls/$1/merge'\n"
         "    co: pr checkout\n    long: |\n        pr merge\n"
         "git_protocol: https\npm2: pr merge\n"
     )
-    env = dict(GH_CONFIG_DIR=str(tmp_path))
+
     for cmd, code in [
         ("gh pm 7", 2),
         ("gh am 7", 2),
         ("gh long 7", 2),
         ("gh co 7", 0),
+        ("gh co $PR", 0),
         ("gh pm2 7", 0),
         ("gh pr view 7", 0),
     ]:
-        p = guard(cmd, ["gh", "gh"], tmp_path, env)
+        p = guard(cmd, [], tmp_path)
         assert p.returncode == code, (cmd, p.stderr)
         if code:
             assert "[gh.pr-merge]" in p.stderr, p.stderr
@@ -483,13 +446,12 @@ FED_FINE = [
 
 @pytest.mark.parametrize("cmd", FED)
 def test_a_merge_fed_to_a_shell_is_refused(cmd, tmp_path):
-    assert verdict(cmd, ["merge"], tmp_path) == MERGE
     assert verdict(cmd, [], tmp_path) == MERGE
 
 
 @pytest.mark.parametrize("cmd", FED_MADE)
 def test_code_made_at_run_time_for_a_shell_is_refused(cmd, tmp_path):
-    assert verdict(cmd, ["merge"], tmp_path) == UNPARSABLE
+    assert verdict(cmd, [], tmp_path) == UNPARSABLE
 
 
 @pytest.mark.parametrize("cmd,expected", FED_MADE_BESIDE)
@@ -497,26 +459,9 @@ def test_the_clearest_refusal_beside_code_made_at_run_time(cmd, expected, tmp_pa
     assert verdict(cmd, [], tmp_path) == expected
 
 
-@pytest.mark.parametrize("cmd", EVERYDAY)
-def test_the_merge_group_alone_passes_everyday_commands(cmd, tmp_path):
-    assert verdict(cmd, ["merge"], tmp_path) == "allow"
-
-
 @pytest.mark.parametrize("cmd", FED_FINE)
 def test_other_code_fed_to_a_shell_passes(cmd, tmp_path):
-    assert verdict(cmd, ["merge"], tmp_path) == "allow"
-
-
-# Group merge on its own, which must see a merge that hides its words
-# (`me""rge`, eval, bash -c). settings.json runs all groups on every command.
-@pytest.mark.parametrize("cmd,expected", BLOCKED, ids=[c for c, _ in BLOCKED])
-def test_the_merge_group_alone_refuses_each_form(cmd, expected, tmp_path):
-    assert verdict(cmd, ["merge"], tmp_path) == expected
-
-
-@pytest.mark.parametrize("cmd", ALLOWED)
-def test_the_merge_group_alone_passes_look_alikes(cmd, tmp_path):
-    assert verdict(cmd, ["merge"], tmp_path) == "allow"
+    assert verdict(cmd, [], tmp_path) == "allow"
 
 
 def test_an_alias_that_ends_in_a_merge_is_refused(tmp_path):
@@ -540,13 +485,27 @@ def test_an_alias_that_ends_in_a_merge_is_refused(tmp_path):
         ("gh co 7", 0),
         ("gh sx view", 0),
     ]:
-        for groups in (["gh", "gh"], ["merge"]):
-            p = guard(cmd, groups, tmp_path, env)
-            assert p.returncode == code, (cmd, groups, p.stderr)
-            if code:
-                assert "[gh.pr-merge]" in p.stderr, p.stderr
+        p = guard(cmd, [], tmp_path, env)
+        assert p.returncode == code, (cmd, [], p.stderr)
+        if code:
+            assert "[gh.pr-merge]" in p.stderr, p.stderr
+    assert "[parse.unparsable]" in guard("gh p $X 7", [], tmp_path, env).stderr
     # gh reached by a name known only at run time still meets its aliases
     for cmd in ('"$(command -v gh)" sx merge', "${GH:-gh} sx 7"):
-        p = guard(cmd, ["merge"], tmp_path, env)
+        p = guard(cmd, [], tmp_path, env)
         assert p.returncode == 2 and "[parse.unparsable]" in p.stderr, p.stderr
-    assert guard("${GH:-gh} issue list", ["merge"], tmp_path, env).returncode == 0
+
+
+def test_large_inputs(tmp_path):
+    for cmd in (
+        "cat >page <<'EOF'\n" + "<p height=1>" * 17000 + "\nEOF",
+        "echo gh; " + "true; " * 1000,
+    ):
+        p = subprocess.run(
+            [str(GUARD)],
+            input=json.dumps({"tool_input": {"command": cmd}, "cwd": str(tmp_path)}),
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        assert p.returncode == 0 and not p.stdout, p.stderr

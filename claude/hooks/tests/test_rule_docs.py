@@ -1,4 +1,4 @@
-"""Rule documentation, history coverage and the report shown by /garden."""
+"""Rule documentation, history, garden report and ship merge guidance."""
 
 import json
 import os
@@ -8,6 +8,8 @@ import subprocess
 import sys
 from datetime import date
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 ANCHOR = "rule-ids-and-the-event-log"
@@ -209,3 +211,27 @@ def test_garden_loads_the_rule_report():
     command = 'python3 "${CLAUDE_SKILL_DIR}/../kit/rules.py"'
     assert f"!`{command}`" in skill
     assert f"Bash({command})" in skill.split("---")[1]
+
+
+@pytest.mark.parametrize(
+    "page,sentence",
+    [
+        ("claude/skills/ship/SKILL.md", "Merge only with `ship.py merge`"),
+        ("claude/CLAUDE.md.template", "then merge with `ship.py merge` once CI is"),
+        ("docs-source/hooks.md", "merges only through `ship.py merge`"),
+        ("docs-source/shipping.md", "Claude merges only with `ship.py merge`"),
+        ("docs-source/upgrading.md", "## Merges only through ship.py merge"),
+    ],
+)
+def test_the_pages_say_that_only_ship_py_merges(page, sentence):
+    assert sentence in (REPO / page).read_text(encoding="utf-8")
+
+
+def test_the_merge_rule_leads_to_its_section_on_the_rendered_pages():
+    pages = REPO / "documentation"
+    hooks = (pages / "hooks.html").read_text("utf-8")
+    assert 'id="merges-and-github-writes"' in hooks
+    assert hooks.count('href="#merges-and-github-writes"') >= 2
+    for page in ("shipping.html", "upgrading.html"):
+        text = (pages / page).read_text("utf-8")
+        assert "hooks.html#merges-and-github-writes" in text, page

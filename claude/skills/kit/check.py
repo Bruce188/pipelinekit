@@ -101,7 +101,7 @@ def check_protection(c: Check) -> None:
     if "github.com" not in git_value("remote", "-v"):
         return
     try:
-        state, name, branch = protect.state(timeout=UPDATE_TIMEOUT)
+        state, name, branch, admin = protect.state(timeout=UPDATE_TIMEOUT)
     except protect.Refused as exc:
         c.add("environment", "info", f"default branch protection not checked: {exc}")
         return
@@ -112,13 +112,15 @@ def check_protection(c: Check) -> None:
             f"GitHub refuses force pushes to {branch} on {name} and its deletion",
         )
     else:
-        c.add(
-            "environment",
-            "warn",
+        message = (
             f"GitHub does not refuse both a force push to {branch} on {name} and "
-            "its deletion",
-            "/kit protect adds a ruleset that refuses both (it asks first)",
+            "its deletion"
         )
+        if admin:
+            fix = "/kit protect adds a ruleset that refuses both (it asks first)"
+        else:
+            fix = "only an admin of the repository can add a ruleset: ask one"
+        c.add("environment", "warn", message, fix)
 
 
 def check_project_lines(c: Check) -> None:
