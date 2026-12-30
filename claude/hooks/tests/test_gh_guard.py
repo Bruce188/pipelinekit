@@ -386,3 +386,25 @@ def test_without_mergeguard_the_merge_rule_refuses(tmp_path, cmd):
         env=dict(os.environ, PIPELINEKIT_LOG="0"),
     )
     assert p.returncode == 2 and "[internal.crash]" in p.stderr, p.stderr
+
+
+@pytest.mark.parametrize(
+    "credit,blocked",
+    [
+        ("Built  by: Claude", True),
+        ("Built by: CursorTools", False),
+        ("Built by:\nClaude Code setup works", False),
+        ("Built by: GPT-4o", True),
+    ],
+)
+def test_commit_model_credit(tmp_path, credit, blocked):
+    msg = tmp_path / "msg"
+    msg.write_text(f"fix: handle input\n\n{credit}\n")
+    result = subprocess.run(
+        [HOOKS.parent / "git-hooks" / "commit-msg", msg],
+        capture_output=True,
+        text=True,
+        env=dict(os.environ, PIPELINEKIT_LOG="0"),
+    )
+    assert result.returncode == int(blocked)
+    assert ("[commit-msg.ai-attribution]" in result.stderr) == blocked

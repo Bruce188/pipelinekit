@@ -46,7 +46,7 @@ if not subject or re.match(r'(Merge |Revert "|fixup! |squash! |amend! )', subjec
 AI = r"(claude|anthropic|openai|chatgpt|gpt-?\d|copilot|gemini|cursor|codex)"
 if re.search(rf"(?im)^\s*co-authored-by:.*{AI}", body) or \
    re.search(rf"(?i)generated (with|by)\W+.{{0,40}}{AI}", body) or \
-   re.search(rf"(?im)^\W*built[ -]by\W+.{{0,40}}({AI}|\b(opus|sonnet|haiku|fable|astra)\b)", body) or \
+   re.search(rf"(?im)^[^\w\n]*built[ \t-]+by\b.*\b({AI}\b|gpt[ -]?\d|(?:opus|sonnet|haiku|fable|astra)\b)", body) or \
    re.search(r"(?i)noreply@anthropic\.com", body):
     fail("commit-msg.ai-attribution", "AI attribution is not allowed in commit messages",
          "take the AI attribution out of the message and commit again.")
