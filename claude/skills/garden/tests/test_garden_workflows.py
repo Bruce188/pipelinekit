@@ -732,3 +732,23 @@ def test_a_picked_workflow_finding_is_remembered(sb):
 )
 def test_inline_events_use_only_the_pull_request_filter(sb, trigger, keys):
     assert set(found(sb, f"on: {trigger}\n" + JOBS)) == keys
+
+
+@pytest.mark.parametrize(
+    "script, keys",
+    [
+        (
+            "|\n          cat <<EOF\n            EOF\n          npm ci\n          EOF",
+            set(),
+        ),
+        ('|\n          echo "start\n          # end"\n          npm ci', {CACHE}),
+        (">\n          echo ok\n\n          npm ci", {CACHE}),
+        (">\n          echo ok\n          # npm ci\n          npm ci", set()),
+        (
+            "|\n          cat <<EOF\n          EOF  \n          npm ci\n          EOF",
+            set(),
+        ),
+    ],
+)
+def test_block_commands_keep_yaml_whitespace(sb, script, keys):
+    assert set(found(sb, job(NODE.replace("npm ci", script)))) == keys

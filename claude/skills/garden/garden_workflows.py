@@ -435,7 +435,8 @@ class Reader:
 
     def __init__(self, text):
         self.lines = []
-        for n, raw in enumerate(text.lstrip("\ufeff").splitlines(), 1):
+        self.raw = text.lstrip("\ufeff").splitlines()
+        for n, raw in enumerate(self.raw, 1):
             body = raw.lstrip(" ")
             if body.strip() and not body.startswith("#"):
                 self.lines.append((n, len(raw) - len(body), body.rstrip()))
@@ -507,6 +508,41 @@ class Reader:
             self.i += 1
         return glue.join(out)
 
+    def block_text(self, header, indent):
+        """Keep shell comments, blank lines and indentation within a scalar."""
+        start = self.lines[self.i - 1][0]
+        digit = re.search("[1-9]", header.split("#")[0])
+        margin = indent + int(digit[0]) if digit else None
+        parts = []
+        previous = None
+        for n in range(start, len(self.raw)):
+            raw = self.raw[n]
+            if not raw.strip(" "):
+                continue
+            column = len(raw) - len(raw.lstrip(" "))
+            if column <= indent:
+                break
+            if margin is None:
+                margin = column
+            if column < margin:
+                if raw.lstrip(" ").startswith("#"):
+                    break
+                raise Unclear
+            line = raw[margin:]
+            if previous is not None:
+                gap = n - previous
+                if header[0] == ">" and not (
+                    parts[-1].startswith((" ", "\t")) or line.startswith((" ", "\t"))
+                ):
+                    parts.append(" " if gap == 1 else "\n" * (gap - 1))
+                else:
+                    parts.append("\n" * gap)
+            parts.append(line)
+            previous = n
+            if self.i < len(self.lines) and self.lines[self.i][0] == n + 1:
+                self.i += 1
+        return "".join(parts)
+
     def value(self, rest, indent, depth, listed=False, run=False):
         if not rest or rest.startswith("#"):
             at, item = self.peek()
@@ -520,9 +556,9 @@ class Reader:
             return None
         if rest[0] in "&*!%@`" or rest.startswith(("- ", "\t")):
             raise Unclear
-        more = self.deeper(indent, "\n" if rest[0] == "|" else " ")
         if BLOCK_TEXT.fullmatch(rest):
-            return more
+            return self.block_text(rest, indent)
+        more = self.deeper(indent)
         if more and run and rest[0] in "\"'":
             rest = f"{rest} {more}"
         elif more:
