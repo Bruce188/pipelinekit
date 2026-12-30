@@ -871,4 +871,12 @@ def test_the_upgrade_notes_name_the_new_gates(rel):
         "--base BRANCH",
     ):
         assert needed in text, (rel, needed)
-    assert "--force" not in text
+    # The rows on commands the Bash guard stops name them; the advice may not.
+    advice = [
+        line
+        for line in repo_text(rel).splitlines()
+        if not line.startswith(("| `git ", "| `gh "))
+    ]
+    assert "--force" not in " ".join(advice)
+    if "| `git push --force" in text:
+        assert "merge the base in and push without force" in text
