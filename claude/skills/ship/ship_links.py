@@ -206,6 +206,7 @@ LOOKS_LIKE_COVERS = re.compile(
 def coverage_lines(rows):
     """Apply the declaration boundary rule only to ordinary paragraph text."""
     boundary = True
+    previous_ordinary = False
     for number, raw, label, reason, shown in rows:
         if not raw.strip(" \t"):
             boundary = True
@@ -216,7 +217,10 @@ def coverage_lines(rows):
             and "\x00" in shown[: prefix.end()]
         ):
             reason = "hidden in inline markup"
-        if not reason and not boundary:
+        # A new item after ordinary prose can start its own coverage block.
+        new_item = previous_ordinary and label != raw.expandtabs(4).lstrip(" ")
+        previous_ordinary = not reason
+        if not reason and not boundary and not new_item:
             reason = "missing block break"
         match = COVERS.fullmatch(label.strip())
         if (

@@ -36,3 +36,15 @@ def test_interrupted_watch_restores_draft(sb, monkeypatch):
         ["pr", "ready", "7", "--undo"],
     ]
     assert not sb.calls("pr merge")
+
+
+def test_standalone_list_item_starts_coverage(sb):
+    pr = sb.pr(
+        body="Part of #1\n- Notes\n- Covers: one",
+        bodyHTML="<p>Part of #1</p><ul><li>Notes</li><li>Covers: one</li></ul>",
+        closingIssuesReferences=[],
+    )
+    sb.state(pr=pr, bodies={"1": "- [ ] one\n- [ ] later"})
+    done = record_pass(sb)
+    assert done.returncode == 0, done.stderr
+    assert "1 left for later" in acceptance_gate(sb)["detail"]
