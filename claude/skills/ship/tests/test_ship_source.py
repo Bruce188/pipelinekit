@@ -26,3 +26,9 @@ def test_restoring_a_method_cannot_turn_a_home_into_a_route():
     note = "\\band\\b pOsT\r\n\n/home/zork/src/app.py"
     sent = hider.hide(note)
     assert "zork" not in sent or ship_private.left("note", sent.encode(), hider=hider)
+
+
+def test_regex_beside_a_legacy_windows_home():
+    hider = ship_private.Hider(names=[])
+    note = r"\band\b*C:\Documents and Settings\zork\x"
+    assert hider.hide(note) == "[withheld]"

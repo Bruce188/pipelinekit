@@ -2,7 +2,9 @@
 
 import re
 
-HOME_LEFT = re.compile(r"[\\/](?:home|users)[\\/]+[^\\/\s]", re.I)
+HOME_LEFT = re.compile(
+    r"[\\/](?:home|users|documents and settings)[\\/]+[^\\/\s]", re.I
+)
 
 
 def safe_regex(line, shown, scan):
