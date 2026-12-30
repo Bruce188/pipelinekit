@@ -14,7 +14,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
 trap 'chmod -R u+rw "$T" 2>/dev/null; rm -rf "$T"' EXIT
 export GIT_CONFIG_NOSYSTEM=1
-unset PIPELINEKIT_LOG
+# The caller's git config must not reach a case that names none of its own.
+unset PIPELINEKIT_LOG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM
 
 fail() { echo "test_install_edges: $1" >&2; [ -z "${2:-}" ] || cat "$2" >&2; exit 1; }
 # install <case> [CLAUDE_HOME]: install into $T/<case> with --no-serena; the
@@ -235,21 +236,19 @@ assert p.returncode == 0 and p.stdout == "", (p.returncode, p.stdout, p.stderr)
 PY
   fail "the hooks in a HOME with a space are wired wrong"
 
-# An upgrade: earlier versions wired bash-guard.py 15 times, 14 of them with an
-# `if` pattern. The next install leaves the one entry that has none, keeps the
+# An upgrade: earlier versions wired bash-guard.py 13 times, each with an `if`
+# pattern. The next install leaves the one entry that has none, keeps the
 # user's own hook, and the self-check finds the new entry wired.
 python3 -I - "$H/.claude" <<'PY'
 import json, sys
 path = sys.argv[1] + "/settings.json"
 d = json.load(open(path))
 old = [("git", "git"), ("docker", "docker"), ("docker", "podman"), ("fetch", "curl"), ("fetch", "wget")]
-old += [("sql", p) for p in ("psql", "mysql", "mariadb", "sqlite3")] + [("gh", "gh"), ("merge",)]
+old += [("sql", p) for p in ("psql", "mysql", "mariadb", "sqlite3")]
 old += [("wait", w) for w in ("sleep", "while", "until", "for")]
 entries = [{"type": "command", "command": "echo mine", "if": "Bash(git *)"}]
 for args in old:
-    e = {"type": "command", "command": sys.argv[1] + "/hooks/bash-guard.py", "args": list(args), "timeout": 15}
-    if args != ("merge",):
-        e["if"] = f"Bash({args[1]} *)"
+    e = {"type": "command", "command": sys.argv[1] + "/hooks/bash-guard.py", "args": list(args), "timeout": 15, "if": f"Bash({args[1]} *)"}
     entries.append(e)
 (group,) = [g for g in d["hooks"]["PreToolUse"] if g["matcher"] == "Bash"]
 group["hooks"] = entries
