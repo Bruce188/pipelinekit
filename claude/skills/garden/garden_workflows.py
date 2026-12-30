@@ -4,8 +4,8 @@ Three things are looked for: a job without a time limit, a pull request
 workflow that does not cancel superseded runs, and a job that installs
 dependencies after a setup action without a cache. The files are read, never
 run, by a small reader of the plain YAML that workflows are written in. A file
-in any other form (anchors, tabs, a job in braces) is counted as not read. A
-reusable workflow gives no finding. A job gives none about the cache when its
+in any other form (anchors, tabs, a job in braces) is counted as not read. Jobs
+that call another workflow are skipped. A job gives no cache finding when its
 runner is not known to be GitHub's, when it uses an action of the project
 (`uses: ./...`), or when an action the scan does not know runs before the install.
 """
@@ -28,6 +28,22 @@ BLOCK_TEXT = re.compile(r"[|>][-+0-9]{0,2}(?:\s+#.*)?")
 QUOTED = re.compile(r"""("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s*(?:#.*)?""")
 PLAIN = re.compile(r"[A-Za-z0-9_./$]")  # the start of a text without quotes
 PULL_REQUEST = re.compile(r"(?<![\w-])pull_request(?:_target)?(?![\w-])")
+
+
+def dotnet_restores(run):
+    """Check each command once, even on a line full of "dotnet"."""
+    run = run.replace("`\n", " ").replace("^\n", " ")
+    # Hide quoted separators and flags. An open quote ends at the next newline.
+    run = re.sub(r"""'[^'\n]*'?|"(?:[^"\\\n]|\\.)*"?""", '""', run)
+    if re.search(r"\bdotnet[ \t]+(?:tool[ \t]+)?restore\b", run):
+        return True
+    # --no-build also skips the implicit restore.
+    return any(
+        re.search(r"\bdotnet[ \t]+(?:build|test|publish|pack|run)\b", command)
+        and not re.search(r"[ \t]--no-(?:restore|build)(?=\s|$)", command)
+        for command in re.split(r"[\n;&|()]", run)
+    )
+
 
 # Flags with or without a value, and an install that names no package: only
 # flags up to the end of the command. The limit keeps a long line quick to read.
@@ -56,21 +72,16 @@ INSTALLS = {
         r"-e|--editable|[\"']?\.(?=[\s\[\"']|$))|\b(?:poetry\s+install|"
         r"pipenv\s+(?:install|sync)|uv\s+sync)\b",
     ),
-    "actions/setup-dotnet": (
-        "cache",
-        # Check for flags once per command, even on a line full of "dotnet".
-        # --no-build also skips the implicit restore.
-        r"\bdotnet[ \t]+restore\b|(?:^|[\n;&|])"
-        r"(?![^\n;&|]*[ \t]--no-(?:restore|build)(?=$|[\s;&|]))"
-        r"[^\n;&|]*\bdotnet[ \t]+(?:build|test|publish)\b",
-    ),
     "actions/setup-java": (
         "cache",
         r"\b(?:mvnw?|gradlew?)\s+(?!-v|--version)\S",
     ),
     "ruby/setup-ruby": ("bundler-cache", r"\bbundle\s+install\b"),
 }
-INSTALLS = {action: (name, re.compile(rx)) for action, (name, rx) in INSTALLS.items()}
+INSTALLS = {
+    action: (name, re.compile(rx).search) for action, (name, rx) in INSTALLS.items()
+}
+INSTALLS["actions/setup-dotnet"] = ("cache", dotnet_restores)
 # Actions that keep a cache; setup-uv and setup-gradle do so without being told.
 CACHING = re.compile(r"cache|setup-uv|setup-gradle|gradle-build-action")
 PNPM = "pnpm/action-setup"  # keeps the pnpm store when its `cache` is on
@@ -376,7 +387,7 @@ def uncached_setup(job, steps, node_caches):
         # A line that ends in a backslash goes on in the next one.
         run = words(step.get("run")).replace("\\\n", " ")
         if run and not unknown:
-            installs += [s for s in setups if INSTALLS[s[1]][1].search(run)]
+            installs += [s for s in setups if INSTALLS[s[1]][1](run)]
     return next((line for line, uses in installs if uses not in cached), None)
 
 

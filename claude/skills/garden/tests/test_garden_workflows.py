@@ -99,6 +99,8 @@ def test_more_places_than_listed_are_counted(sb):
 def test_a_reusable_workflow_sets_its_own_limit(sb):
     text = "on: pull_request\njobs:\n  a:\n    uses: org/repo/x.yml@v1\n"
     assert found(sb, text) == {}
+    called = "on: workflow_call\njobs:\n  a:\n    runs-on: ubuntu-latest\n"
+    assert set(found(sb, called)) == {TIMEOUT}
 
 
 def test_a_matrix_is_one_job(sb):
@@ -194,6 +196,9 @@ SETUPS = [
     ("actions/setup-python@v6", "pip install ."),
     ("actions/setup-python@v6", "poetry install"),
     ("actions/setup-dotnet@v5", "dotnet test"),
+    ("actions/setup-dotnet@v5", "dotnet pack app.csproj"),
+    ("actions/setup-dotnet@v5", "dotnet run --project app"),
+    ("actions/setup-dotnet@v5", "dotnet tool restore"),
     ("actions/setup-java@v5", "./mvnw -B verify"),
     ("ruby/setup-ruby@v1", "bundle install"),
 ]
@@ -220,6 +225,24 @@ def test_a_setup_that_installs_without_a_cache(sb, action, command):
         ("dotnet build --no-restore", set()),
         ("dotnet publish --no-build", set()),
         ("dotnet publish app.csproj -c Release --no-restore -o out", set()),
+        ("dotnet pack --no-build", set()),
+        ("dotnet pack --no-restore", set()),
+        ("dotnet run --no-build", set()),
+        ("dotnet run --no-restore", set()),
+        ('dotnet test --logger "trx;LogFileName=r.trx" --no-build', set()),
+        ('dotnet test --filter "A|B" --no-build', set()),
+        ('dotnet test --filter "Category!=Slow&Category!=Db" --no-restore', set()),
+        ("dotnet test --logger 'console;verbosity=normal' --no-build", set()),
+        ('dotnet publish "-p:A=1;B=2" --no-build', set()),
+        ("(dotnet build --no-restore)", set()),
+        ("|\n          dotnet test `\n            --no-build", set()),
+        ("|\n          dotnet publish ^\n            --no-restore", set()),
+        ('dotnet test --filter "a --no-build b"', {CACHE}),
+        ("dotnet build '-p:Name=a --no-restore b'", {CACHE}),
+        ('dotnet pack --no-build && dotnet run --filter "A|B"', {CACHE}),
+        ("dotnet run --no-restore | dotnet pack", {CACHE}),
+        ("dotnet tool restore; dotnet build --no-restore", {CACHE}),
+        ('|\n          echo "unfinished\n          dotnet test', {CACHE}),
         ("dotnet build --no-restore && dotnet test --no-build", set()),
         ("dotnet restore && dotnet test --no-build", {CACHE}),
         ("dotnet build && dotnet test --no-build", {CACHE}),
@@ -499,9 +522,12 @@ def test_only_the_workflow_folder_is_read(sb):
 
 
 def test_a_long_line_is_read_in_time(sb):
-    line = "dotnet test " * 20_000 + "--no-build"
-    steps = f"      - uses: actions/setup-dotnet@v4\n      - run: {line}\n"
-    assert found(sb, job(steps)) == {}
+    for line in (
+        "dotnet test " * 20_000 + "--no-build",
+        'dotnet pack "x;y|z&w" ' * 15_000 + "--no-restore",
+    ):
+        steps = f"      - uses: actions/setup-dotnet@v4\n      - run: {line}\n"
+        assert found(sb, job(steps)) == {}
     line = "a " * 60_000 + "pip install " * 5_000
     steps = f"      - uses: actions/setup-python@v6\n      - run: {line}\n"
     assert found(sb, job(steps)) == {}
