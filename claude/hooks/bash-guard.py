@@ -31,8 +31,11 @@ if __name__ == "__main__" and sys.argv[1:] in ([], ["merge"]):
 hooks = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, hooks)
 if __name__ != "__main__":
-    # Git hooks and in-process callers use the guard's public names.
-    from guardcore import *  # noqa: F403
+    # Each in-process invocation reads its own installation and environment.
+    import runpy
+
+    core = runpy.run_path(os.path.join(hooks, "guardcore.py"))
+    globals().update({k: v for k, v in core.items() if not k.startswith("__")})
 else:
     try:
         # Do not fall back to another installation on PYTHONPATH.

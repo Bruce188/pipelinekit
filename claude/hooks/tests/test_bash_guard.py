@@ -4,6 +4,7 @@ import ast
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 from pathlib import Path
@@ -714,3 +715,27 @@ def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     table = docs[docs.index("| Rule id |") :].split("\n\n", 1)[0]
     stale = sorted(set(re.findall(r"^\| `([^`]+)` \|", table, re.M)) - rules)
     assert not stale, f"rule ids no hook uses in docs-source/hooks.md: {stale}"
+
+
+def test_in_process_guard_reads_each_installation(tmp_path, monkeypatch):
+    for home in (tmp_path / "first", tmp_path / "second"):
+        monkeypatch.setenv("CLAUDE_HOME", str(home))
+        guard = runpy.run_path(str(GUARD))
+        assert guard["NEVER_STAGE"] == str(home / "config" / "never-stage.txt")
+
+
+def test_guard_helpers_during_an_install():
+    # The previously installed entry can run until the final rename.
+    guard = runpy.run_path(str(GUARD))
+    import mergeguard
+
+    class PreviousSegment(list):
+        inputs = ()
+        fed = ""
+
+    pipe = [PreviousSegment(["echo", "ok"]), PreviousSegment(["sh"])]
+    mergeguard.check_fed(pipe, [1], guard["Block"])
+    mergeguard.check_text([PreviousSegment(["exec"])], guard["Block"])
+    pipe[0][1] = "gh pr merge 7"
+    with pytest.raises(guard["Block"]):
+        mergeguard.check_fed(pipe, [1], guard["Block"])

@@ -229,16 +229,17 @@ def python_print(name: str, code: str) -> bool:
 
 def reads_merge(argv: list[str], targets: set[str], descriptors: set[str]) -> bool:
     """Does a reader take code from a file or descriptor written on this line?"""
-    paths = [r[1:] for r in argv.reads if not r.startswith("<&")]
+    reads = getattr(argv, "reads", ())
+    paths = [r[1:] for r in reads if not r.startswith("<&")]
     if os.path.basename(argv[0]) == "cat":
         paths.extend(argv[1:])
     if any(os.path.normpath(p) in targets for p in paths):
         return True
     if descriptors:
-        if any(r.startswith("<&") and r[2:] in descriptors for r in argv.reads):
+        if any(r.startswith("<&") and r[2:] in descriptors for r in reads):
             return True
         return any(
-            m and m[1] in descriptors
+            m[1] in descriptors
             for p in [*paths, *argv[1:]]
             if (m := re.fullmatch(r"/(?:dev|proc/self)/fd/(\d+)", p))
         )
@@ -249,10 +250,13 @@ def check_fed(  # noqa: N803
     argvs: list[list[str]],
     fed: list[int],
     Block: type,
-    targets: set[str],
-    descriptors: set[str],
+    targets: set[str] | None = None,
+    descriptors: set[str] | None = None,
 ) -> None:
     """Inspect only the input attached to each interpreter by the parser."""
+    # An update copies this helper before replacing the previous entry.
+    targets = targets or set()
+    descriptors = descriptors or set()
     for words in argvs:
         if not words:
             continue
@@ -293,7 +297,9 @@ def check_fed(  # noqa: N803
             raise Block(REASON, "gh.pr-merge", step=STEP)
         for j in range(i - 1, -1, -1):
             downstream = argvs[j + 1]
-            if len(downstream.inputs) > len(downstream.numbered):
+            if len(getattr(downstream, "inputs", ())) > len(
+                getattr(downstream, "numbered", ())
+            ):
                 break
             source = argvs[j]
             if (
@@ -400,7 +406,9 @@ def check_text(  # noqa: N803
     for seg in segments:
         argv = Command(seg).argv
         if seg[:1] == ["exec"]:
-            descriptors.update(fd for fd, text in seg.numbered if says_merge(text))
+            descriptors.update(
+                fd for fd, text in getattr(seg, "numbered", ()) if says_merge(text)
+            )
         paths = list(getattr(seg, "outputs", ()))
         if argv and os.path.basename(argv[0]) == "tee":
             paths.extend(argv[1:])
