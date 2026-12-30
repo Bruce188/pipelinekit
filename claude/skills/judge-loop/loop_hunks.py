@@ -1,6 +1,8 @@
 """The move filter of hunks.patch: a diff without the lines that only moved.
 
-A line only moved when its text, ignoring indentation, was removed in one hunk
+For modified Python files with removed definitions, compare both Git blobs
+and the program rebuilt without the move. For other changes, a line only moved
+when its text, ignoring indentation, was removed in one hunk
 and added in another, inside a block of at least MIN_BLOCK letters or digits. A
 text removed and added in the same hunk is an edit in place (indentation, line
 ends, the newline at the end of a file), never a move.
@@ -11,6 +13,8 @@ lines go with them. Stdlib only; it works on bytes, as git gives them.
 
 from __future__ import annotations
 
+import ast
+import difflib
 import re
 from collections import Counter
 
@@ -105,7 +109,8 @@ def mark_moved(files):
                 seen[line[:1]][k] += 1
     pool = {k: min(n, seen[b"+"][k]) for k, n in seen[b"-"].items() if k in seen[b"+"]}
     left = {b"-": Counter(pool), b"+": Counter(pool)}
-    for hunk, here in zip(hunks, in_place, strict=True):
+    for i, hunk in enumerate(hunks):
+        here = in_place[i]
         for j, line in enumerate(hunk.lines):
             tag, k = line[:1], key(line)
             if tag in left and k and k not in here and left[tag][k] > 0:
@@ -204,14 +209,189 @@ def chunks(hunk):
     return text
 
 
-def unmoved(patch):
+def plain(node):
+    """Statements that can follow an omitted definition without calling code."""
+    if isinstance(node, ast.ClassDef):
+        return (
+            not node.bases
+            and not node.keywords
+            and not node.decorator_list
+            and not getattr(node, "type_params", ())
+            and all(isinstance(child, ast.Pass) or plain(child) for child in node.body)
+        )
+    if isinstance(node, ast.Assign):
+        return isinstance(node.value, ast.Constant) and all(
+            isinstance(t, ast.Name) and not t.id.startswith("__") for t in node.targets
+        )
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return False
+    return not (
+        node.decorator_list
+        or node.returns
+        or getattr(node, "type_params", ())
+        or node.args.defaults
+        or any(node.args.kw_defaults)
+        or any(a.annotation for a in ast.walk(node.args) if isinstance(a, ast.arg))
+        or node.name.startswith("__")
+    )
+
+
+def tail(blob):
+    tree = ast.parse(blob.decode("utf-8"))
+    nodes = []
+    for node in reversed(tree.body):
+        if not plain(node):
+            break
+        nodes.append(node)
+    return tree, nodes[::-1]
+
+
+def normalized(blob, name):
+    """Only commute a unique, unreferenced function within the plain tail."""
+    tree, nodes = tail(blob)
+    candidates = [n for n in nodes if getattr(n, "name", None) == name]
+    if len(candidates) != 1:
+        raise ValueError("definition outside the plain tail")
+    node = candidates[0]
+    for other in ast.walk(tree):
+        if other is node:
+            continue
+        if isinstance(other, ast.alias) and other.name == "*":
+            raise ValueError("star import")
+        for _, field in ast.iter_fields(other):
+            if name in (field if isinstance(field, list) else [field]):
+                raise ValueError("function name used elsewhere")
+    tree.body.remove(node)
+    tree.body.append(node)
+    return ast.dump(tree)
+
+
+def python_move(old, new):
+    """Put the unchanged definition back beside its old neighbour, keeping
+    added executable statements ahead of it. Verify the resulting program."""
+    if b"\r" in old + new or b"coding" in b"".join(new.splitlines(True)[:2]):
+        raise ValueError("unsupported line endings or encoding")
+    _, before = tail(old)
+    _, after = tail(new)
+    a, b = old.splitlines(True), new.splitlines(True)
+    positions = {ast.dump(n): i for i, n in enumerate(after)}
+    for i, node in enumerate(before):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        j = positions.get(ast.dump(node))
+        if j is None:
+            continue
+        previous = positions.get(ast.dump(before[i - 1])) if i else None
+        following = (
+            positions.get(ast.dump(before[i + 1])) if i + 1 < len(before) else None
+        )
+        if previous is not None and j < previous:
+            # An unterminated old definition must still be last in the patch.
+            target = len(b) if node.end_lineno == len(a) else after[previous].end_lineno
+        elif following is not None and following < j:
+            target = after[following].lineno - 1
+        else:
+            continue
+        moved = after[j]
+        lines = a[node.lineno - 1 : node.end_lineno]
+        actual = b[moved.lineno - 1 : moved.end_lineno]
+        if b"".join(lines).removesuffix(b"\n") != b"".join(actual).removesuffix(b"\n"):
+            continue
+        start = moved.lineno - 1
+        end = moved.end_lineno
+        if target > start:
+            # Keep matching separators with the function so identical body
+            # lines in its neighbour do not become the diff's anchor.
+            gap = 0
+            while (
+                gap < min(start, node.lineno - 1)
+                and b[start - gap - 1] == a[node.lineno - gap - 2] == b"\n"
+            ):
+                gap += 1
+            start -= gap
+            lines = b[start : start + gap] + lines
+            # The new last statement may need a terminator before the old def.
+            prefix = b[:start] + b[end:target]
+            if not prefix[-1].endswith(b"\n"):
+                prefix[-1] += b"\n"
+            shown = prefix + lines + b[target:]
+        else:
+            # Pair the surrounding blank unless it carries the only visible
+            # change at EOF. The old definition keeps its own terminator.
+            if (
+                (not old.endswith(b"\n") or new.endswith(b"\n"))
+                and start
+                and b[start - 1] == b"\n"
+                and a[node.end_lineno : node.end_lineno + 1] == [b"\n"]
+            ):
+                start -= 1
+                lines.append(b"\n")
+            shown = b[:target] + lines + b[target:start] + b[end:]
+        normalized(old, node.name)
+        if normalized(b"".join(shown), node.name) != normalized(new, node.name):
+            raise ValueError("rebuilt program differs")
+        note = (
+            f"# Moved unchanged, not shown: {node.name} from line {node.lineno} "
+            f"to line {moved.lineno}"
+        )
+        if moved.lineno > 1:
+            note += f" (after new lines 1-{moved.lineno - 1})"
+        if not new.endswith(b"\n") or not shown[-1].endswith(b"\n"):
+            ending = "Newline" if new.endswith(b"\n") else "No newline"
+            note += f" ({ending} at end of new file)"
+        diff = difflib.diff_bytes(difflib.unified_diff, a, shown, n=1)
+        body = []
+        for line in list(diff)[2:]:
+            body.append(line.removesuffix(b"\n"))
+            if not line.endswith(b"\n"):
+                body.append(b"\\ No newline at end of file")
+        return note.encode(), body
+    raise ValueError("no matching plain function move")
+
+
+def unmoved(patch, names=(), sources=None):
     """(patch without the lines that only moved, changed lines kept, changed
     lines in all). Every file keeps its header (a deleted or new file, binary,
     mode); a hunk with nothing left goes."""
     files = parse(patch)
-    mark_moved(files)
+    checked = {
+        i
+        for i, (header, hunks) in enumerate(files)
+        if i < len(names)
+        and names[i].endswith(".py")
+        and not any(line.endswith(b" /dev/null") for line in header)
+        and any(
+            line.startswith((b"-def ", b"-async def ", b"-class "))
+            for h in hunks
+            for line in h.lines
+        )
+    }
+    mark_moved([file for i, file in enumerate(files) if i not in checked])
     out, kept, total = [], 0, 0
-    for header, found in files:
+    for i, (header, found) in enumerate(files):
+        if i in checked:
+            try:
+                note, body = python_move(*sources(i))
+            except (
+                SyntaxError,
+                ValueError,
+                UnicodeError,
+                RecursionError,
+                MemoryError,
+            ) as exc:
+                reason = str(exc) if type(exc) is ValueError else type(exc).__name__
+                header.insert(1, f"# Showing full diff ({reason})".encode())
+            else:
+                total += sum(
+                    line[:1] in (b"+", b"-") for h in found for line in h.lines
+                )
+                kept += sum(line[:1] in (b"+", b"-") for line in body)
+                if not body:
+                    header = [
+                        row for row in header if not row.startswith((b"--- ", b"+++ "))
+                    ]
+                out += [header[0], note, *header[1:], *body]
+                continue
         body = []
         for hunk in found:
             for j, line in enumerate(hunk.lines):

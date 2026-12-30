@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import re
 import subprocess
 import time
@@ -74,6 +75,116 @@ def headers_hold(text):
             if body[:1] in (" ", "+"):
                 new += 1
         assert (old, new) == (int(hit[2]), int(hit[4])), line
+
+
+LOAD = "def load():\n    return 1\n"
+ROWS = "A = 1\nB = 2\nC = 3\nD = 4\n"
+ADDED = ["setup()\n", "import math\n", "@register\ndef added(): pass\n"]
+
+
+def rebuild(sb, old, new):
+    path = sb.write("sample.py", old)
+    base = sb.commit()
+    sb.write("sample.py", new)
+    head = sb.commit()
+    patch = loop.Hunks(loop.Ctx(), base, head, "full.diff").whole()
+    path.write_text(old)
+    for flags in (["--check"], []):
+        subprocess.run(["git", "apply", *flags], input=patch, check=True)
+    return patch.decode(), path.read_text()
+
+
+@pytest.mark.parametrize("added", ADDED)
+def test_statement_before_moved_function(sb, added):
+    patch, shown = rebuild(sb, LOAD + "\n" + ROWS, added + ROWS + "\n" + LOAD)
+    assert "# Moved unchanged" in patch and "load" in patch
+    assert all("+" + line in patch for line in added.splitlines())
+    assert not any("load" in line or "return 1" in line for line in changed(patch))
+    assert shown.startswith(added)
+
+
+def test_added_call_of_moved_function_stays_visible(sb):
+    patch, shown = rebuild(sb, LOAD + "\n" + ROWS, "load()\n" + ROWS + "\n" + LOAD)
+    assert "-def load():" in patch and "+def load():" in patch
+    assert "+load()" in patch and shown.startswith("load()")
+
+
+@pytest.mark.parametrize("old_end,new_end", [("", ""), ("", "\n"), ("\n", "")])
+@pytest.mark.parametrize("gap", [None, "", "\n\n"])
+def test_move_with_missing_final_newline(sb, old_end, new_end, gap):
+    if gap is not None:
+        cls = "class K:\n    pass\n"
+        bob = "def bob():\n    return 2\n"
+        ann = "def ann():\n    return 3\n"
+        old, new, name = gap.join([cls, bob, ann]), gap.join([ann, bob, cls]), "bob"
+    else:
+        old, new, name = LOAD + "\n" + ROWS, ROWS + "\n" + LOAD, "load"
+    patch, shown = rebuild(sb, old.rstrip("\n") + old_end, new.rstrip("\n") + new_end)
+    assert f"# Moved unchanged, not shown: {name} " in patch
+    assert name not in patch.split("# Moved unchanged")[1].split("\n", 1)[1]
+    if gap is None and not old_end:
+        assert "-D = 4\n\\ No newline at end of file\n+D = 4" in patch
+    if shown.endswith("\n") != bool(new_end):
+        assert "No newline at end of new file" in patch
+    else:
+        assert "\\ No newline at end of file" in patch
+
+
+@pytest.mark.parametrize("old_end,new_end", [("", ""), ("", "\n"), ("\n", "")])
+def test_move_from_last_line(sb, old_end, new_end):
+    old = ROWS + "\n" + LOAD.rstrip("\n") + old_end
+    new = LOAD + "\n" + ROWS.rstrip("\n") + new_end
+    patch, shown = rebuild(sb, old, new)
+    assert "# Moved unchanged, not shown: load " in patch
+    assert not any("load" in line or "return 1" in line for line in changed(patch))
+    assert "newline at end" in patch.lower()
+    assert "D = 4" in shown
+
+
+def test_old_last_line_needs_a_terminator_before_new_code(sb):
+    old = ROWS + "\n" + LOAD.rstrip("\n")
+    new = LOAD + "\n" + ROWS + "E = 5\n"
+    patch, shown = rebuild(sb, old, new)
+    assert "# Moved unchanged, not shown: load " in patch
+    assert "+E = 5" in patch
+    assert not any("return 1" in line for line in changed(patch))
+    assert shown.endswith("return 1") and "E = 5\n" in shown
+
+
+def test_missing_newline_does_not_hide_unparseable_code(sb):
+    new = "if (\n" + ROWS + LOAD.rstrip("\n")
+    patch, shown = rebuild(sb, LOAD + ROWS, new)
+    assert "# Showing full diff (SyntaxError)" in patch
+    assert "-def load():" in patch and "+def load():" in patch
+    assert shown == new
+
+
+def test_random_rebuilt_programs(sb):
+    def execute(source):
+        events = []
+        scope = {}
+
+        def record(value=None):
+            events.append("load" in scope)
+            return value
+
+        scope.update(setup=record, register=record)
+        exec(source, scope)
+        return events, scope["load"](), scope["D"]
+
+    rng = random.Random(560)
+    for _ in range(24):
+        added = "".join(rng.sample(ADDED, rng.randint(1, len(ADDED))))
+        rows = ROWS.replace("4", str(rng.randrange(100)))
+        new = added + rows + "\n" + LOAD
+        old = LOAD + "\n" + rows
+        if rng.randrange(2):
+            old = old.rstrip("\n")
+        if rng.randrange(2):
+            new = new.rstrip("\n")
+        patch, shown = rebuild(sb, old, new)
+        assert "# Moved unchanged" in patch
+        assert execute(shown) == execute(new)
 
 
 def test_a_function_moved_unchanged_is_left_out(tmp_path):
@@ -249,7 +360,7 @@ def test_a_plan_round_writes_no_hunks(sb):
 def in_order(prompt, *parts):
     """The index of the first line holding each part; they rise."""
     at = [next(i for i, line in enumerate(prompt) if part in line) for part in parts]
-    assert at == sorted(at), list(zip(parts, at, strict=True))
+    assert at == sorted(at), (parts, at)
 
 
 def test_a_normal_round_reads_the_hunks_first(sb):
