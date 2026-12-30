@@ -33,6 +33,7 @@ transcript.py, next to this file, reads the transcript.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import heapq
 import json
 import os
@@ -60,7 +61,7 @@ FULL_SHARE = 0.75  # a restart above this share of the compaction size is full
 CLOSE_SECONDS = 30 * 60  # two compactions within this leave no room either
 MAX_INPUT = 1_000_000
 STALE_HOURS = 6  # a background task with no notification after this is over
-KEEP_DAYS = 30  # state files older than this are removed
+KEEP_DAYS = 30  # expire JSON state, retain the once-per-session marker
 LAUNCHED = ("Async agent launched", "Command running in background")
 LATER = " Ask Claude for a hand-off to move to a fresh session."
 NOTIFIED = re.compile(r"<tool-use-id>([^<\s]{1,200})</tool-use-id>")
@@ -263,6 +264,21 @@ def backwards(fh, size, tail, end):
             raise OSError("transcript shortened")
 
 
+def earlier_entrypoint(path, size, tail, end):
+    """Recover the launch mode when the suffix has no complete source row."""
+    with open(path, "rb") as fh:
+        for rows in backwards(fh, size, tail, end):
+            for raw in reversed(rows):
+                if b'"entrypoint"' not in raw or len(raw) >= transcript.LINE_CAP:
+                    continue
+                transcript.in_time(end)
+                entry = parse(raw)
+                source = entry and entry.get("entrypoint")
+                if isinstance(source, str) and source:
+                    return source
+    return ""
+
+
 class Session:
     """Index possible task events during history(), then resolve only live jobs."""
 
@@ -333,7 +349,7 @@ class Session:
         # Preserve the original session filter, including its timestamp scope.
         line = raw.decode(errors="replace")
         if after_first:
-            squeezed = line.replace(" ", "")
+            squeezed = line.replace(" ", "").replace("\t", "").replace("\r", "")
             if not (
                 '"run_in_background":true' in squeezed
                 or '"type":"user"' in squeezed
@@ -545,9 +561,29 @@ def last_suggestion(path):
     return data if isinstance(data, dict) else None
 
 
-def remember(path, **state):
+def remember(path, saved, seen):
+    """Commit only if no competing Stop has updated this session."""
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        if (last_suggestion(path) or {}) != saved:
+            return None
+        write_state(path, dict(seen, asked=True))
+        asked = seen.get("asked") is True
+        try:
+            with open(path + ".asked", "x"):
+                pass
+        except OSError:
+            asked = True
+    finally:
+        os.close(fd)
+    prune(folder)
+    return asked
+
+
+def write_state(path, state):
     tmp = f"{path}.{os.getpid()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -556,14 +592,14 @@ def remember(path, **state):
     finally:
         with contextlib.suppress(OSError):
             os.remove(tmp)
-    prune(folder)
 
 
 def prune(folder):
     """Remove state files of sessions older than KEEP_DAYS (at most 100)."""
     old = time.time() - KEEP_DAYS * 86400
     try:
-        names = os.listdir(folder)[:1000]
+        # A session can resume months later. Keep its empty .asked marker.
+        names = [name for name in os.listdir(folder) if name.endswith(".json")][:1000]
     except OSError:
         return
     gone = 0
@@ -657,18 +693,14 @@ def say(line, offer, path):
     print(json.dumps(out))
 
 
-def notify(state, seen, line, offer, path):
+def notify(state, saved, seen, line, offer, path):
     """Save before asking. An exclusive marker survives a lost JSON file."""
-    asked = seen.get("asked") is True
     try:
-        remember(state, **dict(seen, asked=True))
+        asked = remember(state, saved, seen)
     except OSError:
         return
-    try:
-        with open(state + ".asked", "x"):
-            pass
-    except OSError:
-        asked = True
+    if asked is None:
+        return
     say(line, "" if asked else offer, path)
 
 
@@ -683,7 +715,8 @@ def main():
     if not isinstance(path, str) or not os.path.isfile(path):
         return
     end = time.monotonic() + SCAN_SECONDS
-    length = os.path.getsize(path)
+    initial = os.stat(path)
+    length = initial.st_size
     if length > transcript.MAX_TRANSCRIPT:
         return
     prefix = max(0, length - TAIL)
@@ -724,17 +757,26 @@ def main():
         result = scan(
             path, end, tail=tail, visit=visit, restarts=restarts, warned=warned
         )
+        # Never combine a cached suffix with a prefix from a changed file.
+        current = os.stat(path)
+        if (
+            not os.path.samestat(initial, current)
+            or current.st_size != length
+            or current.st_mtime_ns != initial.st_mtime_ns
+        ):
+            return
         if result is None:
-            if visit:
-                with contextlib.suppress(OSError):
-                    remember(state, **seen)
             return
         full = no_room(restarts, warned)
+        if prefix and not entrypoint and (full or suggest):
+            if earlier_entrypoint(path, length, tail, end).startswith("sdk"):
+                return
+            transcript.in_time(end)
     except (transcript.DamagedBoundary, TimeoutError):
         return
     if full:
         line, seen["full"] = full
-        notify(state, seen, line, FULL_OFFER, path)
+        notify(state, saved, seen, line, FULL_OFFER, path)
         return
     if not suggest:
         return
@@ -742,7 +784,7 @@ def main():
     if running or not first or seen.get("prompt") == prompt:
         return
     seen["prompt"] = prompt
-    notify(state, seen, suggestion(tokens, first), OFFER, path)
+    notify(state, saved, seen, suggestion(tokens, first), OFFER, path)
 
 
 if __name__ == "__main__":

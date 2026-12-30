@@ -72,7 +72,9 @@ def check(c, folders: list[str]) -> None:
             f"restarted at {one['restart']:,} tokens after compacting at "
             f"{one['pre']:,} ({share}%){when}",
         )
-    parts = found[-1]["parts"] if found else {}
+    if not found or not found[-1]["pre"] or not found[-1]["restart"]:
+        return
+    parts = found[-1]["parts"]
     if parts:
         largest = sorted(parts.items(), key=lambda kv: (-kv[1], kv[0]))[:LARGEST]
         note = found[-1]["tool_note"]
