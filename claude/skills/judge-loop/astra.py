@@ -6,7 +6,6 @@
                [--effort E (xhigh for the builder, else high)] [--model M]
                [--timeout SECONDS (7000)] [--base BRANCH]
   astra.py hooks --commit SHA [--worktree DIR]
-  astra.py built-by --base REF
   astra.py agents-md [--check] [--dir DIR] [--global]
 
 The planner, builder and fixer run here. `status` exits 0 when Codex can take
@@ -54,8 +53,6 @@ same brief after reset); 75 limit reached mid-run with the Opus fallback.
 `hooks` runs the repository's own commit hooks on a commit the runner made,
 as a commit of it would (run it once you read the hooks).
 
-`built-by` prints the pull request's Built by line for base..HEAD.
-
 `agents-md` writes AGENTS.md from CLAUDE.md, the way Codex reads the kit's
 rules. Stdlib only.
 """
@@ -81,7 +78,6 @@ import astra_mask  # noqa: E402
 from astra_commit import (  # noqa: E402
     HOLD_REFUSED,
     NO_CHANGE,
-    built_by,
     codex_configs,
     commit,
     configs_changed,
@@ -629,19 +625,6 @@ def cmd_status(a: argparse.Namespace) -> int:
     return 0 if st["available"] else 3
 
 
-def cmd_built_by(a: argparse.Namespace) -> int:
-    if not git_out(os.getcwd(), "rev-parse", "--verify", "-q", f"{a.base}^{{commit}}"):
-        print(f"astra: no such base: {a.base}")
-        return 2
-    rows = []
-    with contextlib.suppress(OSError), open(state_path("astra-runs.jsonl")) as f:
-        for ln in f:
-            with contextlib.suppress(ValueError):
-                rows.append(json.loads(ln))
-    print(built_by(os.getcwd(), a.base, [r for r in rows if isinstance(r, dict)]))
-    return 0
-
-
 def cmd_hooks(a: argparse.Namespace) -> int:
     wt = git_out(a.worktree or os.getcwd(), "rev-parse", "--show-toplevel")
     code, line = replay_hooks(wt or ".", a.commit)
@@ -683,8 +666,6 @@ def main(argv: list[str] | None = None) -> int:
     h = sub.add_parser("hooks", help="run the repo's commit hooks on a commit")
     h.add_argument("--commit", required=True)
     h.add_argument("--worktree")
-    b = sub.add_parser("built-by", help="the pull request's Built by line")
-    b.add_argument("--base", required=True)
     g = sub.add_parser("agents-md", help="write AGENTS.md from CLAUDE.md")
     g.add_argument("--check", action="store_true")
     g.add_argument("--dir")
@@ -692,8 +673,8 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     # Before any git, bwrap or codex runs: nothing Codex planted on PATH.
     os.environ["PATH"] = safe_path(getattr(a, "worktree", None) or os.getcwd())
-    cmds = {"status": cmd_status, "run": cmd_run, "built-by": cmd_built_by}
-    return {**cmds, "hooks": cmd_hooks, "agents-md": cmd_agents}[a.cmd](a)
+    cmds = {"status": cmd_status, "run": cmd_run, "hooks": cmd_hooks}
+    return {**cmds, "agents-md": cmd_agents}[a.cmd](a)
 
 
 if __name__ == "__main__":

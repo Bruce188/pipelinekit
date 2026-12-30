@@ -1,6 +1,6 @@
 # ruff: noqa: F811  (box, the fixture, is imported from test_astra)
 """What astra.py does once Codex has run: held dot paths, files left for review,
-gitleaks:allow, submodules, the .astra folder, the Built by line, and the
+gitleaks:allow, submodules, the .astra folder, and the
 outer bwrap's session, /dev and name resolution. Fixtures in test_astra.py."""
 
 from __future__ import annotations
@@ -151,16 +151,13 @@ def test_a_changed_agents_md_is_held_back(box):
 
 
 def test_a_run_whose_changes_are_all_held_back_is_not_no_change(box):
-    """A .github/workflows change alone: nothing to commit, but not exit 4,
-    and the Built by line does not count the run."""
-    opus_commit(box)
+    """A .github/workflows change alone: nothing to commit, but not exit 4."""
     head = git(box["wt"], "rev-parse", "HEAD")
     script = 'write(".github/workflows/x.yml", "on: push\\n")\nmsg("ci: x\\n")\n'
     code, out = build(box, mode="none", FAKE_SCRIPT=script)
     assert code == 0, out
     assert "held back for review" in out and "nothing to commit" in out
     assert git(box["wt"], "rev-parse", "HEAD") == head
-    assert built_by(box) == "Built by: Claude Opus"
 
 
 def test_a_git_config_file_in_the_worktree_keeps_the_repo_on_opus(box):
@@ -340,59 +337,6 @@ def test_a_linked_astra_folder_is_rebuilt(box):
     assert build(box)[0] == 0
     assert (box["wt"] / ".astra").is_dir() and not (box["wt"] / ".astra").is_symlink()
     assert list(outside.iterdir()) == []
-
-
-# ---------------------------------------------------------------- built by
-
-
-def built_by(box):
-    p = subprocess.run(
-        [sys.executable, str(ASTRA_PY), "built-by", "--base", "main"],
-        cwd=box["wt"],
-        capture_output=True,
-        text=True,
-    )
-    return p.stdout.strip()
-
-
-def opus_commit(box):
-    (box["wt"] / "opus.txt").write_text("opus\n")
-    git(box["wt"], "add", "opus.txt")
-    git(box["wt"], "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "feat: o")
-
-
-def test_built_by_names_the_model_of_each_commit(box):
-    opus_commit(box)
-    assert built_by(box) == "Built by: Claude Opus"
-    assert build(box)[0] == 0
-    mixed = "Built by: GPT-6.3 Astra through Codex (xhigh effort) and Claude Opus"
-    assert built_by(box) == mixed
-    git(box["wt"], "reset", "-q", "--hard", "HEAD~2")
-    assert build(box)[0] == 0
-    assert built_by(box) == "Built by: GPT-6.3 Astra through Codex (xhigh effort)"
-
-
-def test_built_by_finds_astras_commit_after_a_rebase(box):
-    assert build(box)[0] == 0
-    (box["main"] / "other.txt").write_text("other\n")
-    git(box["main"], "add", "other.txt")
-    git(box["main"], "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "chore: o")
-    git(box["wt"], "rebase", "-q", "main")
-    assert built_by(box) == "Built by: GPT-6.3 Astra through Codex (xhigh effort)"
-
-
-def test_a_planner_run_never_counts_as_a_built_commit(box):
-    """A planner row's head_after is whatever HEAD was: an Opus commit."""
-    opus_commit(box)
-    plan = box["tmp"] / "plan.md"
-    code, _ = run(
-        box,
-        *("run", "--role", "planner", "--prompt-file", str(box["brief"])),
-        mode="plan",
-        FAKE_PLAN=str(plan),
-    )
-    assert code == 0
-    assert built_by(box) == "Built by: Claude Opus"
 
 
 # ---------------------------------------------------------------- outer bwrap

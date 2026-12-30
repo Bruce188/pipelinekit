@@ -157,7 +157,7 @@ At the Codex usage limit the default is `Codex at limit: opus`: the work goes on
 - Exit 75 only with `Codex at limit: opus` (the default) when the window ran out mid-task. Start `kit-builder` (or `kit-planner`) with the same brief and "continue from <sha>", the commit the line names.
 - Exit 4 (no change, no plan, timed out, Codex failed, a path needs a git filter, a run still going in that worktree, HEAD or the index changed while Codex ran): run it once more or report it; never switch a stuck task to Opus. No later run commits what a stopped one left: an `astra: left uncommitted for review` line names those files, which stay read-only to Codex; review them, then commit or discard them before the next run. Exit 5 (from `run` or `status`): a changed path is on the never-stage list, an added line says `gitleaks:allow`, Codex changed a git hook, it changed its own config in `~/.codex` (put back), or a path to hold back for review could not be taken off the disk `[astra.hold-back]` (remove it, then run `status` again); nothing was committed; tell the user, and start no agent in that worktree before they answer.
 
-The pull request body says which model built the change: `python3 ~/.claude/skills/judge-loop/astra.py built-by --base origin/<base>` prints its `Built by:` line. The kit's Model roles page (`documentation/model-roles.html`) has the details: the sandbox, what is held back or left for review, and why a project stays on Opus.
+The kit's Model roles page (`documentation/model-roles.html`) has the details: the sandbox, what is held back or left for review, and why a project stays on Opus.
 
 ## Limits
 
