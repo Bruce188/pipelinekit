@@ -569,10 +569,10 @@ def finish(args, repo, pr, head_due=False, checked=""):
 def full_run(gates):
     """Where the full test run of this commit stands, for whoever merges."""
     green = next(g for g in gates if g["gate"] == "green")
-    if green["detail"].startswith("CI passed on "):
-        return f"Full test run: {green['detail']}; nothing to run on this machine."
     if gates[-1].get("coming"):
         return "Full test run: CI starts once the draft is ready; it is read there."
+    if green["detail"].startswith("CI passed on "):
+        return f"Full test run: {green['detail']}; nothing to run on this machine."
     return (
         f"Full test run: CI has none to read ({green['detail']}): run the project's "
         "tests on this machine, as before."
