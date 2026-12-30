@@ -31,6 +31,15 @@ install() {
 }
 seed() { mkdir -p "$T/$1/.claude/skills"; }
 
+# Trailing slashes still name the default home. Expanding it in the skills
+# would put the judge loop over the byte limit on a long path.
+long_user=long-home-for-the-default-skill-path-with-trailing-slashes
+install "$long_user" "$T/$long_user/.claude//"
+[ "$RC" -eq 0 ] || fail "install with trailing slashes failed" "$H/err"
+cmp -s "$REPO_ROOT/claude/skills/judge-loop/SKILL.md" \
+  "$H/.claude/skills/judge-loop/SKILL.md" ||
+  fail "trailing slashes caused a default skill path rewrite"
+
 # The rewrite follows the copy at once: an install that stops later (here on a
 # settings.json that is not JSON) leaves a skill that already names its home.
 KB="$T/broken/kit"

@@ -18,6 +18,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 VERSION="$(cat "$REPO_ROOT/VERSION" 2>/dev/null || echo unknown)"
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
+# A trailing slash must not turn the default home into a skill path rewrite.
+while [[ "$CLAUDE_HOME" == */ && "$CLAUDE_HOME" != / ]]; do
+  CLAUDE_HOME="${CLAUDE_HOME%/}"
+done
 TS="$(date +%Y%m%d-%H%M%S)"
 # serena 2.1.0. Keep in sync with .mcp.json / .mcp.json.template.
 SERENA_PIN=5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc
