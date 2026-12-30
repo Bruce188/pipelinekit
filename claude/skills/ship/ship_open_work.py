@@ -222,7 +222,7 @@ def parked_findings(text):
                 start = cut.end()
             pieces.append(line[start:])
             ids = [current] + [FINDING_START.match(p)[1].strip("`") for p in pieces[1:]]
-            pieces = list(zip(ids, pieces, strict=True))
+            pieces = [(ids[i], piece) for i, piece in enumerate(pieces)]
             for i, _ in pieces:
                 if i not in sections:
                     order.append(i)

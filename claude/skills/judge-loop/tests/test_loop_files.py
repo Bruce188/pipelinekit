@@ -1150,3 +1150,14 @@ def ship_module():
 def test_slug_matches_ship(branch, want):
     assert loop.slug(branch) == want
     assert ship_module().slug(branch) == want
+
+
+@pytest.mark.parametrize("flags", [(), ("--name", "251-check")])
+def test_a_remote_without_the_base_ref_needs_a_fetch(sb, flags):
+    on_main(sb)
+    sb.change()
+    sb.git("update-ref", "-d", "refs/remotes/origin/main")
+    run = sb.run("start", "build", *flags)
+    assert run.code == 2, run
+    assert "Next: fetch" in run.last and "origin/main" in run.last
+    assert not (sb.root / "docs" / "loops").exists()

@@ -563,3 +563,50 @@ def test_a_damaged_stack_field_is_a_damaged_state(sb):
     sb.set_state(stack={"base": "main", "prs": "x"})
     run = sb.run("brief")
     assert run.code != 0, run
+
+
+def test_a_stacks_only_round_is_an_uncapped_full_read(sb):
+    sb.on_base("CLAUDE.md", "Judge rounds: 1\n")
+    start_stack(sb)
+    wait = sb.run("brief", "--usage-left", "1k", "--usage-reset", "2099-01-01T18:00Z")
+    assert wait.code == 3, wait
+    assert sb.run("resume", "--note", "continue").code == 0
+    run = sb.run("brief")
+    assert run.code == 0, run
+    assert loop.READ_TOUCHED in run.out
+    assert loop.READ_CAP not in run.out
+    assert sb.judge(tens()).code == 0
+
+
+def test_a_docs_fix_does_not_cancel_the_reserved_read(sb):
+    sb.on_base("CLAUDE.md", "Judge rounds: 2\n")
+    start_stack(sb)
+    assert sb.judge(tens(**{ROLE: nine_on(22)})).code == 1
+    sb.change("guide.md", 3)
+    run = sb.run("brief")
+    assert run.code == 0, run
+    assert loop.READ_TOUCHED in run.out
+
+
+@pytest.mark.parametrize("extra", ["See #12 for details.", "## #12\n\n## Notes\ntext"])
+def test_a_reference_or_empty_criteria_section_does_not_cover_an_issue(sb, extra):
+    start_stack(sb)
+    sb.criteria(text="## #11\n- a works\n" + extra)
+    ends(sb.run("brief"), 2, "Refused: criteria.md names no criteria for #12.")
+
+
+def test_matching_later_findings_on_different_prs_keep_both_owners():
+    state = {}
+    for pr in (21, 22, 21):
+        loop.add_later(state, ROLE, [item("L1", pr=pr)], 2)
+    assert [(it["pr"], it["id"]) for it in state["later"]] == [(21, "L1"), (22, "L1-2")]
+
+
+def test_a_combined_final_read_costs_what_the_stack_reserved(sb):
+    sb.on_base("CLAUDE.md", "Judge rounds: 2\nFinal round: combined\n")
+    start_stack(sb)
+    assert sb.judge(tens(**{ROLE: nine_on(22)})).code == 1
+    sb.change("b.py", 5)
+    cost = json.loads(sb.run("status", "--json").out)["cost"]
+    assert sb.judge(dict.fromkeys(loop.COMBINED, 10)).code == 0
+    assert loop.spent(sb.state())[0] == cost["spent"] + cost["next_round"]

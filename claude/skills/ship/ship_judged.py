@@ -919,7 +919,8 @@ def stack_review(repo, number, base):
     name = slug(st["branch"])
     if (
         st["kind"] != "build"
-        or st["outcome"] not in (*JUDGED, "open", "stalled")
+        or st.get("name") != name
+        or st["outcome"] not in (*JUDGED, "open", "stalled", "blocked")
         or not COMMIT.fullmatch(st["commit"])
         or st["base"] != base
         or stack.get("base") != base
@@ -961,6 +962,11 @@ def stack_review(repo, number, base):
     below = numbers[: index + 1]
     if st["outcome"] not in JUDGED and open_at_or_below(st, below):
         return None
+    if st["outcome"] == "blocked":
+        # Only a blocker confined to higher PRs can be left with them.
+        if not open_counts(st)[1]:
+            return None
+        st = dict(st, outcome="open")
     return path.parent, dict(st, commit=sha), numbers[index + 1 :]
 
 

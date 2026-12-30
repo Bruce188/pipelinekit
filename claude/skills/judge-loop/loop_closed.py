@@ -105,14 +105,17 @@ def add_later(st, judge, entries, n):
     if not entries:
         return
     later = st.setdefault("later", [])
-    have = {(e["role"], e.get("raised_as", e["id"]), e["problem"]): e for e in later}
+    have = {
+        (e["role"], e.get("raised_as", e["id"]), e["problem"], e.get("pr")): e
+        for e in later
+    }
     taken = {(e["role"], e["id"]) for e in later}
     for entry in entries:
         if is_combined(judge):
             role, _, bare = entry["id"].partition(":")
         else:
             role, bare = judge, entry["id"]
-        key = (role, bare, entry["problem"])
+        key = (role, bare, entry["problem"], entry.get("pr"))
         saved = have.get(key)
         if saved is None:
             saved = {"round": n, "judge": judge, "role": role, "id": bare}

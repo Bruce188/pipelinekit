@@ -403,10 +403,18 @@ def stack_heads(loop):
 def check_criteria(loop):
     """criteria.md holds the criteria of each issue, under its number."""
     text = loop_file(loop, "criteria.md")
+    covered = set()
+    issue = None
+    for line in text.splitlines():
+        if re.match(r"^#{1,2}\s", line):
+            heading = re.match(r"^##\s+#([0-9]+)\b", line)
+            issue = heading[1] if heading else None
+        elif issue and line.strip() and not line.startswith("#"):
+            covered.add(issue)
     missing = [
         f"#{entry['issue']}"
         for entry in loop.st["stack"]["prs"]
-        if not re.search(rf"#{entry['issue']}(?![0-9])", text)
+        if str(entry["issue"]) not in covered
     ]
     if missing:
         raise refuse(
@@ -479,7 +487,9 @@ def write_stack(loop, n, work):
             hunks = Hunks(ctx, start or below_sha, head, full, work["base_sha"])
             data = None
         if data is None:
-            apart = write_hunks(loop, rel, hunks, bool(st.get("final"))) or apart
+            apart = (
+                write_hunks(loop, rel, hunks, n > 1 and bool(st.get("final"))) or apart
+            )
         else:
             write_kinds(loop, rel, {"code": data})
         rows.append(

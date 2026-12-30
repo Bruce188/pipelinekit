@@ -256,7 +256,8 @@ def test_each_option_names_its_commands(start):
     (row,) = [r for r in asking_rows() if r.startswith(f"| {start}")]
     options = options_of(row)
     assert len(options) == len(ROWS[start]), options
-    for segment, commands in zip(options, ROWS[start], strict=True):
+    for i, segment in enumerate(options):
+        commands = ROWS[start][i]
         for command in commands:
             literal = command.startswith("(") or "`" in command[:-1]
             want = command if literal else f"{LOOP} {command}"
@@ -1303,3 +1304,15 @@ def test_the_stack_merge_up_command_runs_without_a_prompt():
         cmd,
         rules,
     )
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "claude/skills/judge-loop/references/stopping.md",
+        "docs-source/skills.md",
+        "documentation/skills.html",
+    ],
+)
+def test_the_stack_final_limit_is_clear(rel):
+    assert "A stack counts its final read within the round cap" in plain(rel)

@@ -303,7 +303,8 @@ def write_inputs(loop, n, work):
     ctx, st = loop.ctx, loop.st
     full = f"{loop.rel}/judge/r{n}.diff"
     loop.write(f"judge/r{n}.diff", diff_text(ctx, work["base_sha"], work["commit"]))
-    final = bool(st.get("final"))
+    # Even a one-round stack splits large first-round patches by role.
+    final = n > 1 and bool(st.get("final"))
     hunks = Hunks(ctx, work["base_sha"], work["commit"], full)
     st["pending"].pop("tests_apart", None)
     if write_hunks(loop, "hunks.patch", hunks, final):
@@ -406,13 +407,14 @@ def cmd_brief(args):
             work["heads"] = stack_heads(loop)
     else:
         work = {"round": n, "sha256": sha256(plan)}
+    if not st["pending"]:
+        st["final"] = final_round(st)
     if loop.kind == "build" and stop_before_brief(loop, work, moved, fix_tokens):
         write_followups(loop)
         log_stop(loop)
         loop.save()
         raise stopped_exit(loop)
     if not st["pending"]:
-        st["final"] = final_round(st)
         sweep_gate(loop, work, agents, args)
     areas = read_areas(loop)
     rows = change_rows(loop)
@@ -473,13 +475,16 @@ def cmd_brief(args):
     # the record of the brief it ran on
     ran = saved_roles(loop) if kept else []
     old = st["pending"].get("models", {})
-    st["pending"]["models"] = {
-        role: old[role]
-        if role in ran and role in old
-        else dict(zip(("model", "why"), judge_model(loop, role, mode), strict=True))
-        for role, mode in modes.items()
-        if mode != "skipped"
-    }
+    models = {}
+    for role, mode in modes.items():
+        if mode == "skipped":
+            continue
+        if role in ran and role in old:
+            models[role] = old[role]
+        else:
+            model, why = judge_model(loop, role, mode)
+            models[role] = {"model": model, "why": why}
+    st["pending"]["models"] = models
     loop.check_size()
     if not kept:
         if stale:

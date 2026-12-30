@@ -236,7 +236,10 @@ WHY_PHRASES = (
 # (the Tests section), a capital that does not start a sentence. The bare words
 # (this section, any criteria, a step) name none. A file:line is a word of path
 # characters with a letter in it, so a time such as 10:30 is none.
-FILE_LINE = re.compile(r"(?<![\w.@+/-])([\w.@+/-]+)(?::\d|#L\d)")
+# A URL port is not a line number. Keep links to source lines (#L42).
+FILE_LINE = re.compile(
+    r"(?<![\w.@+/-])(?!//[^/\s]+:\d)([\w.@+/-]+)(?::|#L)0*[1-9]\d*\b"
+)
 UNNAMED = (
     "A|An|The|This|That|These|Those|Each|Every|Any|No|Its|Their|Our|Your|One|"
     "Some|Which|What|Whole|Same|Other|Another|Such|In|Of|On|For"

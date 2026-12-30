@@ -47,7 +47,7 @@ def next_text(loop):
         return "go on with other work; loop.py brief once the judges can run again."
     if sweep_next(loop):
         return sweep_next(loop)
-    if st.get("final"):
+    if st.get("final") and st["rounds"]:
         if wants_full_final(st) and panel_of(st, st["rounds"][-1]) == "combined":
             return FULL_PANEL_NEXT
         return FINAL_NEXT
@@ -149,8 +149,8 @@ def cmd_status(args):
             say(cost_line(st))
         if st.get("sweep"):
             say(sweep_text(st))
-    for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
-        say(line)
+    for i, rnd in enumerate(st["rounds"]):
+        say(data["scorecard"][i])
         if labels_line(rnd):
             say(labels_line(rnd))
         say(judged_line(st, rnd))
