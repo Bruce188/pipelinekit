@@ -29,3 +29,13 @@ def test_sdk_entrypoint_before_tail(home, tmp_path):
         {"type": "progress", "data": "x" * 4_300_000},
     )
     assert run(home, path) is None
+
+
+def test_background_launch_with_json_whitespace(home, tmp_path):
+    from test_fresh_session import background, prompt
+
+    path = transcript(
+        tmp_path, prompt("p"), call(20_000), call(120_000, background("job"))
+    )
+    path.write_bytes(path.read_bytes().replace(b'":true', b'":\ttrue'))
+    assert run(home, path) is None

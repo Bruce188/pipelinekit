@@ -347,7 +347,7 @@ class Session:
         # Preserve the original session filter, including its timestamp scope.
         line = raw.decode(errors="replace")
         if after_first:
-            squeezed = line.replace(" ", "")
+            squeezed = line.replace(" ", "").replace("\t", "").replace("\r", "")
             if not (
                 '"run_in_background":true' in squeezed
                 or '"type":"user"' in squeezed
