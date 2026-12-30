@@ -16,7 +16,13 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from shellwords import SHELLS, name_of, reads_stdin_code, strip_wrappers  # noqa: E402
+from shellrun import inner_command  # noqa: E402
+from shellwords import (  # noqa: E402
+    SHELLS,
+    name_of,
+    reads_stdin_code,
+    strip_wrappers,
+)
 
 SEPARATORS = {";", "&", "&&", "|", "||", "|&", "\n", "(", ")", ";;"}
 SUBST = re.compile(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`")
@@ -127,11 +133,12 @@ def waits(kind: str, cond: list[str], body: list[str]) -> bool:
 
 
 def poll_loop(cmd: str, depth: int = 0, outer: tuple = ()) -> str:
-    """The `if` entry that owns the first waiting loop of the line, or "".
+    """The keyword (sleep, while, until, for) that stands for the first
+    waiting loop of the line, or "".
 
     The loop may sit in text the line hands to a shell: `sh -c`, `eval`, a
     heredoc or here-string fed to a shell's stdin, or a substitution outside
-    single quotes (an unquoted heredoc body included). The owner is the first
+    single quotes (an unquoted heredoc body included). The keyword is the first
     of `sleep`, `while`, `until` and `for` that starts a command of the line
     itself, in reading order, and `sleep` when none does. Each open loop is a
     frame [kind, part, {part: command names}]; `do` moves from the condition
@@ -176,10 +183,9 @@ def poll_loop(cmd: str, depth: int = 0, outer: tuple = ()) -> str:
         name = name_of(argv)
         if name and frames:
             frames[-1][2][frames[-1][1]].append(name)
-        if name == "eval":
-            inner.append(" ".join(argv[1:]))
-        elif name in SHELLS and "-c" in argv[1:-1]:
-            inner.append(argv[argv.index("-c") + 1])
+        given = inner_command(argv)  # eval, sh -c, find -exec, ...
+        if given:
+            inner.append(given)
         elif name in SHELLS and reads_stdin_code(argv):
             inner += fed
         if not found and any(
