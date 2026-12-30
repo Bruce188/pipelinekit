@@ -121,7 +121,7 @@ ENV_CODE = re.compile(
     r"|PAGER)=('[^']*'|\"(?:[^\"\\]|\\.)*\"|\S+)"
 )
 RUNS_FILE = re.compile(
-    r"^((ba|z|da|k)?sh|fish|source|\.|python3?(\.\d+)?|perl|ruby|node)$"
+    r"^((a|ba|z|da|k)?sh|fish|source|\.|python3?(\.\d+)?|perl|ruby|node)$"
 )
 # A curl or wget call to GitHub's API, and a body it reads from a file.
 GITHUB = re.compile(
@@ -200,6 +200,15 @@ def literal(argv: list[str]) -> bool:
     return bool(words) and bool(LITERAL.match(" ".join(words)))
 
 
+def python_print(name: str, code: str) -> bool:
+    """Only a standalone print of a literal string, with no interpolation."""
+    return bool(
+        name.startswith("python")
+        and runtime(code) < 0
+        and re.fullmatch(r"""\s*print\(\s*(?:'[^'\\\n]*'|"[^"\\\n]*")\s*\)\s*""", code)
+    )
+
+
 def check_fed(argvs: list[list[str]], fed: list[int], Block: type) -> None:  # noqa: N803
     """Inspect only the input attached to each interpreter by the parser."""
     for words in argvs:
@@ -225,7 +234,7 @@ def check_fed(argvs: list[list[str]], fed: list[int], Block: type) -> None:  # n
             code = [
                 words[i] for i in range(1, len(words)) if CODE_FLAG.match(words[i - 1])
             ]
-            if any(says_merge(c) for c in code):
+            if any(says_merge(c) and not python_print(name, c) for c in code):
                 raise Block(REASON, "gh.pr-merge", step=STEP)
     made = False
     for i in fed:
@@ -236,7 +245,10 @@ def check_fed(argvs: list[list[str]], fed: list[int], Block: type) -> None:  # n
             if says_merge(" ".join(source)):
                 raise Block(REASON, "gh.pr-merge", step=STEP)
             made |= not literal(source)
-        if any(says_merge(code) for code in inputs):
+        if any(
+            says_merge(code) and not python_print(os.path.basename(reader[0]), code)
+            for code in inputs
+        ):
             raise Block(REASON, "gh.pr-merge", step=STEP)
         made |= any(runtime(code) >= 0 for code in inputs)
     if made:
@@ -281,6 +293,38 @@ def git_code(words: list[str]) -> list[str]:
     return out
 
 
+def check_config_write(seg: list[str], argv: list[str], cwd: str, Block: type) -> None:  # noqa: N803
+    """Compare writes in the directory in effect at this segment."""
+    paths = list(getattr(seg, "outputs", ()))
+    name = os.path.basename(argv[0]) if argv else ""
+    if name == "tee":
+        paths.extend(argv[1:])
+    if name in ("mv", "cp", "install"):
+        paths.extend(argv[-1:])
+    if not paths:
+        return
+    default = os.path.expanduser("~/.config/gh/config.yml")
+    configs = {os.path.realpath(p) for p in (gh_config(), default)}
+    roots = {
+        "HOME": "~",
+        "XDG_CONFIG_HOME": "~/.config",
+        "GH_CONFIG_DIR": "~/.config/gh",
+    }
+    for path in paths:
+        path = re.sub(
+            r"^\$\{?(HOME|XDG_CONFIG_HOME|GH_CONFIG_DIR)\}?/",
+            lambda m: roots[m[1]] + "/",
+            path,
+        )
+        dest = os.path.realpath(os.path.join(cwd, os.path.expanduser(path)))
+        if dest in configs:
+            raise Block(
+                "writing gh config can change aliases",
+                "parse.unparsable",
+                step=STEP_ALIAS,
+            )
+
+
 def check_text(segments: list[list[str]], Block: type) -> None:  # noqa: N803
     """Refuse a merge in text a command runs: git's command settings, a shell
     alias, awk or sed code that runs commands, gh after a wrapper the guard
@@ -291,10 +335,17 @@ def check_text(segments: list[list[str]], Block: type) -> None:  # noqa: N803
     targets = set()
     for seg in segments:
         argv = Command(seg).argv
-        paths = [getattr(seg, "output", "")]
+        paths = list(getattr(seg, "outputs", ()))
         if argv and os.path.basename(argv[0]) == "tee":
             paths.extend(argv[1:])
-        if any(paths) and says_merge(written(seg)):
+        if any(paths) and (
+            says_merge(written(seg))
+            or (
+                argv
+                and os.path.basename(argv[0]).startswith("python")
+                and any(says_merge(w) for w in [*argv[1:], argv.fed])
+            )
+        ):
             targets.update(os.path.normpath(p) for p in paths if p)
     for seg in segments:
         cmd = Command(seg)
@@ -524,6 +575,11 @@ def name_shown(name: str, raw: str, variables: dict) -> bool:
     for a wildcard that cannot become a program the guard knows (./*.sh); and
     for $X where `raw` sets X once, to a plain word that is no such program.
     The last two only in a line that names no guarded program."""
+    if re.fullmatch(r"\$(?:\w+|\{\w+\})/bin/python", name):
+        from shellwords import DYN, MASK
+
+        if getattr(name, "raw", "").count(DYN + MASK["$"]) == 1:
+            return True
     if AT_PLACE.fullmatch(name):
         return not {"HOME", "PWD"} & set(variables) and not re.search(
             r"(?<!\$)(?<!\$\{)\b(HOME|PWD)\b", raw
@@ -646,9 +702,11 @@ def check(  # noqa: N803
         )
     elif names[:2] == ["alias", "set"]:
         expansion = " ".join(args[words[1][0] + 1 :])
-        if re.search(r"\$[({]|`", expansion):
+        if any(runtime(a) >= 0 for a in args[words[1][0] + 1 :]) or re.search(
+            r"\$[({]|`", expansion
+        ):
             raise Block(
-                "a gh alias with a substitution cannot be checked for a merge",
+                "a gh alias with a run-time value cannot be checked for a merge",
                 "parse.unparsable",
                 step=STEP_ALIAS,
             )

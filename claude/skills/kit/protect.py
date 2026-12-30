@@ -56,7 +56,7 @@ RULESET = {
 }
 WHAT = (
     "refuses force pushes to the default branch and its deletion, and wants "
-    "every change through a pull request (no approval needed); nobody may "
+    "every change through a pull request; nobody may "
     "bypass it"
 )
 TIMEOUT = 20
@@ -239,7 +239,10 @@ def plan() -> int:
             f"Already protected: ruleset {found!r} on {name} {WHAT}. Nothing to change."
         )
         return 0
-    print(f"Would create the ruleset {NAME!r} on {name}: it {WHAT}.")
+    print(
+        f"Would create the ruleset {NAME!r} on {name}: it {WHAT}. "
+        "The new rule requires no approvals."
+    )
     # The branch can still refuse force pushes and deletion: see state().
     print(
         f"No ruleset doing all of this on {name} ({shown(branch)}). "

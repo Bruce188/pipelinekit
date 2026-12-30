@@ -43,7 +43,8 @@ GLOBBED = re.compile(r"(?<!\$)[*?]|\[.*\]|(?<!\$)[@!+]" + MASK["("])
 WILD = re.compile(r"(?<!\$)[*?]|\[.*\]")
 EXPANDS = re.compile(r"[A-Za-z0-9_{@*#?$!-]")  # what may follow a $ that expands
 ANSI = re.compile(
-    r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|.)",
+    r"\\(x\{[0-9A-Fa-f]{1,2}\}|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}"
+    r"|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|.)",
     re.S,
 )
 ANSI_CHARS = {
@@ -120,7 +121,7 @@ class Seg(list):
     fed = ""
     sets: tuple[str, ...] = ()
     inputs: tuple[str, ...] = ()
-    output = ""
+    outputs: tuple[str, ...] = ()
 
 
 def runtime(word: str) -> int:
@@ -222,7 +223,7 @@ def ansi_c(body: str) -> str:
     def one(m: re.Match[str]) -> str:
         e = m.group(1)
         if e[0] in "xuU" and len(e) > 1:
-            return chr(min(int(e[1:], 16), 0x10FFFF))
+            return chr(min(int(e[1:].strip("{}"), 16), 0x10FFFF))
         if e[0] in "01234567":
             return chr(int(e, 8) & 0xFF)
         if e[0] == "c" and len(e) == 2:
@@ -538,7 +539,7 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
                 if seg.sets and not seg:
                     seg.append(":")  # {NAME}>file alone sets it as well
                 flow.end(seg, t)
-                if seg.inputs and not seg:
+                if (seg.inputs or seg.outputs) and not seg:
                     seg.append(":")
                 if seg:
                     pipe.append(seg)
@@ -558,8 +559,8 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
                 if redirect == "<<<":
                     seg.fed = fill(word_of(t), repl)
                     seg.inputs += (seg.fed,)
-                elif redirect in (">", ">>"):
-                    seg.output = t.translate(UNMASK)
+                elif redirect in (">", ">>", ">|", "&>", "&>>", ">&"):
+                    seg.outputs += (t.translate(UNMASK),)
                 elif redirect == "<" and t.startswith(DYN + MASK["<"]):
                     seg.fed = shown_by(t.translate(UNMASK)[2:-1])
                 redirect = ""
@@ -570,7 +571,7 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
     if seg.sets and not seg:
         seg.append(":")
     flow.end(seg, "")
-    if seg.inputs and not seg:
+    if (seg.inputs or seg.outputs) and not seg:
         seg.append(":")
     if seg:
         pipe.append(seg)
@@ -581,9 +582,25 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
 
 # ---------------------------------------------------------------- commands
 
-SHELLS = {"sh", "bash", "rbash", "zsh", "dash", "ksh", "fish"}
+SHELLS = {"ash", "sh", "bash", "rbash", "zsh", "dash", "ksh", "fish"}
 SU = {"su", "runuser"}
 WRAPPERS = {
+    "unshare",
+    "setpriv",
+    "setarch",
+    "prlimit",
+    "systemd-run",
+    "fakeroot",
+    "faketime",
+    "caffeinate",
+    "sem",
+    "ssh-agent",
+    "nsenter",
+    "linux64",
+    "dbus-run-session",
+    "xvfb-run",
+    "busybox",
+    "firejail",
     "sudo",
     "doas",
     "pkexec",
@@ -612,6 +629,20 @@ WRAPPERS = {
 # The options of each wrapper that take a value: the short letters, then the
 # long names. A long name may be cut to any prefix the program accepts.
 WRAPPER_ARGS = {
+    "uv": ("p", "python project directory with group extra package index"),
+    "setpriv": (
+        "",
+        "reuid regid ruid rgid euid egid groups bounding-set inh-caps ambient-caps",
+    ),
+    "nsenter": ("tSG", "target setuid setgid"),
+    "prlimit": ("p", "pid"),
+    "systemd-run": ("upEHM", "unit property setenv machine host working-directory"),
+    "fakeroot": ("ils", "load save"),
+    "caffeinate": ("tw", ""),
+    "sem": ("j", "id jobs semaphoretimeout"),
+    "ssh-agent": ("atP", ""),
+    "xvfb-run": ("efnps", "error-file auth-file server-num xauth-protocol server-args"),
+    "dbus-run-session": ("", "dbus-daemon config-file"),
     "sudo": (
         "aCcDghpRrTtUu",
         "close-from login-class chdir group host prompt chroot role type "
@@ -650,7 +681,14 @@ WRAPPER_ARGS = {
 }
 # The words a wrapper reads before the command: timeout's DURATION, flock's
 # lock file, chroot's NEWROOT, taskset's mask and chrt's priority.
-WRAPPER_POSITIONAL = {"timeout": 1, "flock": 1, "chroot": 1, "taskset": 1, "chrt": 1}
+WRAPPER_POSITIONAL = {
+    "faketime": 1,
+    "timeout": 1,
+    "flock": 1,
+    "chroot": 1,
+    "taskset": 1,
+    "chrt": 1,
+}
 ASSIGN = re.compile(r"[A-Za-z_]\w*(\[(?:[^\[\]]|\[[^]]*\])*\])?\+?=")
 KEYWORDS = {"{", "}", "!", "if", "then", "else", "elif", "do", "while", "until"}
 KEYWORDS |= {"fi", "done", "esac"}
@@ -714,6 +752,9 @@ class Command:
             elif ASSIGN.match(w):
                 self.prefix.append(w)
                 i += 1
+            elif os.path.basename(w) == "uv" and words[i + 1 : i + 2] == ["run"]:
+                self.wrappers.append("uv")
+                i = self.options(words, i + 2)
             elif os.path.basename(w) in WRAPPERS:
                 self.wrappers.append(os.path.basename(w))
                 i = self.options(words, i + 1)
@@ -730,6 +771,14 @@ class Command:
         short, names = WRAPPER_ARGS.get(name, ("", ""))
         long = names.split()
         skip = WRAPPER_POSITIONAL.get(name, 0)
+        if (
+            name == "setarch"
+            and i < len(words)
+            and re.fullmatch(
+                r"linux(32|64)|i\d86|x86_64|aarch64|arm\w*|ppc\w*", words[i]
+            )
+        ):
+            i += 1
         while i < len(words):
             w = words[i]
             if name == "flock" and not skip and w in ("-c", "--command"):
@@ -747,7 +796,11 @@ class Command:
                 self.prefix.append(w)
             elif name == "env" and w == "-":
                 self.cleared = True
-            elif not w.startswith("-") or w == "-":
+            elif (
+                not w.startswith("-")
+                or w == "-"
+                or (name == "faketime" and skip and w[1:2].isdigit())
+            ):
                 if not skip:
                     return self.command(name, words, i)
                 skip -= 1
@@ -790,7 +843,7 @@ class Command:
         """Index of the command the wrapper runs. watch, unless -x, joins the
         words and runs them with sh -c. xargs adds words, or puts them in
         place of the one -I names."""
-        if name == "watch" and not self.direct and i < len(words):
+        if name in ("watch", "sem") and not self.direct and i < len(words):
             words[i:] = ["sh", "-c", joined(words[i:])]
         elif name == "xargs" and self.repl:
             words[i:] = [fill(w, self.repl) for w in words[i:]]
@@ -954,6 +1007,9 @@ def expand(seg: list[str], cwd: str) -> list[str]:
         if not (isinstance(w, Glob) and WILD.search(w.raw)):
             out.append(w)
             continue
+        if "/" in w and any(w is a for a in Command(seg).argv[:1]):
+            out.append(w)
+            continue
         pat = "".join(
             glob.escape(ch.translate(UNMASK)) if PRIVATE.match(ch) else ch
             for ch in w.raw
@@ -1045,8 +1101,10 @@ def names_set(argv: list[str]) -> list[str]:
 # names of each, for pick(), as git takes any prefix of one.
 
 
-def skips_hooks(args: list[str]) -> bool:
+def skips_hooks(args: list[str], sub: str) -> bool:
     """Whether the options hold --no-verify, or a prefix of it git takes."""
+    if sub == "commit" and args[:1] in (["-m"], ["--message"]):
+        args = args[2:]
     for a in args:
         if a == "--":
             return False
@@ -1079,6 +1137,12 @@ def globbed_option(argv: list[str], sub: str, args: list[str]) -> bool:
     """Whether a wildcard stands in git's own options, in an option of the
     subcommand or in an argument of git push, where the files it matches now
     may not be those it matches when the command runs."""
+    if sub in RUNTIME_VALUES:
+        for a in args:
+            if a == "--":
+                break
+            if getattr(a, "pattern", a if isinstance(a, Glob) else "") == "*":
+                return True
     if sub == "push" and any(isinstance(a, (Glob, Match)) for a in args):
         return True
     return any(isinstance(a, Glob) for a in argv[1 : len(argv) - len(args)]) or any(
@@ -1235,73 +1299,6 @@ COMMIT_VALUE = set(
 )
 COMMIT_WITH_ARG = set("mFcCtU")
 
-# git config's subcommands (git 2.46 and later), and its long options in the
-# order a prefix of one is read as.
-CONFIG_MODES = [
-    "get",
-    "list",
-    "set",
-    "unset",
-    "edit",
-    "rename-section",
-    "remove-section",
-]
-CONFIG_LONG = [
-    "get",
-    "get-all",
-    "get-regexp",
-    "get-urlmatch",
-    "get-color",
-    "get-colorbool",
-    "list",
-    "unset",
-    "unset-all",
-    "add",
-    "replace-all",
-    "rename-section",
-    "remove-section",
-    "edit",
-    "global",
-    "system",
-    "local",
-    "worktree",
-    "file",
-    "blob",
-    "type",
-    "default",
-    "comment",
-    "value",
-    "url",
-    "fixed-value",
-    "bool",
-    "int",
-    "bool-or-int",
-    "bool-or-str",
-    "path",
-    "expiry-date",
-    "null",
-    "name-only",
-    "includes",
-    "no-includes",
-    "show-origin",
-    "show-scope",
-    "all",
-]
-CONFIG_READS = set(
-    [
-        "get",
-        "get-all",
-        "get-regexp",
-        "get-urlmatch",
-        "get-color",
-        "get-colorbool",
-        "list",
-    ]
-)
-CONFIG_WRITES = {"unset", "unset-all", "add", "replace-all", "remove-section"}
-CONFIG_VALUE = {"file", "blob", "type", "default", "comment", "value", "url"}
-CONFIG_SHORT = {"e": "edit", "l": "list", "z": "null", "f": "file"}
-
 # Long options of git push; "all" first, as a prefix such as --al reads it.
 PUSH_LONG = [
     "all",
@@ -1405,44 +1402,6 @@ RUNTIME_VALUES = {
 GIT_RULED = {"add", "bisect", "commit-tree", "config", "difftool", "fast-import"}
 GIT_RULED |= {"clone", "init", "init-db", "grep", "fetch", "ls-remote", "filter-branch"}
 GIT_RULED |= {"remote", "stage", "submodule", "update-index", *RUNTIME_VALUES}
-
-
-def runtime_arg(sub: str, args: list[str]) -> str | None:
-    """The first run-time argument outside a safe option value, if any."""
-    required, optional, checked, flags = RUNTIME_VALUES[sub]
-    required, optional, checked = required.split(), optional.split(), checked.split()
-    values = required + optional + checked
-    long = {n for n in values + flags.split() if len(n) > 1}
-    i = 0
-    while i < len(args):
-        a = args[i]
-        i += 1
-        at = runtime(a)
-        prefix = a if at < 0 else a[:at]
-        if a == "--":
-            return next((w for w in args[i:] if runtime(w) >= 0), None)
-        name = ""
-        attached = False
-        if prefix.startswith("--"):
-            key, eq, _ = prefix[2:].partition("=")
-            attached = bool(eq)
-            matches = [n for n in long if n.startswith(key)]
-            if key in long or len(matches) == 1:
-                name = key if key in long else matches[0]
-        elif prefix.startswith("-"):
-            for k, ch in enumerate(prefix[1:], 2):
-                if ch in values:
-                    name, attached = ch, k < len(a)
-                    break
-        if at >= 0:
-            if not attached or name not in required + optional:
-                return a
-        elif not attached and name in required + checked and i < len(args):
-            # A literal value may itself look like an option.
-            if name in checked and runtime(args[i]) >= 0:
-                return args[i]
-            i += 1
-    return None
 
 
 INTERP = re.compile(r"^(python3?(\.\d+)?|perl|ruby|node)$")

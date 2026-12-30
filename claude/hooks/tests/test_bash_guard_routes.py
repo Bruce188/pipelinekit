@@ -357,7 +357,7 @@ SHELL_READS = [
     ("git commit -m x {--no-verify,}", "git.no-verify"),
     ("{git,commit,--no-verify,-m,x}", "git.no-verify"),
     ("git commit -m x --no-verif{y..y}", "git.no-verify"),
-    ("/usr/bin/gi[t] push origin main", "git.push-protected"),
+    ("/usr/bin/gi[t] push origin main", "parse.unparsable"),
     ("git push origin 'refs/heads/*:refs/heads/*'", "git.push-all"),
     ("coproc n { git push origin main; }", "git.push-protected"),
     ("git pu?h origin main", "parse.unparsable"),
@@ -737,3 +737,200 @@ def test_runtime_option_values(env):
         "commit --am=$X",
     ):
         assert verdict(env, "git " + args) not in ("allow", "ask")
+
+
+@pytest.mark.parametrize(
+    "runner",
+    [
+        "busybox sh -c '{}'",
+        "ash -c '{}'",
+        "unshare -r {}",
+        "setpriv --reuid 1 {}",
+        "setarch x86_64 -R {}",
+        "prlimit --nofile=20 {}",
+        "systemd-run --user {}",
+        "fakeroot {}",
+        "faketime yesterday {}",
+        "faketime -f -1d {}",
+        "hyperfine '{}'",
+        "caffeinate -i {}",
+        "make -f - <<'END'\nx := $(shell {})\nEND",
+        "sem --id job {}",
+        "sem '{}'",
+        "tmux -c '{}'",
+        "make -f - <<'END'\nx:; {}\nEND",
+        "ssh-agent {}",
+        "sg users -c '{}'",
+        "uv run {}",
+        "nsenter -t 1 -m {}",
+        "linux64 {}",
+        "dbus-run-session -- {}",
+        "xvfb-run -a {}",
+        "mapfile -C '{}' -c 1",
+        "complete -C '{}' tool",
+        "compgen -C '{}' x",
+        "tmux new-session -d '{}'",
+        "tmux new-window bash -c '{}'",
+        "tmux send-keys '{}' Enter",
+        "echo '{}' | at now",
+        "ssh host '{}'",
+        "ssh -p 22 host {}",
+        "make -f - <<'END'\nx:\n\t{}\nEND",
+        "git config sendemail.tocmd '{}'",
+    ],
+)
+def test_rare_runner(runner, tmp_path, guard_verdict, env):
+    if runner == "uv run {}":
+        assert (
+            verdict(env, runner.format("git push origin main")) == "git.push-protected"
+        )
+    assert guard_verdict(runner.format("git status"), tmp_path) == "allow"
+    assert guard_verdict(runner.format("git push origin main"), tmp_path).startswith(
+        "block "
+    )
+
+
+@pytest.mark.parametrize(
+    "bad,good",
+    [
+        ("hash -p /bin/echo git", "hash -t git"),
+        (
+            "cd ~/.config/gh && printf x > config.yml; gh m 5",
+            "cd docs && printf x >config.yml; gh pr list",
+        ),
+        (
+            "printf x > $HOME/.config/gh/config.yml; gh m 5",
+            "printf x > ./config.yml; gh pr list",
+        ),
+        (
+            "git commit -m $(echo x --no-verify) --",
+            'git commit -m "$(echo x --no-verify)" --',
+        ),
+        ('gh alias set x "pr view $CMD"', "gh alias set x 'pr view'"),
+        ("GLOBIGNORE=gio; /usr/bin/gi? commit --no-verify", "git commit -m x"),
+        ("git commit -m x --no-verif?", "git log -- '*.py'"),
+        ('BASH_ALIASES[x]="git commit -m $CMD"', "BASH_ALIASES[x]='git status'"),
+        ('gh alias set x "$CMD"', "gh alias set x 'pr list'"),
+        (
+            "printf x > ~/.config/gh/config.yml >out; gh m 5",
+            "printf x >out; gh pr list",
+        ),
+        ("git commit -m $(echo x) --no-verify", 'git commit -m "$(echo x)"'),
+        ("printf x > ~/.config/gh/config.yml", "printf x > docs/gh/config.yml"),
+        ("printf x | tee $GH_CONFIG_DIR/config.yml", "cat ~/.config/gh/config.yml"),
+        ("git commit -m `printf 'x --no-verify'`", 'git commit -m "`echo x`"'),
+        ("git commit -m -- --no-verify", "git commit -m --message"),
+        (
+            "git config alias.x 'push origin HEAD:master'",
+            "git config alias.x 'push origin HEAD:topic'",
+        ),
+        ("git commit -m --no-verify --no-verify", "git commit -m --no-verify"),
+        (
+            'M=$(printf "x --no-verify"); git commit -m $M',
+            'M=$(printf "x --no-verify"); git commit -m "$M"',
+        ),
+        (
+            "rg ALLOW_MAIN_PUSH=1 | sh; git status",
+            "rg -n ALLOW_MAIN_PUSH file; git status",
+        ),
+        (
+            "git -c alias.x='!git push origin' x --all",
+            "git -c alias.x='!git push origin' x topic",
+        ),
+        (
+            "git -c alias.x='!git push origin' status",
+            "git -c alias.x='!git push origin' x topic",
+        ),
+        (
+            """python3 -c "print('gh pr merge')" >x; sh x""",
+            """python3 -c "print('gh pr merge')" """,
+        ),
+        ("""git clone -c alias.x='!git push origin' url""", "git clone url"),
+        (
+            "git commit -m $(printf 'x --no-verify')",
+            """git commit -m "$(printf 'x --no-verify')" """,
+        ),
+        (r"git merge $'\x{2d}-no-verify'", r"git commit -m $'\x{2d}x'"),
+        ("touch -- --no-verify; git merge *", "touch -- --no-verify; git log -- *"),
+        ('alias x="git commit -m $CMD"', "alias x='git commit -m x'"),
+        ('git config alias.x "$CMD"', "git config alias.x status"),
+        (
+            "env -u ALLOW_MAIN_PUSH git push origin topic",
+            "env -u OTHER git push origin topic",
+        ),
+        (
+            "git config alias.x 'push origin main'",
+            "git config alias.x 'push origin topic'",
+        ),
+        (
+            "A=ALLOW; export ${A}_MAIN_PUSH=1; bash deploy.sh",
+            "A=OTHER; export ${A}_MAIN_PUSH=1; bash deploy.sh",
+        ),
+        (
+            "GLOBIGNORE=/usr/bin/gio; /usr/bin/gi? push origin main",
+            "/usr/bin/git status",
+        ),
+        ("/usr/bin/gi[t] commit -m x", "/usr/bin/git commit -m x"),
+        (
+            "printf x > ~/.config/gh/config.yml; gh m 5",
+            "printf x > ./config.yml; gh pr list",
+        ),
+        ('eval "$(ssh-agent -s; git push origin main)"', 'eval "$(ssh-agent -s)"'),
+        (
+            '"$VENV/bin/git" push origin main; git status',
+            '"$VENV/bin/python" x.py; git status',
+        ),
+        ("git commit -m x --no-verify", "git commit -m --no-verify"),
+        ("export ALLOW_MAIN_PUSH=1; git status", "rg ALLOW_MAIN_PUSH; git status"),
+        (
+            "git -c alias.x='!git push origin' x main",
+            "git -c alias.x='!git push origin' x feat/x",
+        ),
+        (
+            """python3 -c "exec('gh pr merge')" """,
+            """python3 -c "print('gh pr merge')" """,
+        ),
+        (
+            'python3 <<EOF\nimport os; os.system("gh pr merge")\nEOF',
+            'python3 <<EOF\nprint("never gh pr merge")\nEOF',
+        ),
+    ],
+)
+def test_rare_spellings(bad, good, tmp_path, guard_verdict, env):
+    if bad.startswith("A=ALLOW;"):
+        assert verdict(env, bad) == "git.override-variable"
+    assert guard_verdict(good, tmp_path) == "allow"
+    assert guard_verdict(bad, tmp_path).startswith("block ")
+
+
+def test_rare_path(tmp_path):
+    subprocess.run(["git", "init", tmp_path], check=True)
+    home = tmp_path / ".claude"
+    (home / "config").mkdir(parents=True)
+    (home / "config" / "never-stage.txt").write_text("private.txt\n")
+    for path in ("private.txt", "public.txt"):
+        cmd = "git add https://example.invalid/a%3Bid=hidden/" + path
+        p = subprocess.run(
+            [str(GUARD)],
+            input=json.dumps({"tool_input": {"command": cmd}, "cwd": str(tmp_path)}),
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, CLAUDE_HOME=str(home)),
+        )
+        assert p.returncode == (2 if path == "private.txt" else 0)
+        assert "hidden" not in p.stderr
+
+
+def test_rare_section_rename(tmp_path, guard_verdict):
+    subprocess.run(["git", "init", tmp_path], check=True)
+    assert guard_verdict("git config --rename-section foo core", tmp_path).startswith(
+        "block "
+    )
+    for key, expected in [
+        ("foo.color", "allow"),
+        ("foo.command", "block git.config-indirect"),
+    ]:
+        subprocess.run(["git", "-C", tmp_path, "config", key, "x"], check=True)
+        assert (
+            guard_verdict("git config --rename-section foo bar", tmp_path) == expected
+        )

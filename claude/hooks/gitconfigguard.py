@@ -11,24 +11,90 @@ import os
 import re
 from collections.abc import Callable
 
-from shellrun import resolve_path, split_words, with_args
+from shellrun import CONFIG_COMMAND, resolve_path, split_words, with_args
 from shellwords import (
-    CONFIG_LONG,
-    CONFIG_MODES,
-    CONFIG_READS,
-    CONFIG_SHORT,
-    CONFIG_VALUE,
-    CONFIG_WRITES,
+    DYN,
+    MASK,
     PUSH_LONG,
     PUSH_VALUE,
+    RUNTIME_VALUES,
     UNCLOSED,
     Glob,
     ParseError,
+    joined,
     pick,
     pipelines,
+    rejoin,
     runtime,
     skips_hooks,
 )
+
+# git config's subcommands (git 2.46 and later), and its long options in the
+# order a prefix of one is read as.
+CONFIG_MODES = [
+    "get",
+    "list",
+    "set",
+    "unset",
+    "edit",
+    "rename-section",
+    "remove-section",
+]
+CONFIG_LONG = [
+    "get",
+    "get-all",
+    "get-regexp",
+    "get-urlmatch",
+    "get-color",
+    "get-colorbool",
+    "list",
+    "unset",
+    "unset-all",
+    "add",
+    "replace-all",
+    "rename-section",
+    "remove-section",
+    "edit",
+    "global",
+    "system",
+    "local",
+    "worktree",
+    "file",
+    "blob",
+    "type",
+    "default",
+    "comment",
+    "value",
+    "url",
+    "fixed-value",
+    "bool",
+    "int",
+    "bool-or-int",
+    "bool-or-str",
+    "path",
+    "expiry-date",
+    "null",
+    "name-only",
+    "includes",
+    "no-includes",
+    "show-origin",
+    "show-scope",
+    "all",
+]
+CONFIG_READS = set(
+    [
+        "get",
+        "get-all",
+        "get-regexp",
+        "get-urlmatch",
+        "get-color",
+        "get-colorbool",
+        "list",
+    ]
+)
+CONFIG_WRITES = {"unset", "unset-all", "add", "replace-all", "remove-section"}
+CONFIG_VALUE = {"file", "blob", "type", "default", "comment", "value", "url"}
+CONFIG_SHORT = {"e": "edit", "l": "list", "z": "null", "f": "file"}
 
 GIT_GLOBAL_WITH_ARG = {
     "-C",
@@ -64,7 +130,16 @@ def split_git(
         if key in GIT_GLOBAL_WITH_ARG and not eq:
             val = argv[i + 1] if i + 1 < len(argv) else ""
             i += 1
-        if key in ("-c", "--config-env"):
+        # A literal shell push prefix invoked immediately. check_alias
+        # walks the push with the caller's arguments, including refspecs.
+        if (
+            key == "-c"
+            and (m := re.fullmatch(r"alias\.([\w-]+)=!git push origin", val))
+            and runtime(val) < 0
+            and argv[i + 1 : i + 2] == [m[1]]
+        ):
+            defs[m[1].lower()] = "!git push origin"
+        elif key in ("-c", "--config-env"):
             check_setting(key, val, cwd, ctx, defs)
         elif key == "--git-dir":
             ctx["git_dir"] = resolve_path(val, ctx)
@@ -103,18 +178,25 @@ def in_repository(ctx: dict) -> list[str]:
     return ["--git-dir=" + ctx["git_dir"]] if ctx.get("git_dir") else []
 
 
-def push_config(cwd: str, ctx: dict, run_git: Callable) -> dict[str, str] | None:
+def push_config(
+    cwd: str, ctx: dict, run_git: Callable
+) -> tuple[dict[str, str], list[str]] | None:
     """The settings of PUSH_CONFIG that hold for a git push in `cwd`, with the
     ones of its own command line; None when the repository is unknown."""
     opts = in_repository(ctx)
     rc, out = 128, ""
     if not re.search(r"[$`]", os.path.join(cwd, ctx.get("git_dir") or "")):
         rc, out = run_git(cwd, *opts, "config", "-z", "--get-regexp", PUSH_CONFIG)
-    if rc > 1:
+    if rc < 0:
+        raise ParseError(
+            "cannot read git push settings", "check git config and try again."
+        )
+    if rc not in (0, 1):
         return None
-    found = dict(entry.partition("\n")[::2] for entry in out.split("\0") if entry)
+    entries = [entry.partition("\n")[::2] for entry in out.split("\0") if entry]
+    found = dict(entries)
     found.update(ctx.get("push_settings", ()))
-    return found
+    return found, [v for k, v in entries if k == "remote.origin.push"]
 
 
 def push_remote(branch: str, config: dict[str, str]) -> str:
@@ -278,20 +360,29 @@ def check_push_args(
     if remote is None and positional:
         remote = positional.pop(0)
     head = (*in_repository(ctx), "symbolic-ref", "--short", "-q", "HEAD")
-    branch = run_git(cwd, *head)[1].strip()
+    rc, head_name = run_git(cwd, *head)
+    if rc < 0:
+        raise ParseError(
+            "cannot read HEAD for git push", "check git status and try again."
+        )
+    branch = head_name.strip()
     config = push_config(cwd, ctx, run_git)
     if config is None and (remote is None or ctx.get("push_settings")):
         raise ParseError(
             "cannot tell where this git push goes: its repository is not known",
             "cd to a literal path first, or name both: git push origin <branch>.",
         )
-    config = config or {}
+    config, saved = config or ({}, [])
     step = ""
     if remote is None:
         remote = push_remote(branch, config)
         # `.` is this repository itself; what the push changes is checked below.
         remote = "origin" if remote == "." else remote
         step = "name the remote: git push origin <branch>."
+        if remote != "origin" and not any(
+            k.startswith("remote.origin.") for k in config
+        ):
+            step = "ask the user to configure origin before pushing."
     if remote != "origin":
         # A URL can carry a password: only the name of a remote is repeated.
         named = REMOTE_NAME.fullmatch(remote)
@@ -302,7 +393,18 @@ def check_push_args(
             "git.push-remote",
             step=step,
         )
-    refspecs = positional or ([branch] if branch else [])
+    if "remote.origin.mirror" in config:
+        check_push_risk(
+            "remote.origin.mirror", config["remote.origin.mirror"], protected, Block
+        )
+    if not positional:
+        for spec in saved:
+            check_push_risk("remote.origin.push", spec, protected, Block)
+        if not saved:
+            check_push_risk(
+                "push.default", config.get("push.default", ""), protected, Block
+            )
+    refspecs = positional or (saved + ([branch] if branch else []))
     for spec in refspecs:
         dst = spec.split(":", 1)[1] if ":" in spec else spec
         if ":" not in spec and not delete:
@@ -356,6 +458,11 @@ def read_setting(
     middle, last_dot, last = rest.rpartition(".")
     key = f"{first.lower()}{dot}{middle}{last_dot}{last.lower()}"
     by_name = how == "--config-env"
+    if key.startswith("alias.") and runtime(setting) >= 0:
+        raise ParseError(
+            "a git alias built at run time cannot be checked",
+            "write its command literally.",
+        )
     if key.startswith(("include.", "includeif.")) or (
         by_name and key.startswith("alias.")
     ):
@@ -391,6 +498,7 @@ def check_alias_def(
     deeper: Callable,
     check_setting: Callable,
     read_commit: Callable,
+    check_git: Callable,
     Block: type,
 ) -> None:
     """A git alias being set: refuse one that runs a shell command or that
@@ -407,10 +515,13 @@ def check_alias_def(
     if words is not None:
         with deeper(ctx):
             sub, args, _ = split_git(["git", *words], cwd, ctx, {}, check_setting)
-        if skips_hooks(args):
+        if skips_hooks(args, sub):
             raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
         if sub == "commit":
             read_commit(args)
+        if sub == "push" and args:
+            with deeper(ctx):
+                check_git(["git", *words], cwd, ctx)
     if re.search(r"(?i)core\.hookspath", value):
         raise Block(
             "a git alias that sets core.hooksPath bypasses the git hooks",
@@ -515,6 +626,194 @@ def is_global_file(path: str, cwd: str) -> bool:
     return os.path.realpath(path).casefold() in known
 
 
+def rebase_execs(args: list[str]) -> list[str]:
+    """The commands git rebase -x/--exec runs."""
+    out: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--":
+            break
+        if a.startswith("--"):
+            key, eq, val = a[2:].partition("=")
+            is_exec = len(key) > 1 and "exec".startswith(key)
+            if not eq and (is_exec or key in ("onto", "strategy", "strategy-option")):
+                val, i = (args[i] if i < len(args) else ""), i + 1
+            if is_exec:
+                out.append(val)
+        elif a.startswith("-") and len(a) > 1:
+            for k, ch in enumerate(a[1:], 2):
+                if ch == "S":  # -S[keyid]: the rest is its key id
+                    break
+                if ch in "sXCx":
+                    val = a[k:]
+                    if not val:
+                        val, i = (args[i] if i < len(args) else ""), i + 1
+                    if ch == "x":
+                        out.append(val)
+                    break
+    return out
+
+
+def difftool_commands(args: list[str]) -> list[str]:
+    """The commands git difftool -x/--extcmd runs. An option difftool does not
+    know is one of git diff, with the rest of its word."""
+    out: list[str] = []
+    i = 0
+    while i < len(args) and args[i] != "--":
+        a = args[i]
+        i += 1
+        key, eq, val = a.partition("=")
+        if a[:2] == "--":
+            kind = next((k for k in ("extcmd", "tool") if k.startswith(key[2:])), "")
+            takes = bool(kind) and not eq
+        else:
+            m = re.match(r"-[dgy]*([xt])", a)
+            kind = {"x": "extcmd", "t": "tool"}[m[1]] if m else ""
+            val = a[m.end() :] if m else ""
+            takes = bool(kind) and not val
+        if takes:
+            val, i = (args[i] if i < len(args) else ""), i + 1
+        if kind == "extcmd":
+            out.append(val)
+    return out
+
+
+def run_by_git(sub: str, args: list[str]) -> list[str]:
+    """The commands that git rebase --exec, git bisect run, git submodule
+    foreach and git difftool --extcmd run."""
+    if sub == "rebase":
+        return rebase_execs(args)
+    if sub == "difftool":
+        return difftool_commands(args)
+    if sub == "bisect":
+        args = [a for k, a in enumerate(args) if (k, a) != (1, "--")]
+        return [rejoin(args[1:])] if args[:1] == ["run"] else []
+    if sub != "submodule":
+        return option_commands(sub, args)
+    words = [k for k, a in enumerate(args) if a[:1] != "-"]
+    if not words or args[words[0]] != "foreach":
+        return []
+    args = args[words[0] + 1 :]
+    while args and args[0][:1] == "-":
+        args = args[1:]
+    # The first word is shell text; the others are its arguments.
+    return [joined([args[0], rejoin(args[1:])])] if args else []
+
+
+def option_commands(sub: str, args: list[str]) -> list[str]:
+    """Command-valued options. The grep pager takes only an attached value."""
+    if sub == "grep":
+        names, short = ["open-files-in-pager"], "O"
+    elif sub == "filter-branch":
+        names = [
+            k + "-filter"
+            for k in ["env", "tree", "index", "parent", "msg", "commit", "tag-name"]
+        ] + ["setup"]
+        short = ""
+    elif sub in ("clone", "fetch", "ls-remote", "pull"):
+        names, short = ["upload-pack"], "u"
+    elif sub == "push":
+        names, short = ["receive-pack", "exec"], ""
+    else:
+        return []
+    out = []
+    words = iter(args)
+    for word in words:
+        if word == "--":
+            break
+        if (sub == "push" and word in ("-o", "--push-option", "--repo")) or (
+            sub == "grep" and word in ("-e", "-f", "--file")
+        ):
+            next(words, None)
+            continue
+        if word.startswith("--"):
+            key, eq, value = word.partition("=")
+            if len(key) < 4 or not pick(key, names):
+                continue
+            if not eq and sub != "grep":
+                value = next(words, "")
+        elif short and (m := re.match(r"-[vqnils46]*" + short, word)):
+            value = word[m.end() :]
+            if not value and sub != "grep":
+                value = next(words, "")
+        else:
+            continue
+        if value:
+            out.append(value)
+    return out
+
+
+def runtime_arg(sub: str, args: list[str]) -> str | None:
+    """The first run-time argument outside a safe option value, if any."""
+    split = False
+    for a in args:
+        raw = getattr(a, "raw", "")
+        if (
+            DYN + "$" + MASK["("] in raw
+            or DYN + "`" in raw
+            or DYN + "$" + MASK["{"] + MASK[" "] in raw
+        ):
+            if sub == "pull" and a == "--jobs=$(nproc)":
+                continue
+            split = True
+    required, optional, checked, flags = RUNTIME_VALUES[sub]
+    required, optional, checked = required.split(), optional.split(), checked.split()
+    values = required + optional + checked
+    long = {n for n in values + flags.split() if len(n) > 1}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        at = runtime(a)
+        prefix = a if at < 0 else a[:at]
+        if a == "--":
+            if split:
+                break
+            return next((w for w in args[i:] if runtime(w) >= 0), None)
+        name = ""
+        attached = False
+        if prefix.startswith("--"):
+            key, eq, _ = prefix[2:].partition("=")
+            attached = bool(eq)
+            matches = [n for n in long if n.startswith(key)]
+            if key in long or len(matches) == 1:
+                name = key if key in long else matches[0]
+        elif prefix.startswith("-"):
+            for k, ch in enumerate(prefix[1:], 2):
+                if ch in values:
+                    name, attached = ch, k < len(a)
+                    break
+        if (
+            name in checked
+            and sub != "rebase"
+            and (
+                (attached and at >= 0)
+                or (not attached and i < len(args) and runtime(args[i]) >= 0)
+            )
+        ):
+            step = {
+                "repo": "replace --repo with a literal origin and branch.",
+                "pathspec-from-file": "omit --pathspec-from-file, list paths after --.",
+            }.get(name, f"omit --{name} or write its command literally.")
+            raise ParseError(f"cannot check --{name} at run time", step)
+        if at >= 0:
+            if not attached or name not in required + optional:
+                return a
+        elif not attached and name in required + checked and i < len(args):
+            # A literal value may itself look like an option.
+            if name in checked and runtime(args[i]) >= 0:
+                return args[i]
+            i += 1
+    if split:
+        raise ParseError(
+            "an unquoted substitution can add git options",
+            'quote the substitution, for example "$(command)".',
+        )
+    return None
+
+
 def config_args(args: list[str]) -> tuple[str, set[str], list[str], str]:
     """The mode, options, operands and --file of git config."""
     mode = args[0] if args and args[0] in CONFIG_MODES else ""
@@ -553,7 +852,12 @@ def config_args(args: list[str]) -> tuple[str, set[str], list[str], str]:
 
 
 def read_config(
-    args: list[str], protected: set[str], Block: type, cwd: str = "."
+    args: list[str],
+    protected: set[str],
+    Block: type,
+    cwd: str,
+    ctx: dict,
+    run_git: Callable,
 ) -> tuple[bool, tuple[str, str] | None]:
     """Whether a write is global or system-wide, and any key/value to check."""
     mode, opts, positional, path = config_args(args)
@@ -569,6 +873,55 @@ def read_config(
     if "rename-section" in opts and not all(
         p.lower().startswith("branch.") for p in positional
     ):
+        if (
+            len(positional) == 2
+            and not path
+            and opts <= {"local", "rename-section"}
+            and all(
+                re.fullmatch(r"[a-zA-Z][a-zA-Z0-9-]*", p)
+                and p.lower()
+                not in {
+                    "alias",
+                    "core",
+                    "include",
+                    "includeif",
+                    "pager",
+                    "credential",
+                    "sendemail",
+                    "remote",
+                    "branch",
+                    "push",
+                    "init",
+                    "url",
+                    "extensions",
+                    "safe",
+                }
+                for p in positional
+            )
+        ):
+            before, after = (p.lower() for p in positional)
+            rc, keys = run_git(
+                cwd,
+                *in_repository(ctx),
+                "config",
+                "--local",
+                "-z",
+                "--name-only",
+                "--get-regexp",
+                rf"^{before}\.",
+            )
+            if rc not in (0, 1):
+                raise ParseError(
+                    "cannot read the local section to rename",
+                    "check git config --local --list first.",
+                )
+            if all(
+                not CONFIG_COMMAND.fullmatch(f"{section}.{key.partition('.')[2]}")
+                for section in (before, after)
+                for key in keys.split("\0")
+                if key
+            ):
+                return False, None
         raise Block(
             "renaming this section can turn one setting into another",
             "git.config-indirect",
@@ -585,6 +938,11 @@ def read_config(
     unset = opts & {"unset", "unset-all"}
     key = positional[0].lower() if positional else ""
     if key.startswith("alias.") and len(positional) >= 2 and not unset:
+        if runtime(positional[1]) >= 0 or isinstance(positional[1], Glob):
+            raise ParseError(
+                "a git alias built at run time cannot be checked",
+                "write its command literally.",
+            )
         check_alias_options(positional[1], Block)
     value = positional[1] if len(positional) >= 2 and not unset else ""
     if len(positional) >= 2 and not unset:

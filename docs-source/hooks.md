@@ -23,7 +23,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 
 The hook adds its own time to every Bash command. Measured on a busy 20-core Linux machine, where starting Python alone took 0.04 seconds: about 0.1 seconds for a command that passes before it is parsed (`ls`), and 0.2 to 0.25 for one that is read in full (`ls | wc -l`, `git status`, `gh pr view 5`). Up to 0.07 of that goes into compiling the guard's files, as it keeps no compiled copy: such a copy would be a file that changes what the guard does and that no check looks at. A test holds the median under 2 seconds.
 
-A command name known only at run time, such as `$X`, is refused, unless the line itself shows what it is: `$HOME/bin/tool`, or a variable the line sets once to a plain word (`PY=.venv/bin/python; $PY x.py`), when the line names no program the rules are about.
+A command name known only at run time, such as `$X`, is refused, unless the line itself shows what it is: `$HOME/bin/tool`, or a variable the line sets once to a plain word (`PY=.venv/bin/python; $PY x.py`), when the line names no program the rules are about. A quoted path such as `"$VENV/bin/python"` also works beside `git status`. A wildcard that could name git is refused even when it matches a single file today.
 
 <details markdown="1">
 <summary>How deny and ask behave in bypassPermissions mode</summary>
@@ -53,12 +53,13 @@ For a checkout that several accounts share, take the write permission for everyo
 - the text of `bash -c`, `rbash -c`, `eval` and `trap`, and the code the line writes to a shell's stdin (a here-document, a here-string, `echo` or `printf` piped into it)
 - a shell alias (`alias` or `BASH_ALIASES[name]=`) and a git alias, including a chain where a trailing space or tab in a shell alias makes Bash expand the next word. The guard follows directory changes, `-C`, `--git-dir` and `GIT_DIR` to look up git aliases. When the repository is unknown, it accepts git commands, installed `git-<name>` programs and aliases it can resolve and check
 - Bash 5.3 command substitutions such as `${ cmd; }`, and the config variables a function or alias passes to git
+- commands passed to `mapfile -C`, `complete -C`, `compgen -C`, `ssh`, common tmux commands and runners such as `busybox sh`, `firejail` and `uv run`, plus code on the line supplied to `at` and recipes supplied to `make -f -`
 - what `xargs`, `find -exec`, `parallel`, `git bisect run`, `git submodule foreach`, `git rebase --exec` and `git difftool --extcmd` run
 - the pager in `git grep -O`, filters in `git filter-branch`, and the commands given to `--upload-pack`, `push --receive-pack` or `push --exec`
 - the commands git takes from its config (including `--config-env`) or from `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `EDITOR`, `VISUAL`, `GIT_PAGER`, `PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_SSH` and `GIT_ASKPASS`
 - a program of git's exec path, such as `/usr/lib/git-core/git-push`, as the git command it is
 
-A `git push` that names no remote goes where git's config says: `branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`, else the only remote there is, else `origin`. The guard looks that up, with what `-c` on the same command changes, and refuses every remote but `origin`. A branch that tracks a local branch (`.`) pushes within the repository, which is accepted. With `push.default` set to `upstream`, the branch a push reaches is the one the local branch tracks, and `main` and `master` stay refused.
+A `git push` that names no remote goes where git's config says: `branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`, else the only remote there is, else `origin`. The guard looks that up, with what `-c` on the same command changes, and refuses every remote but `origin`. A branch that tracks a local branch (`.`) pushes within the repository, which is accepted. With `push.default` set to `upstream`, the branch a push reaches is the one the local branch tracks, and `main` and `master` stay refused. For a plain push the guard also checks saved mirror settings, every configured push refspec and the matching mode of `push.default`. If it cannot read the configuration it refuses the plain push.
 
 A part of a command that decides what git does must be written out. A command name, a git subcommand, the name of a git setting, the text of a shell alias, a path to stage and an argument of a git command that runs hooks or pushes are refused when only the shell, `xargs`, `find -exec` or `parallel` fills them in at run time:
 
@@ -70,6 +71,8 @@ A part of a command that decides what git does must be written out. A command na
 | `git ls-files -o \| xargs git add` | `git add src/app.ts` |
 | `$GIT status` | `git status` |
 
+A command substitution without quotes can add options. Use `git commit -m "$(cat message)"`. The literal word after `git commit -m` counts as a message even when it reads `--no-verify`. A path supplied after `--` still has to pass the never-stage check.
+
 The value of an option such as `-m` may come from a variable, when it is one word: put it in quotes. That does not go for a value that names a command, a remote or a pathspec file. `"$@"` and `"${A[@]}"` can be more words, so the guard checks a list set on the same line and refuses any other.
 
 ### Merges and GitHub writes
@@ -80,7 +83,9 @@ A pull request merges only through `ship.py merge`, which runs the [merge checks
 - a `gh api` call to `pulls/<n>/merge`, also a GET, or a write to `merges`
 - the GraphQL mutations `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` and `mergeBranch`
 - a gh alias that merges or leaves its subcommand open (`pr`, `api $1`), whether the command sets it or gh's `config.yml` holds it
-- any of these in code a shell or interpreter gets from stdin, `<(...)`, `-c` or `-e`, in a command git runs, in a shell alias, in awk or sed code that runs commands, after a wrapper the guard does not know (`uv run gh ...`), or in a file the same command writes and then runs
+- any of these in code a shell or interpreter gets from stdin, `<(...)`, `-c` or `-e`, in a command git runs, in a shell alias, in awk or sed code that runs commands, after a wrapper, or in a file the same command writes and then runs
+
+A standalone Python `print` of a literal string in `-c` or a here-document can mention `gh pr merge`. Direct redirects and `tee` writes to gh’s `config.yml` are refused because they can install an alias.
 
 To see whether a pull request is merged:
 
@@ -108,10 +113,9 @@ A merge through a tool that is not Bash, such as one of a GitHub MCP server, is 
 - the content of a script file (`bash deploy.sh`, `npm run release`)
 - code for another interpreter (`python3 -c`, `node -e`), except a pull request merge in it
 - a value made at run time anywhere else, such as `git log "$B"`
-- the contents of an unquoted `$M` after `-m` when the command line does not set `M`. For a value assigned on the line, including by a `for` list or `read` with a here-string, the guard checks the words that splitting on `IFS` and wildcard expansion can add. Quote `"$M"` to pass one message
+- the contents of an unquoted `$M` after `-m` when the command line does not set `M`. For a value assigned on the line, including by `printf -v`, a `for` list or `read` with a here-string, the guard checks the words that splitting on `IFS` and wildcard expansion can add. Quote `"$M"` to pass one message
 - what an earlier command on the same line changes in the repository: `gh pr checkout 5 && git push` is checked with the branch and the config from before the line
-- text that another program runs: `busybox sh -c`, `ssh HOST CMD`, `npx -c`, `tmux`, `at`, `make`
-- the callbacks of `mapfile -C` and `complete -C`
+- text that an unrecognized runner such as `npx -c` runs, or recipes in a makefile on disk
 
 ### The never-stage list
 
@@ -170,9 +174,9 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `git.config-hookspath` | `bash-guard` | block | Changing `core.hooksPath`, also through a `GIT_CONFIG_*` variable, a git alias or by removing the `core` section |
 | `git.config-global` | `bash-guard` | block | A write with `git config --global` or `--system`, or with `--file` to the global or system config or to a file known only at run time |
 | `git.config-environment` | `bash-guard` | block | `HOME`, `XDG_CONFIG_HOME` or a `GIT_CONFIG_*` variable set or changed in a command that runs git, or git run under `env -i`, `exec -c`, `sudo` or `su`: git would read another config |
-| `git.config-indirect` | `bash-guard` | block | What git would run cannot be seen: an alias that runs a shell command (`!`) or is read from a variable, writing one that hides `core.hooksPath` in a `-c` or `--config-env` option or has an `--exec-path`, an `include` setting, `git config --edit` or `--rename-section`, `git clone` or `git init` with `--template`, aliases nested too deeply |
-| `git.override-variable` | `bash-guard` | block | Setting a human-only override of the git hooks (`ALLOW_MAIN_PUSH`, `ALLOW_PR_MERGE_PUSH` or `PIPELINEKIT_ALLOW_SECRET`), also through a builtin, arithmetic or `${NAME:=...}`, naming one anywhere in a command that runs git (the message of a commit may), or setting a variable by a computed name on a line that runs git or contains an override name or prefix such as `ALLOW_MAIN_` |
-| `git.remote-change` | `bash-guard` | block | `git remote add` or `git remote set-url`, or a `git config` write to `remote.<name>.url` or `pushurl`, or to `url.<x>.insteadOf` or `pushInsteadOf` |
+| `git.config-indirect` | `bash-guard` | block | What git would run cannot be seen: a shell alias in git config (except a literal `!git push origin` invoked immediately with `-c`) or one read from a variable, writing one that hides `core.hooksPath` in a `-c` or `--config-env` option or has an `--exec-path`, an `include` setting, `git config --edit` or a section rename that may change a command or protected setting, `git clone` or `git init` with `--template`, aliases nested too deeply |
+| `git.override-variable` | `bash-guard` | block | Setting a human-only override of the git hooks (`ALLOW_MAIN_PUSH`, `ALLOW_PR_MERGE_PUSH` or `PIPELINEKIT_ALLOW_SECRET`), also through a builtin, arithmetic or `${NAME:=...}`, unsetting one with `env -u`, mentioning one in a command that runs git (a commit message or a literal name searched with grep or rg may), or setting a variable by a computed name on a line that runs git or contains an override name or prefix such as `ALLOW_MAIN_` |
+| `git.remote-change` | `bash-guard` | block | `git remote add`, `set-url`, `rename`, `remove` or `rm`, or a `git config` write to `remote.<name>.url` or `pushurl`, or to `url.<x>.insteadOf` or `pushInsteadOf` |
 | `git.push-remote` | `bash-guard` | block | A push to a remote other than `origin`, or one that a `-c` or `--config-env` setting (`remote.origin.pushurl`, `url.<x>.insteadOf`, `remote.pushDefault`, ...) sends elsewhere, or one without a remote that git's config sends elsewhere; a `git config` write to `remote.pushDefault` or `branch.<name>.pushRemote`, or to `branch.<name>.remote` with anything but `origin` or `.`; `git send-pack` and `git http-push`, which skip the `pre-push` hook |
 | `git.push-protected` | `bash-guard` | block | A direct push to `main` or `master`, one that deletes it (`:main`, `--delete main`), or one that reaches it because `push.default` is `upstream` and the branch tracks it |
 | `git.push-all` | `bash-guard` | block | `git push --all`, `--mirror` or `--branches`, or a refspec with a wildcard or a bare `:`; a `git config` write that makes a plain push do the same or reach `main` (`push.default matching`, `remote.<name>.mirror` that is not false, `remote.<name>.push` with a wildcard, a `+`, a bare `:` or a target `main` or `master`); one named feature branch is accepted |

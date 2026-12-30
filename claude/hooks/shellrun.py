@@ -1,9 +1,7 @@
 """Finds the command text that a command runs, for bash-guard.py: the text of
 `bash -c`, `eval`, `trap`, `su -c`, `script -c`, `find -exec` and `parallel`,
-code fed to a shell's stdin, what an alias stands for, and what git runs itself
-for `git rebase --exec`, `git bisect run`, `git submodule foreach`, `git
-difftool --extcmd` and the variables in GIT_RUNS. It also reads the arguments
-of `git add` and `git update-index`, and writes text and paths for messages.
+code fed to a shell's stdin, aliases and the variables in GIT_RUNS. It also reads
+the arguments of `git add` and `git update-index` and formats paths for messages.
 
 Text in which a runner puts arguments at run time comes back as a Filled, so
 that the words it makes count as run-time arguments. shellwords.py, in the
@@ -44,6 +42,7 @@ from shellwords import (  # noqa: E402
     names_set,
     pick,
     pipelines,
+    printed,
     reads_stdin_code,
     rejoin,
     runtime,
@@ -383,7 +382,91 @@ def command_text(argv: list[str], fed: str) -> str | None:
     name = name_of(argv)
     args = argv[2:] if argv[1:2] == ["--"] else argv[1:]
     if name == "eval":
+        if args == ["$(ssh-agent -s)"]:
+            return None
         return joined(args)
+    if name in ("mapfile", "readarray", "complete", "compgen", "hash"):
+        flag = "p" if name == "hash" else "C"
+        takes = SETTERS.get(name, NAME_OPTION.get(name, "AGWPSFCXo"))
+        words = iter(args)
+        code = []
+        for option in words:
+            if option == "--":
+                break
+            if not option.startswith("-"):
+                continue
+            for i, ch in enumerate(option[1:], 2):
+                if ch == flag:
+                    value = option[i:] or next(words, "")
+                    if name == "hash":
+                        raise ParseError(
+                            "hash -p changes which program runs",
+                            "run the program by its full path.",
+                        )
+                    code.append(value)
+                    break
+                if ch in takes:
+                    if i == len(option):
+                        next(words, None)
+                    break
+        return joined(code, "\n") or None
+    if name == "at":
+        return fed or None
+    if name in ("make", "gmake") and any(
+        w in ("-f-", "--file=-", "--makefile=-")
+        or (w in ("-f", "--file", "--makefile") and args[i + 1 : i + 2] == ["-"])
+        for i, w in enumerate(args)
+    ):
+        recipes = re.findall(r"\$\(shell\s+([^()]*)\)", fed)
+        for line in fed.splitlines():
+            if line.startswith("\t"):
+                recipes.append(line.lstrip("\t @+-"))
+            elif re.match(r"[^#:=]+:.*?;", line):
+                recipes.append(line.partition(";")[2].lstrip(" @+-"))
+        return joined(recipes, "\n") or None
+    if name == "sg":
+        return joined(args[2:] if args[1:2] == ["-c"] else args[1:]) or None
+    if name == "ssh":
+        words = iter(args)
+        for option in words:
+            if not option.startswith("-"):
+                return joined(list(words)) or None
+            if re.fullmatch(
+                r"-[46AaCfGgKkMNnqsTtVvXxYy]*[BbcDEeFIiJLlmOoPpQRSWw]", option
+            ):
+                next(words, None)
+        return None
+    if name == "tmux" and args[:1] == ["-c"]:
+        return joined(args[1:]) or None
+    if name in ("hyperfine", "tmux"):
+        # Each benchmark runs separately. tmux accepts both a shell
+        # command and separate words, including keys sent to a pane.
+        code = []
+        words = iter(args)
+        for w in words:
+            if name == "tmux" and w in ("-t", "-s", "-c", "-n", "-L", "-S", "-x", "-y"):
+                next(words, None)
+            elif name == "tmux" and w in (
+                "new",
+                "new-session",
+                "neww",
+                "new-window",
+                "splitw",
+                "split-window",
+                "send",
+                "send-keys",
+                "run",
+                "run-shell",
+            ):
+                continue
+            elif not w.startswith("-"):
+                if name == "tmux":
+                    rest = list(words)
+                    if rest and not {"send", "send-keys"} & set(args):
+                        return rejoin([w, *rest])
+                    return joined([w, *rest])
+                code.append(w)
+        return joined(code, "\n") or None
     if name == "trap":
         return trap_command(args)
     if name in ("source", "."):
@@ -417,87 +500,11 @@ def runs(argv: list[str], names: set[str], cwd: str, depth: int = 0) -> bool:
     )
 
 
-def rebase_execs(args: list[str]) -> list[str]:
-    """The commands git rebase -x/--exec runs."""
-    out: list[str] = []
-    i = 0
-    while i < len(args):
-        a = args[i]
-        i += 1
-        if a == "--":
-            break
-        if a.startswith("--"):
-            key, eq, val = a[2:].partition("=")
-            is_exec = len(key) > 1 and "exec".startswith(key)
-            if not eq and (is_exec or key in ("onto", "strategy", "strategy-option")):
-                val, i = (args[i] if i < len(args) else ""), i + 1
-            if is_exec:
-                out.append(val)
-        elif a.startswith("-") and len(a) > 1:
-            for k, ch in enumerate(a[1:], 2):
-                if ch == "S":  # -S[keyid]: the rest is its key id
-                    break
-                if ch in "sXCx":
-                    val = a[k:]
-                    if not val:
-                        val, i = (args[i] if i < len(args) else ""), i + 1
-                    if ch == "x":
-                        out.append(val)
-                    break
-    return out
-
-
-def difftool_commands(args: list[str]) -> list[str]:
-    """The commands git difftool -x/--extcmd runs. An option difftool does not
-    know is one of git diff, with the rest of its word."""
-    out: list[str] = []
-    i = 0
-    while i < len(args) and args[i] != "--":
-        a = args[i]
-        i += 1
-        key, eq, val = a.partition("=")
-        if a[:2] == "--":
-            kind = next((k for k in ("extcmd", "tool") if k.startswith(key[2:])), "")
-            takes = bool(kind) and not eq
-        else:
-            m = re.match(r"-[dgy]*([xt])", a)
-            kind = {"x": "extcmd", "t": "tool"}[m[1]] if m else ""
-            val = a[m.end() :] if m else ""
-            takes = bool(kind) and not val
-        if takes:
-            val, i = (args[i] if i < len(args) else ""), i + 1
-        if kind == "extcmd":
-            out.append(val)
-    return out
-
-
 # The environment variables whose value git runs as a command.
 GIT_RUNS = re.compile(
     r"(GIT_|GIT_SEQUENCE_)?EDITOR|VISUAL|(GIT_)?PAGER|GIT_EXTERNAL_DIFF"
     r"|GIT_SSH(_COMMAND)?|(GIT|SSH)_ASKPASS|GIT_PROXY_COMMAND"
 )
-
-
-def run_by_git(sub: str, args: list[str]) -> list[str]:
-    """The commands that git rebase --exec, git bisect run, git submodule
-    foreach and git difftool --extcmd run."""
-    if sub == "rebase":
-        return rebase_execs(args)
-    if sub == "difftool":
-        return difftool_commands(args)
-    if sub == "bisect":
-        args = [a for k, a in enumerate(args) if (k, a) != (1, "--")]
-        return [rejoin(args[1:])] if args[:1] == ["run"] else []
-    if sub != "submodule":
-        return option_commands(sub, args)
-    words = [k for k, a in enumerate(args) if a[:1] != "-"]
-    if not words or args[words[0]] != "foreach":
-        return []
-    args = args[words[0] + 1 :]
-    while args and args[0][:1] == "-":
-        args = args[1:]
-    # The first word is shell text; the others are its arguments.
-    return [joined([args[0], rejoin(args[1:])])] if args else []
 
 
 SHELL_ARGS = "<arguments>"
@@ -535,6 +542,10 @@ def aliases_set(assigned: list[str], old: dict[str, str]) -> list[tuple[str, str
     out = []
     for w in assigned:
         if var_name(w) == "BASH_ALIASES":
+            if runtime(w) >= 0:
+                raise ParseError(
+                    "cannot check a run-time alias", "write the alias literally."
+                )
             end = ASSIGN.match(w).end()
             name = w[:end].partition("[")[2].rpartition("]")[0].strip("'\"")
             before = old.get(name, "") if w[end - 2] == "+" else ""
@@ -853,7 +864,7 @@ def names_changed(words: list[str], cmd: Command, ctx: dict) -> list[str]:
 # Git settings whose values are commands, including per-driver helpers.
 CONFIG_COMMAND = re.compile(
     r"pager\..+|.+\.(?:editor|pager|askpass|.*command|gitproxy|fsmonitor|helper|"
-    r"external|textconv|driver|cmd|program|difffilter|recentobjectshook|"
+    r"external|textconv|driver|cmd|tocmd|cccmd|program|difffilter|recentobjectshook|"
     r"uploadpack|receivepack|packobjectshook|update|process|clean|smudge)|"
     r"(?:browser|difftool|mergetool|man)\..+\.path"
 )
@@ -1124,7 +1135,12 @@ def config_call(argv: list[str], ctx: dict, cwd: str) -> bool:
 def dynamic_setter(names: list[str], gitrun: bool, ctx: dict) -> bool:
     """A computed target can assemble an override even without a git call."""
     return any(re.search(r"[$`{]", n) for n in names) and (
-        gitrun or "ALLOW_" in ctx["raw"] or "PIPELINEKIT_" in ctx["raw"]
+        gitrun
+        or "ALLOW_" in ctx["raw"]
+        or "PIPELINEKIT_" in ctx["raw"]
+        or any(
+            resolve_path(n, ctx).startswith(("ALLOW_", "PIPELINEKIT_")) for n in names
+        )
     )
 
 
@@ -1169,6 +1185,10 @@ def directories(argv: list[str], cwd: str, stack: list, ctx: dict) -> str:
         dest = values.get("OLDPWD", os.environ.get("OLDPWD", "$OLDPWD"))
     else:
         path = resolve_path(args[0], ctx) if args else os.path.expanduser("~")
+        if args and runtime(args[0]) == 0 and "HOME" not in values:
+            path = re.sub(
+                r"^\$(?:HOME|\{HOME\})(?=/|$)", lambda _: os.path.expanduser("~"), path
+            )
         path = os.path.expanduser(path)
         dest = os.path.join(cwd, path)
         if path.split("/")[0] not in ("", ".", ".."):
@@ -1210,6 +1230,10 @@ def shell_values(cmd: Command, assigned: list[str], cwd: str, ctx: dict) -> None
         arrays["@"] = argv[2:]
     if name == "for" and argv[2:3] == ["in"]:
         ctx.setdefault("loops", {})[argv[1]] = argv[3:]
+    if name == "printf" and len(argv) > 1 and argv[1].startswith("-v"):
+        args = argv[3:] if argv[1] == "-v" else argv[2:]
+        for key in names_set(argv):
+            values[key] = printed(args)
     if name == "read" and argv.fed:
         names = names_set(argv) or ["REPLY"]
         line = argv.fed.partition("\n")[0]
@@ -1312,6 +1336,17 @@ def fields_for_call(args: list[str], ctx: dict, cwd: str, sub: str) -> list[str]
                 if not -len(items) <= n < len(items):
                     continue
                 words = [items[n]]
+            elif (
+                sub in RUNTIME_VALUES
+                and key in values
+                and runtime(values[key]) >= 0
+                and re.search(r"\$\(|\x60", values[key])
+                and not (values[key] == "$(mktemp)" and out[-1:] == ["-F"])
+            ):
+                raise ParseError(
+                    "an unquoted variable can add git options",
+                    "quote the variable to pass one value.",
+                )
             elif key in values and (
                 any(c in values[key] for c in ifs + "*?[")
                 or (sub == "push" and "/" in values[key])
@@ -1335,47 +1370,4 @@ def fields_for_call(args: list[str], ctx: dict, cwd: str, sub: str) -> list[str]
         else:
             fields[-1] += raw[start:]
             out.extend(expand([word_of(f) for f in fields if f], cwd))
-    return out
-
-
-def option_commands(sub: str, args: list[str]) -> list[str]:
-    """Command-valued options. The grep pager takes only an attached value."""
-    if sub == "grep":
-        names, short = ["open-files-in-pager"], "O"
-    elif sub == "filter-branch":
-        names = [
-            k + "-filter"
-            for k in ["env", "tree", "index", "parent", "msg", "commit", "tag-name"]
-        ] + ["setup"]
-        short = ""
-    elif sub in ("clone", "fetch", "ls-remote", "pull"):
-        names, short = ["upload-pack"], "u"
-    elif sub == "push":
-        names, short = ["receive-pack", "exec"], ""
-    else:
-        return []
-    out = []
-    words = iter(args)
-    for word in words:
-        if word == "--":
-            break
-        if (sub == "push" and word in ("-o", "--push-option", "--repo")) or (
-            sub == "grep" and word in ("-e", "-f", "--file")
-        ):
-            next(words, None)
-            continue
-        if word.startswith("--"):
-            key, eq, value = word.partition("=")
-            if len(key) < 4 or not pick(key, names):
-                continue
-            if not eq and sub != "grep":
-                value = next(words, "")
-        elif short and (m := re.match(r"-[vqnils46]*" + short, word)):
-            value = word[m.end() :]
-            if not value and sub != "grep":
-                value = next(words, "")
-        else:
-            continue
-        if value:
-            out.append(value)
     return out

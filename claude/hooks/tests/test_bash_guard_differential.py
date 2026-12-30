@@ -681,4 +681,4 @@ def test_runtime_next_step(tmp_path, monkeypatch):
         with pytest.raises(guard["Block"]) as exc:
             guard["guard"](f"git {option}=$X", str(tmp_path), {"git"})
         assert exc.value.rule == "parse.unparsable"
-        assert exc.value.step == "write the argument out literally."
+        assert option.split()[1] in exc.value.step

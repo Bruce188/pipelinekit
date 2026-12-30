@@ -683,7 +683,7 @@ footer {
 </table>
 <p><code>bash-guard.py</code> has a single entry without an <code>if</code> pattern. Claude Code matches a pattern such as <code>Bash(git *)</code> only against the commands it can read itself, so it misses one inside <code>bash -c</code>, <code>sh -c</code>, <code>eval</code> or <code>find -exec</code>, or a program named by its path. The hook reads the whole command and runs every group of rules on it, so a command gets one answer and at most one line in the event log. A command that names nothing the rules are about, such as <code>ls</code>, passes before it is parsed. An installation from before this change had 13 entries, all with an <code>if</code>; the next run of the installer replaces them with this one.</p>
 <p>The hook adds its own time to every Bash command. Measured on a busy 20-core Linux machine, where starting Python alone took 0.04 seconds: about 0.1 seconds for a command that passes before it is parsed (<code>ls</code>), and 0.2 to 0.25 for one that is read in full (<code>ls | wc -l</code>, <code>git status</code>, <code>gh pr view 5</code>). Up to 0.07 of that goes into compiling the guard's files, as it keeps no compiled copy: such a copy would be a file that changes what the guard does and that no check looks at. A test holds the median under 2 seconds.</p>
-<p>A command name known only at run time, such as <code>$X</code>, is refused, unless the line itself shows what it is: <code>$HOME/bin/tool</code>, or a variable the line sets once to a plain word (<code>PY=.venv/bin/python; $PY x.py</code>), when the line names no program the rules are about.</p>
+<p>A command name known only at run time, such as <code>$X</code>, is refused, unless the line itself shows what it is: <code>$HOME/bin/tool</code>, or a variable the line sets once to a plain word (<code>PY=.venv/bin/python; $PY x.py</code>), when the line names no program the rules are about. A quoted path such as <code>"$VENV/bin/python"</code> also works beside <code>git status</code>. A wildcard that could name git is refused even when it matches a single file today.</p>
 <details>
 <summary>How deny and ask behave in bypassPermissions mode</summary>
 <ul>
@@ -708,12 +708,13 @@ footer {
 <li>the text of <code>bash -c</code>, <code>rbash -c</code>, <code>eval</code> and <code>trap</code>, and the code the line writes to a shell's stdin (a here-document, a here-string, <code>echo</code> or <code>printf</code> piped into it)</li>
 <li>a shell alias (<code>alias</code> or <code>BASH_ALIASES[name]=</code>) and a git alias, including a chain where a trailing space or tab in a shell alias makes Bash expand the next word. The guard follows directory changes, <code>-C</code>, <code>--git-dir</code> and <code>GIT_DIR</code> to look up git aliases. When the repository is unknown, it accepts git commands, installed <code>git-&lt;name&gt;</code> programs and aliases it can resolve and check</li>
 <li>Bash 5.3 command substitutions such as <code>${ cmd; }</code>, and the config variables a function or alias passes to git</li>
+<li>commands passed to <code>mapfile -C</code>, <code>complete -C</code>, <code>compgen -C</code>, <code>ssh</code>, common tmux commands and runners such as <code>busybox sh</code>, <code>firejail</code> and <code>uv run</code>, plus code on the line supplied to <code>at</code> and recipes supplied to <code>make -f -</code></li>
 <li>what <code>xargs</code>, <code>find -exec</code>, <code>parallel</code>, <code>git bisect run</code>, <code>git submodule foreach</code>, <code>git rebase --exec</code> and <code>git difftool --extcmd</code> run</li>
 <li>the pager in <code>git grep -O</code>, filters in <code>git filter-branch</code>, and the commands given to <code>--upload-pack</code>, <code>push --receive-pack</code> or <code>push --exec</code></li>
 <li>the commands git takes from its config (including <code>--config-env</code>) or from <code>GIT_EDITOR</code>, <code>GIT_SEQUENCE_EDITOR</code>, <code>EDITOR</code>, <code>VISUAL</code>, <code>GIT_PAGER</code>, <code>PAGER</code>, <code>GIT_EXTERNAL_DIFF</code>, <code>GIT_SSH_COMMAND</code>, <code>GIT_SSH</code> and <code>GIT_ASKPASS</code></li>
 <li>a program of git's exec path, such as <code>/usr/lib/git-core/git-push</code>, as the git command it is</li>
 </ul>
-<p>A <code>git push</code> that names no remote goes where git's config says: <code>branch.&lt;name&gt;.pushRemote</code>, <code>remote.pushDefault</code>, <code>branch.&lt;name&gt;.remote</code>, else the only remote there is, else <code>origin</code>. The guard looks that up, with what <code>-c</code> on the same command changes, and refuses every remote but <code>origin</code>. A branch that tracks a local branch (<code>.</code>) pushes within the repository, which is accepted. With <code>push.default</code> set to <code>upstream</code>, the branch a push reaches is the one the local branch tracks, and <code>main</code> and <code>master</code> stay refused.</p>
+<p>A <code>git push</code> that names no remote goes where git's config says: <code>branch.&lt;name&gt;.pushRemote</code>, <code>remote.pushDefault</code>, <code>branch.&lt;name&gt;.remote</code>, else the only remote there is, else <code>origin</code>. The guard looks that up, with what <code>-c</code> on the same command changes, and refuses every remote but <code>origin</code>. A branch that tracks a local branch (<code>.</code>) pushes within the repository, which is accepted. With <code>push.default</code> set to <code>upstream</code>, the branch a push reaches is the one the local branch tracks, and <code>main</code> and <code>master</code> stay refused. For a plain push the guard also checks saved mirror settings, every configured push refspec and the matching mode of <code>push.default</code>. If it cannot read the configuration it refuses the plain push.</p>
 <p>A part of a command that decides what git does must be written out. A command name, a git subcommand, the name of a git setting, the text of a shell alias, a path to stage and an argument of a git command that runs hooks or pushes are refused when only the shell, <code>xargs</code>, <code>find -exec</code> or <code>parallel</code> fills them in at run time:</p>
 <table>
 <thead>
@@ -745,6 +746,7 @@ footer {
 </tr>
 </tbody>
 </table>
+<p>A command substitution without quotes can add options. Use <code>git commit -m "$(cat message)"</code>. The literal word after <code>git commit -m</code> counts as a message even when it reads <code>--no-verify</code>. A path supplied after <code>--</code> still has to pass the never-stage check.</p>
 <p>The value of an option such as <code>-m</code> may come from a variable, when it is one word: put it in quotes. That does not go for a value that names a command, a remote or a pathspec file. <code>"$@"</code> and <code>"${A[@]}"</code> can be more words, so the guard checks a list set on the same line and refuses any other.</p>
 <h3 id="merges-and-github-writes">Merges and GitHub writes</h3>
 <p>A pull request merges only through <code>ship.py merge</code>, which runs the <a href="shipping.html">merge checks</a> first. The guard refuses every other way typed into the Bash tool (<code>gh.pr-merge</code>, and <code>fetch.pr-merge</code> for curl and wget):</p>
@@ -753,8 +755,9 @@ footer {
 <li>a <code>gh api</code> call to <code>pulls/&lt;n&gt;/merge</code>, also a GET, or a write to <code>merges</code></li>
 <li>the GraphQL mutations <code>mergePullRequest</code>, <code>enablePullRequestAutoMerge</code>, <code>enqueuePullRequest</code> and <code>mergeBranch</code></li>
 <li>a gh alias that merges or leaves its subcommand open (<code>pr</code>, <code>api $1</code>), whether the command sets it or gh's <code>config.yml</code> holds it</li>
-<li>any of these in code a shell or interpreter gets from stdin, <code>&lt;(...)</code>, <code>-c</code> or <code>-e</code>, in a command git runs, in a shell alias, in awk or sed code that runs commands, after a wrapper the guard does not know (<code>uv run gh ...</code>), or in a file the same command writes and then runs</li>
+<li>any of these in code a shell or interpreter gets from stdin, <code>&lt;(...)</code>, <code>-c</code> or <code>-e</code>, in a command git runs, in a shell alias, in awk or sed code that runs commands, after a wrapper, or in a file the same command writes and then runs</li>
 </ul>
+<p>A standalone Python <code>print</code> of a literal string in <code>-c</code> or a here-document can mention <code>gh pr merge</code>. Direct redirects and <code>tee</code> writes to gh’s <code>config.yml</code> are refused because they can install an alias.</p>
 <p>To see whether a pull request is merged:</p>
 <div class="codehilite"><pre><span></span><code>gh<span class="w"> </span>api<span class="w"> </span>repos/OWNER/REPO/pulls/NUMBER<span class="w"> </span>--jq<span class="w"> </span>.merged
 </code></pre></div>
@@ -776,10 +779,9 @@ footer {
 <li>the content of a script file (<code>bash deploy.sh</code>, <code>npm run release</code>)</li>
 <li>code for another interpreter (<code>python3 -c</code>, <code>node -e</code>), except a pull request merge in it</li>
 <li>a value made at run time anywhere else, such as <code>git log "$B"</code></li>
-<li>the contents of an unquoted <code>$M</code> after <code>-m</code> when the command line does not set <code>M</code>. For a value assigned on the line, including by a <code>for</code> list or <code>read</code> with a here-string, the guard checks the words that splitting on <code>IFS</code> and wildcard expansion can add. Quote <code>"$M"</code> to pass one message</li>
+<li>the contents of an unquoted <code>$M</code> after <code>-m</code> when the command line does not set <code>M</code>. For a value assigned on the line, including by <code>printf -v</code>, a <code>for</code> list or <code>read</code> with a here-string, the guard checks the words that splitting on <code>IFS</code> and wildcard expansion can add. Quote <code>"$M"</code> to pass one message</li>
 <li>what an earlier command on the same line changes in the repository: <code>gh pr checkout 5 &amp;&amp; git push</code> is checked with the branch and the config from before the line</li>
-<li>text that another program runs: <code>busybox sh -c</code>, <code>ssh HOST CMD</code>, <code>npx -c</code>, <code>tmux</code>, <code>at</code>, <code>make</code></li>
-<li>the callbacks of <code>mapfile -C</code> and <code>complete -C</code></li>
+<li>text that an unrecognized runner such as <code>npx -c</code> runs, or recipes in a makefile on disk</li>
 </ul>
 <h3 id="the-never-stage-list">The never-stage list</h3>
 <p><code>config/never-stage.txt</code> is the single list of paths that must not be committed. It is gitignore-style, with <code>!</code> negation, and covers env files, credentials, keys, and the local <code>docs/</code> workflow notes. A pattern ending in <code>/</code> matches a directory, including a nested repository staged as a gitlink. Two layers hold it:</p>
@@ -882,19 +884,19 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.config-indirect</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>What git would run cannot be seen: an alias that runs a shell command (<code>!</code>) or is read from a variable, writing one that hides <code>core.hooksPath</code> in a <code>-c</code> or <code>--config-env</code> option or has an <code>--exec-path</code>, an <code>include</code> setting, <code>git config --edit</code> or <code>--rename-section</code>, <code>git clone</code> or <code>git init</code> with <code>--template</code>, aliases nested too deeply</td>
+<td>What git would run cannot be seen: a shell alias in git config (except a literal <code>!git push origin</code> invoked immediately with <code>-c</code>) or one read from a variable, writing one that hides <code>core.hooksPath</code> in a <code>-c</code> or <code>--config-env</code> option or has an <code>--exec-path</code>, an <code>include</code> setting, <code>git config --edit</code> or a section rename that may change a command or protected setting, <code>git clone</code> or <code>git init</code> with <code>--template</code>, aliases nested too deeply</td>
 </tr>
 <tr>
 <td><code>git.override-variable</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>Setting a human-only override of the git hooks (<code>ALLOW_MAIN_PUSH</code>, <code>ALLOW_PR_MERGE_PUSH</code> or <code>PIPELINEKIT_ALLOW_SECRET</code>), also through a builtin, arithmetic or <code>${NAME:=...}</code>, naming one anywhere in a command that runs git (the message of a commit may), or setting a variable by a computed name on a line that runs git or contains an override name or prefix such as <code>ALLOW_MAIN_</code></td>
+<td>Setting a human-only override of the git hooks (<code>ALLOW_MAIN_PUSH</code>, <code>ALLOW_PR_MERGE_PUSH</code> or <code>PIPELINEKIT_ALLOW_SECRET</code>), also through a builtin, arithmetic or <code>${NAME:=...}</code>, unsetting one with <code>env -u</code>, mentioning one in a command that runs git (a commit message or a literal name searched with grep or rg may), or setting a variable by a computed name on a line that runs git or contains an override name or prefix such as <code>ALLOW_MAIN_</code></td>
 </tr>
 <tr>
 <td><code>git.remote-change</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>git remote add</code> or <code>git remote set-url</code>, or a <code>git config</code> write to <code>remote.&lt;name&gt;.url</code> or <code>pushurl</code>, or to <code>url.&lt;x&gt;.insteadOf</code> or <code>pushInsteadOf</code></td>
+<td><code>git remote add</code>, <code>set-url</code>, <code>rename</code>, <code>remove</code> or <code>rm</code>, or a <code>git config</code> write to <code>remote.&lt;name&gt;.url</code> or <code>pushurl</code>, or to <code>url.&lt;x&gt;.insteadOf</code> or <code>pushInsteadOf</code></td>
 </tr>
 <tr>
 <td><code>git.push-remote</code></td>

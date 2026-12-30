@@ -547,3 +547,14 @@ def test_unreadable_second_ruleset_is_not_reported_as_open(gh):
     gh.set(table(rules=rules, rulesets=[ruleset(current_user_can_bypass="always")]))
     with pytest.raises(protect.Refused, match="HTTP 404"):
         protect.state()
+
+
+@pytest.mark.parametrize("step", [("plan",), ("apply", "o/r")])
+def test_rare_stricter_approval_rule(gh, step):
+    r = ruleset()
+    r["rules"][-1]["parameters"]["required_approving_review_count"] = 2
+    gh.set(table(rulesets=[r]))
+    rc, out = run(*step)
+    assert rc == 0 and "Already protected" in out
+    assert "no approval needed" not in out
+    assert not gh.writes()

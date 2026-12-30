@@ -90,6 +90,8 @@ try:
         check_value,
         read_config,
         read_setting,
+        run_by_git,
+        runtime_arg,
         split_git,
     )
     from shellrun import (
@@ -110,7 +112,6 @@ try:
         keyword_mode,
         names_changed,
         repository_settings,
-        run_by_git,
         runs,
         shell_values,
         shown,
@@ -143,7 +144,6 @@ try:
         pipelines,
         reads_stdin_code,
         runtime,
-        runtime_arg,
         skips_hooks,
         strip_wrappers,
         var_name,
@@ -227,6 +227,7 @@ NEXT_STEP = {
 # The step of each ParseError that shellrun.py raises for something other than
 # the quoting. Its texts are here because that file is close to its size limit.
 PARSE_STEP = {
+    "the command nests too deeply to be checked": "split it into separate commands.",
     "a git argument list known only at run time cannot be checked": "write the "
     'arguments out, or pass one quoted value such as "$1" to an option such as -m.',
     "a clone setting known only at run time cannot be checked": "write the "
@@ -412,7 +413,7 @@ def run_git(cwd: str, *args: str) -> tuple[int, str]:
         )
         return p.returncode, p.stdout
     except (OSError, subprocess.TimeoutExpired):
-        return 1, ""
+        return -1, ""
 
 
 def ignores_case(cwd: str) -> bool:
@@ -430,7 +431,9 @@ def deeper(ctx: dict, alias: bool = True) -> Iterator[None]:
                 "git.config-indirect",
             )
         raise Block(
-            "the command nests shells too deeply to be checked", "parse.unparsable"
+            "the command nests shells too deeply to be checked",
+            "parse.unparsable",
+            step="run the inner command directly.",
         )
     ctx["depth"] += 1
     try:
@@ -461,7 +464,11 @@ def check_setting(
 def check_config_value(key: str, value: str, cwd: str, ctx: dict) -> None:
     """Check a value that git runs: an alias, or a command such as core.editor."""
     if key.startswith("alias."):
-        check_alias_def(value, cwd, ctx, deeper, check_setting, read_commit, Block)
+        # A forced push asks on use. A protected push is refused even here.
+        with contextlib.suppress(Ask):
+            check_alias_def(
+                value, cwd, ctx, deeper, check_setting, read_commit, check_git, Block
+            )
     elif CONFIG_COMMAND.fullmatch(key):
         check_value(value, cwd, ctx, deeper, walk)
 
@@ -486,7 +493,7 @@ def check_git(
 def check_args(
     argv: list[str], sub: str, args: list[str], gcwd: str, ctx: dict, defs: dict
 ) -> None:
-    if skips_hooks(args):
+    if skips_hooks(args, sub):
         raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
     if runtime(sub) >= 0 or "$" in sub or "`" in sub or isinstance(sub, Glob):
         raise Block(
@@ -531,8 +538,10 @@ def check_subcommand(
                     step="run it without --template (and without init.templateDir).",
                 )
             check_setting("-c", setting, gcwd, ctx, defs)
-    elif sub == "remote" and args and args[0] in ("add", "set-url"):
-        raise Block(f"git remote {args[0]} is not allowed", "git.remote-change")
+    elif sub == "remote":
+        action = next((a for a in args if not a.startswith("-")), "")
+        if action in ("add", "set-url", "rename", "rm", "remove"):
+            raise Block(f"git remote {action} is not allowed", "git.remote-change")
     elif sub == "push":
         check_push(args, gcwd, ctx, run_git, PROTECTED_BRANCHES, Block, Ask)
     elif sub in ("send-pack", "http-push"):
@@ -581,6 +590,8 @@ def check_paths(paths: list[str], ctx: dict, how: str, cwd: str) -> None:
     for p in paths:
         hit = never_stage(p, ctx["patterns"], ctx.get("ignorecase", folds[cwd]))
         if hit:
+            if re.search(r"[a-zA-Z][\w+.-]*:/", p):
+                p = "<URL>"
             raise Block(
                 f"{how} '{p}' matches never-stage pattern '{hit}' "
                 f"({NEVER_STAGE}); it must not be committed",
@@ -741,7 +752,9 @@ def check_update_index(args: list[str], cwd: str, ctx: dict) -> None:
 
 
 def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
-    global_write, setting = read_config(args, PROTECTED_BRANCHES, Block, cwd)
+    global_write, setting = read_config(
+        args, PROTECTED_BRANCHES, Block, cwd, ctx, run_git
+    )
     if global_write:
         raise Block(
             "writes to the global or system git config are not allowed",
@@ -962,10 +975,14 @@ def check_shell_env(
     for alias, text in aliases:
         check_shell_alias(alias, text, cwd, ctx)
     isgit = not argv or runs(argv, {"git"}, cwd)
-    hit = next((n for n in named + setters if OVERRIDE_NAME.fullmatch(n)), "")
+    hit = next(
+        (n for n in named + setters + cmd.unset if OVERRIDE_NAME.fullmatch(n)), ""
+    )
     step = ""
     if gitrun and (not hit or not isgit):
         texts = written(words, argv if isgit else None)
+        if name in ("grep", "rg", "egrep", "fgrep"):
+            texts = [w for w in texts if not OVERRIDE_NAME.fullmatch(w)]
         found = (m.group() for w in texts if (m := OVERRIDE_NAME.search(w)))
         hit, step = hit or next(found, ""), OWN_STEP
     if hit:
@@ -1051,7 +1068,7 @@ def walk(
         "<(" in raw or MERGE_TEXT.search(re.sub(r"['\"\\]", "", raw))
     )
     if text_check:
-        from mergeguard import check_text
+        from mergeguard import check_config_write, check_text
 
         check_text([seg for pipe in pipes for seg in pipe], Block)
     for pipe in pipes:
@@ -1078,6 +1095,8 @@ def walk(
             words = expand(seg, run_cwd)
             cmd = Command(words)
             argv = cmd.argv
+            if text_check:
+                check_config_write(seg, argv, run_cwd, Block)
             if argv and isinstance(argv[0], Glob) and name_checked(ctx, argv):
                 raise Block(
                     "a command name with *, ? or [ cannot be checked",
@@ -1088,6 +1107,11 @@ def walk(
             if "git" in groups:
                 keyword = check_shell_env(words, cmd, run_cwd, ctx, gitrun, keyword)
                 for word in argv[1:] if name == "alias" else []:
+                    if runtime(word) >= 0:
+                        raise ParseError(
+                            "cannot check a run-time alias",
+                            "write the alias literally.",
+                        )
                     alias, eq, text = word.partition("=")
                     if eq and alias[:1] != "-":
                         check_shell_alias(alias, text, run_cwd, ctx)
