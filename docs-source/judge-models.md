@@ -32,6 +32,12 @@ The rows are read from the top; the first that fits gives the model. The first t
 
 A round counted before the loop recorded T3 cases keeps the strongest judge on Fable: the loop cannot tell whether that round showed a T3 case, so it does not guess.
 
+## Which Opus
+
+The kit's agents ask for `opus`, and left to itself each Claude Code version picks its own Opus for that name. The installer therefore sets `ANTHROPIC_DEFAULT_OPUS_MODEL` in the `env` block of `~/.claude/settings.json`, so `opus` means `claude-opus-5-6` whatever the Claude Code version: for the kit's agents, for `--model opus` and for `/model opus`. A project can override the variable in its own settings. `/kit` checks only the user setting in `~/.claude/settings.json`.
+
+The installer reads the Opus version from `claude/config/settings.template.json` and records it in the install manifest. If it replaces a different version, it prints both. `/kit` warns when the user setting is missing or differs from the version in the manifest. Updating the checkout alone leaves that comparison unchanged. If you reach Claude through a provider or gateway with its own model ids, an install replaces your id too: it prints the replaced value, so set it again after the install, and `/kit` then warns that it differs. An agent or a session that names a full model id is not affected.
+
 ## Where you see it
 
 - `loop.py brief` prints a `Model:` line under each judge's `Start:` line, for example `Model: opus (re-checks the fixes of round 2; no T3 case in it)`. Start each judge on the agent and model its `Start:` line names; the strongest judge on Opus starts as `kit-judge`.

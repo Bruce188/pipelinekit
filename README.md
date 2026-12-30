@@ -208,8 +208,9 @@ You can safely run the installer again to update. It:
 4. backs up `settings.json` to `settings.json.bak-<timestamp>`, then merges in
    `claude/config/settings.template.json`: the kit's hook wiring replaces its
    old entries, hook entries whose script no longer exists are removed, the
-   deny/ask rules are added after yours, and
-   commit/PR attribution is turned off. Other settings stay as they are;
+   deny/ask rules are added after yours, commit/PR attribution is turned off,
+   and `env` gets the Opus version the kit's agents run on. Your other
+   `env` entries and other settings stay as they are.
 5. asks whether to set the global `core.hooksPath` to `~/.claude/git-hooks`
    (never changes an existing value);
 6. installs serena 2 (or upgrades a serena 1.x) and registers it in

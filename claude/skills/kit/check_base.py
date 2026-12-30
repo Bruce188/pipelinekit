@@ -408,6 +408,9 @@ def manifest_problem(m: dict) -> str:
     for kind in ("deny", "ask"):
         if not texts(settings.get(kind, [])):
             return f"settings.{kind} is not a list of rules"
+    env = settings.get("env", {})
+    if not isinstance(env, dict) or not texts(list(env.values())):
+        return "settings.env is not a table of names and values"
     hooks = settings.get("hooks", [])
     if not isinstance(hooks, list):
         return "settings.hooks is not a list"
@@ -518,6 +521,7 @@ def kit_settings(repo: str, home: str) -> dict:
             k: [x for r in perms.get(k, []) for x in home_rules(r, home)]
             for k in ("deny", "ask")
         },
+        "env": tmpl.get("env", {}),
     }
 
 

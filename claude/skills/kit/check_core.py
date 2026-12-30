@@ -480,6 +480,31 @@ def drift_settings(c: Check, kit: dict) -> None:
             )
         elif rules:
             c.add("drift", "pass", f"settings.json: {len(rules)} kit {kind} rules")
+    drift_env(c, as_dict(kit.get("env")))
+
+
+def drift_env(c: Check, kit: dict) -> None:
+    """The env entries the kit sets, such as the Opus version its agents run on."""
+    env = as_dict(c.settings.get("env"))
+    same = 0
+    for name, want in kit.items():
+        if name != "ANTHROPIC_DEFAULT_OPUS_MODEL":
+            continue  # A damaged manifest must not expose unrelated user settings.
+        if env.get(name) == want:
+            same += 1
+            continue
+        has = plain(env.get(name), PLAIN_NAME)
+        now = f"is {has}" if has else "has another value"
+        c.add(
+            "drift",
+            "warn",
+            f"settings.json: env {plain(name, PLAIN_NAME) or 'entry'} "
+            f"{now if name in env else 'is not set'}, "
+            f"the kit sets {plain(want, PLAIN_NAME) or 'another value'}",
+            fix=REPAIR_FIX,
+        )
+    if same:
+        c.add("drift", "pass", f"settings.json: {plural(same, 'kit env setting')}")
 
 
 def check_drift(c: Check) -> None:
