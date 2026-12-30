@@ -479,7 +479,7 @@ def problem_identity(role, item):
     named = frozenset(
         spot
         for spot in named
-        if not (spot[0] == "step" and spot[1].startswith("plan.md "))
+        if not (spot[0] == "document step" and spot[1].startswith("plan.md "))
     )
     return role, item.get("pr"), words, named
 
