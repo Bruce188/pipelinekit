@@ -5,6 +5,7 @@ hooks on that commit once the session read them. Stdlib only.
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import shutil
 import stat
@@ -144,22 +145,20 @@ def active_settings(
             continue
         if any(under(path.rstrip("/"), d) for d in (".githooks", ".astra")):
             continue
-        # Conversion to CRLF can change the stat size even when Git sees
-        # no content change. Only double-check files we just restored.
-        if (
-            path in pin.get("restored", ())
-            and not git(
-                wt,
-                "diff",
-                "--quiet",
-                *PATCH_FLAGS,
-                "HEAD",
-                "--",
-                ":(literal)" + path,
-                pin=pin,
-            ).returncode
-        ):
-            continue
+        # A CRLF checkout can differ in size from the real index even
+        # after a successful restore. Compare the observed bytes with HEAD
+        # through the same pinned checkout conversion before clearing it.
+        mode = pin.get("restored", {}).get(path)
+        if mode in ("100644", "100755") and isinstance(now[0], int):
+            checkout = git(
+                wt, "cat-file", "--filters", "HEAD:" + path, pin=pin, text=False
+            )
+            if (
+                checkout.returncode == 0
+                and now[1] == hashlib.sha256(checkout.stdout).hexdigest()
+                and bool(now[0] & 0o111) == (mode == "100755")
+            ):
+                continue
         if path.endswith("/") or (path in before and path not in runners):
             # A nested repository, or your own file.
             active = steering(path) or is_behind(path, links)

@@ -309,9 +309,13 @@ def secure(
     # A retry names only what it had to disarm: the rest was said before.
     named = sorted({*(acted if m.get("retry") else changed), *also})
     if links:
-        targets = [f"{os.path.relpath(p, wt)} -> {t}" for p, t in links.items()]
+        targets = [
+            os.path.relpath(p, wt)
+            + (" (hard link removed)" if t is None else f" -> {t}")
+            for p, t in links.items()
+        ]
         note = "astra: disarmed hook links: " + show_paths(targets)
-        if len(links) > 5:
+        if show_paths(targets) != ", ".join(targets):
             name = f"hook-links-{time.time_ns()}.txt"
             try:
                 data = "".join(display(t) + "\n" for t in targets)

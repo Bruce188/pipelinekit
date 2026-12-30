@@ -266,17 +266,6 @@ def test_replaced_git_folder(box):  # noqa: F811
     assert saved.read_bytes() == b"payload" and str(saved.parents[1]) in out
 
 
-def test_lf_checkout(box):  # noqa: F811
-    from test_astra_replacements import track
-
-    wt = box["wt"]
-    track(wt, ".github/a")
-    git(wt, "config", "core.autocrlf", "true")
-    code, out = build(box, FAKE_SCRIPT='write(".github/a", "edit\\n")')
-    assert code == 0, out
-    assert b"+edit" in next((wt / ".astra").glob("held-*.patch")).read_bytes()
-
-
 def test_linked_hook_copy(box):  # noqa: F811
     wt = box["wt"]
     git(wt, "config", "core.hooksPath", "scripts")

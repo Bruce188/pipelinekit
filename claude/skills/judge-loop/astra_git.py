@@ -268,6 +268,9 @@ def snapshot(roots: list[str]) -> dict:
     def link(path: str, root: str) -> None:
         text, real = os.readlink(path), os.path.realpath(path)
         inside = under(real, real_wt)  # Codex can write nowhere else
+        if any(under(real, t) for t in scratch):
+            seen[path] = ("link", text, real, "unreadable")
+            return
         try:
             st = os.stat(path)
         except OSError as e:
@@ -441,6 +444,17 @@ def disarm(
             step(path, lambda path=path: os.unlink(path))
             if links is not None and path not in why:
                 links[path] = new[1]
+
+    def disable(path: str, state: tuple) -> None:
+        if path not in before and os.lstat(path).st_nlink > 1:
+            # A hard link: the mode is also that of a file of yours.
+            preserve(path, roots)
+            if links is not None:
+                links[path] = None
+        else:
+            mode = stat.S_IMODE(state[3] if state[0] == "link" else state[0])
+            os.chmod(path, mode & ~0o111)
+
     after, now = differ()
     for path in now:
         state = after.get(path)
@@ -448,12 +462,7 @@ def disarm(
             continue
         if any(under(path, q) for q in laid):
             continue
-        if path not in before and os.lstat(path).st_nlink > 1:
-            # A hard link: the mode is also that of a file of yours.
-            step(path, lambda path=path: preserve(path, roots))
-        else:
-            mode = stat.S_IMODE(state[3] if state[0] == "link" else state[0])
-            step(path, lambda path=path, mode=mode: os.chmod(path, mode & ~0o111))
+        step(path, lambda path=path, state=state: disable(path, state))
     return changed, acted, why
 
 
@@ -1152,7 +1161,7 @@ def hold_back(
         restore = ("restore", "--source=HEAD", "--worktree", *SPEC)
         if git(wt, *restore, pin=pin, input=literal(tracked)).returncode:
             return f"{failed} (git restore failed)", None
-        pin["restored"] = set(tracked)
+        pin["restored"] = {p: head[p] for p in tracked}
     shown = show_paths(blobs)
     kept, stuck = [], []
     for p in files:

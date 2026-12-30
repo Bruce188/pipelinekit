@@ -237,6 +237,7 @@ def test_a_file_your_own_hook_reads_in_is_named_as_active(box, folder):
     wt, body = box["wt"], f"touch {box['tmp'] / 'ran'}\n"
     (wt / folder).mkdir(parents=True)
     (wt / folder / "h").write_text("true\n")
+    (wt / folder / "h").chmod(0o644)
     (wt / folder / "pre-commit").write_text('#!/bin/sh\n. "${0%/*}/h"\n')
     (wt / folder / "pre-commit").chmod(0o755)
     commit_ignore(wt, f"{folder}/\n")
@@ -308,6 +309,7 @@ def test_settings_git_was_told_to_overlook_are_checked(box, flag):
     wt, path = box["wt"], ".claude/settings.json"
     (wt / ".claude").mkdir()
     (wt / path).write_text("{}")
+    (wt / path).chmod(0o644)
     git(wt, "add", "-A")
     git(wt, "commit", "-qm", "chore: settings")
     git(wt, "update-index", flag, path)
@@ -423,6 +425,7 @@ def test_your_settings_that_codex_replaced_are_named_as_active(box):
     settings = box["wt"] / ".claude/settings.json"
     settings.parent.mkdir()
     settings.write_text("{}")
+    settings.chmod(0o644)
     script = DONE + 'write(".claude/settings.json", "{\\"hooks\\": 1}")\n'
     code, out = build(box, mode="none", FAKE_SCRIPT=script)
     assert code == 5 and "still active" in out and ".claude/settings.json" in out, out
