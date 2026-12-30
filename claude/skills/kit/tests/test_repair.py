@@ -32,7 +32,7 @@ def test_without_installer_options_the_repair_command_names_the_choices(kit, tmp
     ), p.stdout
 
 
-@pytest.mark.parametrize("name", ["shellwords.py", "shellrun.py"])
+@pytest.mark.parametrize("name", ["shellwords.py", "shellrun.py", "gitconfigguard.py"])
 def test_missing_hook_helper_points_to_repair(kit, name):
     (kit["home"] / "hooks" / name).unlink()
     rc, out = check(kit, "--quick")

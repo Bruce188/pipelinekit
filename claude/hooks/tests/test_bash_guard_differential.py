@@ -6,6 +6,7 @@ import re
 import runpy
 import shlex
 import shutil
+import signal
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -77,21 +78,13 @@ def wrap(context, line):
     return context.replace("@", line)
 
 
-def examples():
-    yield from RUNTIME_CALLS
-    yield from SPLIT_CALLS
-    yield from LIST_CALLS
-    yield 'A=(a origin main); git push -o "${A[@]}"'
-    yield from [f"{p}'git push origin main'" for p in RUNNERS]
-    yield from ALIAS_CALLS
-    yield from CONFIG_CALLS
-    yield from override_examples()
-    for command in COMMANDS:
-        for context in CONTEXTS:
-            yield wrap(context, command)
+def pairs():
     for i, (outer, inner) in enumerate(itertools.product(CONTEXTS, repeat=2)):
         yield wrap(outer, wrap(inner, COMMANDS[i % len(COMMANDS)]))
-    # Try every boundary, including the interiors of operators and quotes.
+
+
+def cuts():
+    """Try every boundary, including the interiors of operators and quotes."""
     for line in [
         *COMMANDS,
         'g"i"t push origin main',
@@ -102,6 +95,84 @@ def examples():
             yield line[:i] + "\\\n" + line[i:]
             if not i or line[i - 1] in " \t\n;&|()<>":
                 yield line[:i] + "# ) ' \\\n" + line[i:]
+
+
+def examples(every):
+    """The lines to run: with `every`, all pairs and cuts, else a fixed sample."""
+    yield from RUNTIME_CALLS
+    yield from SPLIT_CALLS
+    yield from LIST_CALLS
+    yield 'A=(a origin main); git push -o "${A[@]}"'
+    yield from RUNNER_CALLS
+    yield from ALIAS_CALLS
+    yield from CONFIG_CALLS
+    yield from override_examples()
+    for command in COMMANDS:
+        for context in CONTEXTS:
+            yield wrap(context, command)
+    # Odd steps take both commands in turn, and each context inside and outside.
+    yield from itertools.islice(pairs(), 0, None, 1 if every else 23)
+    yield from itertools.islice(cuts(), 0, None, 1 if every else 23)
+
+
+# What a context may hold that needs this version of Bash or a newer one.
+VERSIONED = {"${ @; }": [5, 3], "coproc ": [4, 0], ";&": [4, 0]}
+
+
+def not_run(executed):
+    """The contexts no command ran in, and the lists without an executed line,
+    given the lines that ran with every tool they name."""
+    ran = set(executed)
+    version = subprocess.check_output(["bash", "-c", "echo ${BASH_VERSINFO[@]:0:2}"])
+    have = [int(n) for n in version.split()]
+    missing = [
+        context
+        for context in CONTEXTS
+        if not ran & {wrap(context, c) for c in COMMANDS}
+        and all(have >= need for part, need in VERSIONED.items() if part in context)
+    ]
+    lists = {
+        "RUNTIME_CALLS": RUNTIME_CALLS,
+        "SPLIT_CALLS": SPLIT_CALLS,
+        "LIST_CALLS": LIST_CALLS,
+        "RUNNERS": RUNNER_CALLS,
+    }
+    return missing + [name for name, lines in lists.items() if not ran & set(lines)]
+
+
+# A tool that is missing leaves $LOG.missing: Bash still runs a $(...) in the
+# arguments of a cat it does not find.
+PRELUDE = (
+    "exec 9>&1 >/dev/null\n"
+    'command_not_found_handle() { : >"$LOG.missing"; return 127; }\n'
+)
+
+
+def run_line(line, cwd, env, limits=(5, 30)):
+    """Run `line` in Bash, once more with a longer limit when it does not end."""
+    for limit in limits:
+        # Capture a separate descriptor so process substitutions finish before
+        # reading the log, even when the parent shell has already exited.
+        with subprocess.Popen(
+            ["bash", "-c", PRELUDE + line],
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        ) as shell:
+            try:
+                shell.communicate(timeout=limit)
+                return
+            except subprocess.TimeoutExpired:
+                os.killpg(shell.pid, signal.SIGKILL)
+    raise AssertionError(f"no end within {limits[-1]} s: {line!r}")
+
+
+def test_a_line_that_does_not_end_is_named(tmp_path):
+    with pytest.raises(AssertionError, match="while :; do :; done"):
+        run_line("while :; do :; done", tmp_path, None, limits=(0.1, 0.2))
 
 
 @pytest.fixture
@@ -160,25 +231,19 @@ def test_bash(tmp_path, verdict):
         cwd = tmp_path / str(i)
         cwd.mkdir()
         log = tmp_path / f"{i}.log"
-        # Capture a separate descriptor so process substitutions finish before
-        # reading the log, even when the parent shell has already exited.
-        subprocess.run(
-            ["bash", "-c", "exec 9>&1 >/dev/null\n" + line],
-            cwd=cwd,
-            env={"HOME": str(tmp_path), "PATH": str(tools), "LOG": str(log)},
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=5,
-        )
-        return log.exists() and any(args in log.read_bytes() for args in expected)
+        env = {"HOME": str(tmp_path), "PATH": str(tools), "LOG": str(log)}
+        run_line(line, cwd, env)
+        ran = log.exists() and any(args in log.read_bytes() for args in expected)
+        return line, ran, ran and not Path(f"{log}.missing").exists()
 
-    lines = list(dict.fromkeys(examples()))
+    # The weekly run takes every pair and cut.
+    every = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+    lines = list(dict.fromkeys(examples(every)))
     with ThreadPoolExecutor(4) as pool:
-        executed = [
-            lines[i] for i, ran in enumerate(pool.map(run, enumerate(lines))) if ran
-        ]
-    assert set(COMMANDS) <= set(executed)
+        results = list(pool.map(run, enumerate(lines)))
+    executed = [line for line, ran, _ in results if ran]
+    lost = not_run([line for line, _, whole in results if whole])
+    assert not lost, lost
     misses = [line for line in executed if verdict(line) == "allow"]
     assert not misses, (len(misses), misses[:15])
 
@@ -561,6 +626,7 @@ RUNNERS = [
     "git push origin topic --exec=",
     "git push origin topic --receive-pack ",
 ]
+RUNNER_CALLS = [f"{prefix}'git push origin main'" for prefix in RUNNERS]
 
 
 def test_command_values(verdict):

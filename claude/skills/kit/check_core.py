@@ -1102,9 +1102,7 @@ def probe(c: Check) -> None:
         def refusing_hook(rel: str, rule: str) -> str:
             """git_hook() for a check that refuses a staged file: a refusal
             counts only when it names its rule, and a hook that hangs is told
-            apart. Its report is read as UTF-8, so it is asked for in UTF-8: a
-            git hook writes for the terminal, in the encoding PYTHONIOENCODING
-            names."""
+            apart."""
             try:
                 p = subprocess.run(
                     [c.path(rel)],
@@ -1112,7 +1110,7 @@ def probe(c: Check) -> None:
                     capture_output=True,
                     encoding="utf-8",
                     errors="replace",
-                    env=dict(env, PYTHONIOENCODING="utf-8", PATH=staged_path),
+                    env=dict(env, PATH=staged_path),
                     cwd=repo,
                     timeout=SIZE_PROBE_TIMEOUT,
                 )
