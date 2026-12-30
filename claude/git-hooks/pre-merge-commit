@@ -9,9 +9,9 @@
 # all of it, as `git commit --no-verify` skips pre-commit.
 #   - Never-stage list (../config/never-stage.txt, matched by
 #     ../hooks/bash-guard.py): a merge that brings in a listed path is refused
-#     and left unfinished, unless the path comes unchanged from a base branch
-#     on origin, which only warns. A check that fails warns and lets the merge
-#     through.
+#     and left unfinished, unless the path comes unchanged from a remote
+#     base branch, which only warns. A check that fails warns and lets the
+#     merge through.
 #   - Secret scan: the same as pre-commit's, of what the merge changes against
 #     HEAD and of incoming commits on no remote, with what their merge commits
 #     change, using HEAD's rules unless unchanged from an origin base. Same
@@ -23,8 +23,8 @@
 #   - File size limit (../hooks/filesize.py): refuse a new hand-written file
 #     over 1,500 lines or 50,000 bytes or a change that takes one past that.
 #     On a merge, only warn for files already in HEAD (including renames)
-#     and over in any parent, or for files brought in unchanged from a base
-#     branch on origin. The secret scan has no such exceptions. A failed
+#     and over in any parent, or for files brought in unchanged from a remote
+#     base branch. The secret scan has no such exceptions. A failed
 #     size check warns and lets the merge through.
 #   - The merge has already written the merged files to the working tree, so
 #     .githooks/pre-merge-commit runs only when it is the executable file the

@@ -272,7 +272,8 @@ def open_work(out, data, deadline):
 def could_not_run(out, reason, advice, data):
     record("session-check.failed", reason, data)
     out.say(
-        f"pipelinekit: the session-start check could not run ({reason}). {advice}",
+        f"pipelinekit: the session-start check could not run ({reason}).\n"
+        f"Next: {advice}",
         "The pipelinekit session-start check could not run, so the state of "
         f"the kit's guard hooks is unknown. {REPAIR}",
     )
@@ -529,7 +530,7 @@ def kit_check(out, data):
         return
     found = "1 problem" if len(fails) == 1 else f"{len(fails)} problems"
     out.say(
-        f"pipelinekit: the quick check found {found} in this install. "
+        f"pipelinekit: the quick check found {found} in this install.\nNext: "
         "Run /kit for the report.",
         f"The pipelinekit session-start check ran the kit's quick check, without "
         f"the live probes, and found {found} in the kit install, so some of its "

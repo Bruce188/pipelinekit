@@ -1,4 +1,4 @@
-"""The report, install and drift checks, live probes and event log of check.py."""
+"""The report, install and drift checks, and live probes of check.py."""
 
 # ruff: noqa: F403, F405
 from __future__ import annotations
@@ -44,6 +44,7 @@ class Check:
         self.window = f"last {plural(days, 'day')}" + (
             f", session {session}" if session else ""
         )
+        self.hooks_path_changed = False
         self.remote = True  # False: use a cached answer, do not ask the remote
         self.refresh = False  # True: ask the remote, also with an answer stored
         self.asking: tuple | None = None  # (thread, answer) of start_update
@@ -192,12 +193,13 @@ def check_hooks_path(c: Check) -> None:
     if same_path(cur, want):
         c.add("install", "pass", "git: global core.hooksPath set")
     elif same_path(was, want):
+        c.hooks_path_changed = True
         c.add(
             "install",
             "fail",
             "git: the global git hooks folder was the kit's when it was installed "
             f"and is now {hooks_path_shown(cur)}, so the kit's git hooks do not run",
-            fix=f"git config --global core.hooksPath {want}",
+            fix=f"git config --global core.hooksPath {shlex.quote(want)}",
         )
     else:
         c.add(
@@ -884,7 +886,11 @@ def probe(c: Check) -> None:
             big = "a file over the size limit"
             rule = "pre-commit.file-size"
             cases.append((PROBE_BIG, PROBE_BIG_TEXT, big, "file size limit", rule))
-        probed: list[str] = []  # the rules each hook was made to refuse
+        if "pre-merge-commit" in staged and "hooks/filesize.py" not in c.broken:
+            cases.append(
+                ("probe.txt", "sample", "a secret", "secret scan", "pre-commit.secret")
+            )
+        probed = {n: [] for n in staged}
         for name, text, label, what, rule in cases if staged else ():
             rc, _, err = run(["git", "read-tree", "--empty"], env=env, cwd=repo)
             step = "read-tree"
@@ -895,7 +901,9 @@ def probe(c: Check) -> None:
                 step = "add"
             # Git supplies GITHEAD_<id> before MERGE_HEAD exists. The size
             # check reads its tree, so the staged tree can stand in for it.
-            if rc == 0 and name == PROBE_BIG and "pre-merge-commit" in staged:
+            if rc == 0 and name != PROBE_LISTED and "pre-merge-commit" in staged:
+                for key in [k for k in env if k.startswith("GITHEAD_")]:
+                    env.pop(key)
                 step = "write-tree"
                 rc, tree, err = run(["git", step], env=env, cwd=repo)
                 if rc == 0:
@@ -910,12 +918,29 @@ def probe(c: Check) -> None:
                     "the temp directory",
                 )
                 continue
-            probed.append(rule)
+            if rule == "pre-commit.secret":
+                # Simulate a finding only for a staged scan. No real credentials
+                # or system gitleaks installation are needed for this probe.
+                stub = os.path.join(tmp, "gitleaks")
+                with open(stub, "w", encoding="ascii") as f:
+                    f.write(
+                        '#!/bin/sh\ncase "$*" in\nversion) echo 8.24.2;;\n'
+                        "*--staged*) exit 3;;\nesac\n"
+                    )
+                os.chmod(stub, 0o700)
+                original = env["PATH"]
+                env["PATH"] = tmp + os.pathsep + original
+                got = refusing_hook("git-hooks/pre-merge-commit", rule)
+                env["PATH"] = original
+                staged["pre-merge-commit"].append((label, "reject", got))
+                probed["pre-merge-commit"].append(rule)
+                continue
             for n, results in staged.items():
+                probed[n].append(rule)
                 results.append((label, "reject", refusing_hook(f"git-hooks/{n}", rule)))
         for n, results in staged.items():
             if probe_results(c, n, results):
-                expected.extend((n, rule) for rule in probed)
+                expected.extend((n, rule) for rule in probed[n])
         rel = "git-hooks/pre-push"
         if rel not in c.broken:
             a, z = "1" * 40, "0" * 40

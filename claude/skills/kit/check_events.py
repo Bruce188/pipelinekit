@@ -65,9 +65,9 @@ def parse_event(line: bytes) -> dict | None:
         isinstance(kind, str)
         and kind in EVENT_KINDS
         and isinstance(hook, str)
-        and EVENT_HOOK.match(hook)
+        and EVENT_HOOK.fullmatch(hook)
         and isinstance(rule, str)
-        and EVENT_RULE.match(rule)
+        and EVENT_RULE.fullmatch(rule)
         and when is not None
     ):
         e["when"] = when
@@ -145,6 +145,19 @@ def check_activity(c: Check) -> None:
         lost = [directory]
     for path in lost:
         c.add("activity", "warn", f"the event log cannot be read: {clean(path)}")
+    if not off and not os.path.isfile(logs[1]):
+        parent = directory
+        while not os.path.lexists(parent) and os.path.dirname(parent) != parent:
+            parent = os.path.dirname(parent)
+        if os.path.lexists(logs[1]) or not (
+            os.path.isdir(parent) and os.access(parent, os.W_OK | os.X_OK)
+        ):
+            c.add(
+                "activity",
+                "warn",
+                f"the event log cannot be created in {clean(directory)}",
+            )
+            lost.append(directory)
     log = read_log(directory)
     if log.sizes.get("events.jsonl", 0) > LOG_ROTATE_BYTES + LOG_MAX_LINE:
         c.add(

@@ -17,3 +17,11 @@ exec "$0.original"
     rc, out = check(kit, "--no-remote")
     assert rc != 0
     assert "pre-merge-commit: a file over the size limit gave 'accept'" in out
+
+
+def test_probe_catches_a_merge_without_a_secret_scan(kit):
+    path = kit["home"] / "git-hooks" / "pre-merge-commit"
+    path.write_text(path.read_text().replace("merge_scan pre-merge-commit", "true"))
+    rc, out = check(kit, "--no-remote")
+    assert rc != 0
+    assert "pre-merge-commit: a secret gave 'accept'" in out

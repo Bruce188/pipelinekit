@@ -145,6 +145,8 @@ def test_damaged_log_lines_are_skipped(kit):
         '{"kind": "block"}',
         "[" * 5000,
         ev(rule="Evil Rule"),
+        ev(rule="git.push\n"),
+        ev(hook="pre-commit\n"),
         ev(hook="x" * 99),
         ev(kind=["block"]),
         ev(kind="shout"),
@@ -157,7 +159,7 @@ def test_damaged_log_lines_are_skipped(kit):
     assert rc == 0, out
     assert "check failed" not in out and "Traceback" not in out
     assert activity_rules(out) == ["git.push-protected"]
-    assert "[info] 11 lines of the event log skipped: " in out
+    assert "[info] 13 lines of the event log skipped: " in out
     (line,) = [ln for ln in out.splitlines() if "git.push-protected" in ln]
     assert "\x1b" not in out and len(line) < 330
     rc, out = check(kit, "--json")
@@ -179,7 +181,7 @@ def test_event_log_switched_off(kit):
     assert "no blocks, asks" not in out
     # The probes still test that the hooks can record.
     rc, out = check(kit, "--verbose", env=off)
-    assert "[pass] event log: 8 refusals recorded" in out, out
+    assert "[pass] event log: 9 refusals recorded" in out, out
 
 
 def test_quick_has_no_activity(kit):
@@ -276,6 +278,12 @@ def test_characters_the_report_cannot_show_do_not_end_it(kit):
     assert "commit-msg.emoji (commit-msg): blocked once" in out
 
 
+def test_log_cannot_be_created(kit):
+    state(kit).mkdir(parents=True, exist_ok=True)
+    (state(kit) / "events.jsonl").mkdir()
+    assert "event log cannot be created" in check(kit)[1]
+
+
 def test_a_log_that_cannot_be_read_is_named(kit):
     if os.geteuid() == 0:
         pytest.skip("root reads every file")
@@ -352,7 +360,7 @@ def test_session_check_names_kit_when_a_hook_is_gone(kit):
     out = session_check(kit)
     assert len(out.splitlines()) == 1, out
     said = json.loads(out)
-    line = r"pipelinekit: the quick check found \d+ problems? in this install\. "
+    line = r"pipelinekit: the quick check found \d+ problems? in this install\.\nNext: "
     line += r"Run /kit for the report\."
     assert re.fullmatch(line, said["systemMessage"]), said["systemMessage"]
     assert "bash-guard" not in out, "no text from the report in the line"

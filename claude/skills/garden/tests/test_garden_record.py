@@ -1,6 +1,7 @@
 """garden.py record and the next scan (criteria 7, 10), and the seeded sample (15)."""
 
 import json
+import os
 import re
 import sys
 from datetime import datetime, timedelta, timezone
@@ -317,6 +318,7 @@ def test_time_refuses_a_garden_folder_it_cannot_write_and_runs_nothing(
     assert not (sb.root / "ran").exists()
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to mode 0555")
 def test_record_that_cannot_write_says_so_and_leaves_nothing(sb):
     folder = sb.root / "docs" / "garden"
     folder.mkdir(parents=True)
@@ -336,6 +338,7 @@ def test_record_that_cannot_write_says_so_and_leaves_nothing(sb):
     assert sb.garden("record").returncode == 0
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to mode 0555")
 def test_time_that_cannot_keep_the_duration_says_so_and_keeps_the_exit_code(sb):
     folder = sb.root / "docs" / "garden"
     folder.mkdir(parents=True)

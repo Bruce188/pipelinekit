@@ -11,7 +11,7 @@ that adds a file over the limit, or that takes a file from under the limit to
 over it. A file that was already over the limit before the commit gets a
 warning. A merge checks new files against HEAD, even when the incoming
 branch already has them. For existing files any over-limit parent suffices
-for a warning. Files brought in from an origin base also only warn.
+for a warning. Files brought in from a remote base also only warn.
 Git runs neither hook for rebase,
 cherry-pick, revert, am or stash, so what those commands record is not
 checked.
@@ -122,8 +122,9 @@ REGULAR = ("100644", "100755")
 # kitlog.py's set, less the surrogates: a byte that is not UTF-8 comes in as
 # one and is printed as an escape.
 CONTROL = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\xad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f"
-    r"\ufeff\U000e0000-\U000e007f]"
+    r"[\x00-\x1f\x7f-\x9f\xad\u061c\u115f\u1160\u034f\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e"
+    r"\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb"
+    r"\U0001d173-\U0001d17a\U000e0100-\U000e01ef\U000e0000-\U000e007f]"
 )
 # Kept for the temporary repository that reads the staged .gitattributes;
 # every other GIT_* variable belongs to the commit in progress.
@@ -150,6 +151,8 @@ def git(
         env=env,
         cwd=cwd,
     )
+    if p.returncode == 1 and args[0] == "merge-base":
+        return b""  # Unrelated histories have no common ancestor.
     if p.returncode != 0:
         name = next((a for a in args if a[:1] != "-" and "=" not in a), "")
         why = p.stderr.decode("utf-8", "replace").strip().splitlines()
@@ -653,7 +656,7 @@ def merge_heads() -> list[str]:
     try:
         with open(path, encoding="ascii") as f:
             return [line.strip() for line in f if line.strip()]
-    except (OSError, UnicodeDecodeError):
+    except FileNotFoundError:
         return []
 
 
@@ -697,40 +700,43 @@ def parent_blobs(parent: str, paths: list[str]) -> dict[str, str]:
     return out
 
 
-def origin_bases(*options: str) -> set[str]:
-    """Distinct local tips of origin's default, main, master and release branches."""
-    prefix = "refs/remotes/origin/"
-    names = {prefix + name for name in ("HEAD", "main", "master")}
-    releases = prefix + "release/"
+def base_tips(*options: str, origin_only: bool = False) -> set[str]:
+    """Local remote-tracking tips. Only origin can supply scan rules."""
     refs = git(
         "for-each-ref",
         "--format=%(objectname) %(refname)",
         *options,
-        *sorted(names),
-        releases,
+        "refs/remotes/origin/" if origin_only else "refs/remotes/",
         env=dict(os.environ, GIT_NO_LAZY_FETCH="1"),
     )
-    # A literal for-each-ref pattern also matches children (e.g. main/topic).
     tips = set()
     for line in decoded(refs).split("\n"):
         sha, _, ref = line.partition(" ")
-        if ref in names or ref.startswith(releases):
+        _, _, branch = ref.removeprefix("refs/remotes/").partition("/")
+        if branch in {"HEAD", "main", "master"} or branch.startswith("release/"):
             tips.add(sha)
     return tips
 
 
-def from_base(files: dict[str, str], parents: dict[str, dict[str, str]]) -> set[str]:
+def from_base(
+    files: dict[str, str],
+    parents: dict[str, dict[str, str]],
+    *,
+    origin_only: bool = False,
+) -> set[str]:
     """Paths merged unchanged from a base tip or from a parent in its history.
     An octopus merge can bring other files from unrelated branches."""
     if not files or not parents:
         return set()
-    tips = origin_bases()
+    tips = base_tips(origin_only=origin_only)
     if not tips:
         return set()
     remaining = files.copy()
     for parent, tree in parents.items():
         incoming = [p for p, sha in remaining.items() if tree.get(p) == sha]
-        if incoming and (parent in tips or origin_bases("--contains=" + parent)):
+        if incoming and (
+            parent in tips or base_tips("--contains=" + parent, origin_only=origin_only)
+        ):
             for path in incoming:
                 del remaining[path]
     # An unrelated branch may carry the exact same file as a base. Compare
@@ -864,6 +870,36 @@ def findings() -> tuple[list[tuple], list[tuple], list[str]]:
     for (path, old, _), _ in big:
         if old is not None:
             previous[path] = [old, *(t[path] for t in parents.values() if path in t)]
+    # A rename on our side is invisible in the staged diff against HEAD.
+    # Trace it back to the fork, even if the other side grew past Git's
+    # similarity threshold. Never use an alias for the same-path base rule.
+    for parent, tree in parents.items():
+        missing = previous.keys() - tree.keys()
+        if not missing:
+            continue
+        bases = git("merge-base", "HEAD", parent).splitlines()
+        if not bases:
+            continue
+        fork = bases[0].decode()
+        raw = git(
+            "diff-tree",
+            "-r",
+            "-M",
+            "--diff-filter=R",
+            "--name-status",
+            "-z",
+            fork,
+            "HEAD",
+            "--",
+        ).split(b"\0")
+        aliases = {}
+        for i in range(0, len(raw) - 1, 3):
+            old_path, new_path = decoded(raw[i + 1]), decoded(raw[i + 2])
+            if new_path in missing:
+                aliases[old_path] = new_path
+        for path, blob in parent_blobs(parent, list(aliases)).items():
+            if path in aliases:
+                previous[aliases[path]].append(blob)
     names = list({sha for blobs in previous.values() for sha in blobs})
     measured = dict(paired(names, sizes(names)))
     refused, warned, pending = [], [], {}

@@ -14,7 +14,7 @@ from check_fixtures import (
 def installed(tmp_path_factory):
     """One real install into a throwaway HOME, kept as a template."""
     root = tmp_path_factory.mktemp("kit")
-    user = root / "home"
+    user = root / ("home-" + "x" * 36)
     user.mkdir()
     env = dict(
         os.environ,

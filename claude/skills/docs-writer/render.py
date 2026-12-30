@@ -313,7 +313,17 @@ def render_markdown(md_text: str) -> str:
         },
         output_format="html5",
     )
-    return md.convert(md_text)
+    # Markdown keeps table delimiters escaped inside inline code.
+    return re.sub(
+        r"<t[dh]\b[^>]*>.*?</t[dh]>",
+        lambda cell: re.sub(
+            r"<code\b[^>]*>[^<]*</code>",
+            lambda code: code[0].replace(r"\|", "|"),
+            cell[0],
+        ),
+        md.convert(md_text),
+        flags=re.DOTALL,
+    )
 
 
 def fill_template(

@@ -337,6 +337,31 @@ def staged_paths() -> list[str]:
     ]
 
 
+def stage_candidate(patterns: list[str], fold: bool) -> Callable[[str], bool]:
+    # A positive match needs at least its first component. Reject
+    # misses in one compiled pass, retaining ordered negations on hits.
+    first = []
+    for pattern in patterns:
+        if pattern.startswith("!"):
+            continue
+        pat = pattern.lower() if fold else pattern
+        pat = pat.removeprefix("**/").rstrip("/")
+        head = pat.lstrip("/").partition("/")[0]
+        # Anchored wildcards can span components. **/ leaves an empty head.
+        if not head or ("/" in pat and any(char in head for char in "*?[")):
+            head = "*"
+        first.append(fnmatch.translate(head))
+    possible = re.compile("|".join(first) or "(?!)").match
+
+    def candidate(path):
+        path = path.replace("\\", "/")
+        return any(
+            possible(part) for part in (path.lower() if fold else path).split("/")
+        )
+
+    return candidate
+
+
 def pre_commit(hook: str = "pre-commit") -> int:
     """Exit 3 refuses the commit or merge, 0 allows it, others only warn."""
     with contextlib.suppress(AttributeError):  # None: no stream
@@ -345,10 +370,11 @@ def pre_commit(hook: str = "pre-commit") -> int:
     try:
         patterns = load_patterns(HOOK_LIST)
         fold = ignores_case(os.getcwd())
+        candidate = stage_candidate(patterns, fold)
         hits = [
             (p.rstrip("/"), pat)
             for p in staged_paths()
-            if (pat := never_stage(p, patterns, fold))
+            if candidate(p) and (pat := never_stage(p, patterns, fold))
         ]
     except Block as exc:
         say(f"{hook}: {str(exc).removesuffix(DENY)}")

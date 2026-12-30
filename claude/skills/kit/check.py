@@ -39,9 +39,9 @@ try:
     import protect
     from check_core import *
     from check_project import check_project
-except ImportError as e:  # a module missing or broken in the install
+except (ImportError, SyntaxError) as e:  # a module missing or broken in the install
     print(
-        f"check.py: cannot load its modules ({e}); install the kit again",
+        f"check.py: cannot load its modules ({e})\nNext: install the kit again.",
         file=sys.stderr,
     )
     raise SystemExit(0 if "--exit-zero" in sys.argv else 2) from None
@@ -159,10 +159,12 @@ def check_project_lines(c: Check) -> None:
 def check_environment(c: Check) -> None:
     v = sys.version_info
     version = f"python3 {v.major}.{v.minor}.{v.micro}"
-    if v >= (3, 10):
+    if v >= (3, 9):
         c.add("environment", "info", version)
     else:
-        c.add("environment", "warn", f"{version}: the kit is tested on 3.10 and newer")
+        c.add(
+            "environment", "warn", f"{version}: the hooks are tested on 3.9 and newer"
+        )
     if is_wsl():
         c.add("environment", "info", WSL_NOTE)
     if os.environ.get("PIPELINEKIT_SESSION_CHECK") == "0":
@@ -535,9 +537,17 @@ def render_text(c: Check, verbose: bool) -> str:
         lines.append(f"Result: working, {plural(warns, 'warning')}")
     else:
         lines.append("Result: healthy")
-    if fails or any(i.get("fix") == REPAIR_FIX for i in c.items):
+    repair = fails > int(c.hooks_path_changed) or any(
+        i.get("fix") == REPAIR_FIX for i in c.items
+    )
+    if repair:
         lines.append(f"Repair: {repair_hint(c)}")
-    if fails:
+    if c.hooks_path_changed:
+        also = " and run the Repair command" if repair else ""
+        lines.append(
+            f"Next: review the core.hooksPath fix above{also}, then run /kit again."
+        )
+    elif fails:
         lines.append(f"Next: {NEXT_REPAIR}")
     return "\n".join(lines)
 
@@ -653,6 +663,9 @@ if __name__ == "__main__":
     try:
         code = main()
     except Exception as exc:  # the checker must not die with a traceback
-        print(f"pipelinekit check failed: {type(exc).__name__}: {clean(exc)}")
+        print(
+            f"pipelinekit check failed: {type(exc).__name__}: {clean(exc)}\n"
+            f"Next: {NEXT_REPAIR}"
+        )
         code = 0 if "--exit-zero" in sys.argv else 2
     raise SystemExit(code)

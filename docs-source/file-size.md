@@ -17,7 +17,7 @@ A hand-written text file (code, tests, markdown) has at most 1,500 lines and 50,
 
 Both hooks compare the merged files with the current branch (`HEAD`). If a file is new to this branch, the hook refuses it when it exceeds either limit, even if the incoming branch already has the oversized file. If `HEAD` has the file, including under its old name, a warning is enough when any parent was over the limit.
 
-A merge also gets only a warning for a file that matches the exact contents at the same path on `origin/HEAD` (the default branch), `origin/main`, `origin/master` or `origin/release/*`. The hook uses local remote-tracking refs and skips missing refs. It never fetches.
+A merge also gets only a warning for a file that matches the exact contents at the same path on any remote's default branch (`HEAD`), `main`, `master` or `release/*`. The hook uses local remote-tracking refs and skips missing refs. It never fetches.
 
 If the base has moved on, the warning still applies to a file brought in unchanged from a merged commit in that base's history. When merging several branches at once, the hook checks which parent supplied each file. The never-stage list has a similar exception for a path that is exactly as on such a base. The secret scan has none: it still checks every incoming change.
 

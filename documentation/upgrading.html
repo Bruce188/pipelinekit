@@ -623,6 +623,7 @@ footer {
       <li class="lvl-2"><a href="#file-size-limit">File size limit</a></li>
       <li class="lvl-2"><a href="#merges-only-through-ship-py-merge">Merges only through ship.py merge</a></li>
       <li class="lvl-2"><a href="#new-merge-gates">New merge gates</a></li>
+      <li class="lvl-2"><a href="#formatting-after-an-edit">Formatting after an edit</a></li>
       <li class="lvl-2"><a href="#stricter-command-checks">Stricter command checks</a></li>
       <li class="lvl-2"><a href="#never-stage-list-in-pre-commit">Never-stage list in pre-commit</a></li>
       <li class="lvl-2"><a href="#judge-rounds">Judge rounds</a></li>
@@ -768,7 +769,7 @@ old kit. For example, 0.0.1 set <code>env.CLAUDE_CODE_DISABLE_1M_CONTEXT</code> 
 by default. A backup from step 3 is at <code>settings.json.bak-&lt;timestamp&gt;</code>.</p>
 <p><strong>5. Remove the old MCP servers.</strong> At user scope:</p>
 <div class="codehilite"><pre><span></span><code><span class="k">for</span><span class="w"> </span>s<span class="w"> </span><span class="k">in</span><span class="w"> </span>agentmemory<span class="w"> </span>codegraph<span class="w"> </span>graphify<span class="w"> </span>local-rag<span class="w"> </span>sequential-thinking<span class="p">;</span><span class="w"> </span><span class="k">do</span>
-<span class="w">  </span>claude<span class="w"> </span>mcp<span class="w"> </span>remove<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$s</span><span class="s2">&quot;</span><span class="w"> </span>-s<span class="w"> </span>user<span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<span class="w">  </span>claude<span class="w"> </span>mcp<span class="w"> </span>remove<span class="w"> </span><span class="s2">"</span><span class="nv">$s</span><span class="s2">"</span><span class="w"> </span>-s<span class="w"> </span>user<span class="w"> </span><span class="m">2</span>&gt;/dev/null
 <span class="k">done</span>
 </code></pre></div>
 
@@ -897,7 +898,15 @@ the update can fail them once:</p>
 <p>A <code>Release files:</code> value now reads the way <code>.gitignore</code> reads a pattern: <code>*</code>
 no longer crosses <code>/</code>, so <code>deploy/*.yml</code> covers <code>deploy/app.yml</code> but not
 <code>deploy/eu/app.yml</code>. Write <code>deploy/**/*.yml</code> for every level.</p>
+<h2 id="formatting-after-an-edit">Formatting after an edit</h2>
+<p>If prettier stops running, look for <code>format.untrusted</code> in the event log.
+It names the file or folder that another user owns or everyone can write to.
+See <a href="hooks.html#when-prettier-is-not-trusted">When prettier is not trusted</a>.</p>
 <h2 id="stricter-command-checks">Stricter command checks</h2>
+<p>A plain <code>git push</code> now has the same remote check as an explicit push.
+The guard follows git's configuration, including a sole remote, and refuses
+a remote other than <code>origin</code>. A local push to <code>.</code> is allowed.
+Check the destination before naming <code>origin</code> explicitly.</p>
 <p><code>bash-guard.py</code> now refuses some commands it used to let through, because it
 cannot see what git would run or which config git would read:</p>
 <table>
