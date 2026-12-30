@@ -42,6 +42,7 @@ Groups:
   fetch  curl/wget output piped or substituted into a shell or interpreter.
   sql    DROP/TRUNCATE sent to psql/mysql/mariadb/sqlite3 (ask).
   gh     gh api writes to refs, rulesets or branch protection (ghguard.py).
+         Attribution in pull request and issue text (prattribution.py).
          A pull request merged other than through ship.py merge (mergeguard.py).
   wait   waitloop.py warns once per waiting loop command. Its polls() picks
          which keyword entry prints the note. A refusal or question takes
@@ -1050,7 +1051,11 @@ def walk(
 
                 mergeguard.check("gh", argv, Block, cmd.wrappers)
                 if "gh" in groups:
+                    import prattribution
+
                     ghguard.check(argv, Block, cmd.wrappers)
+                    where = os.path.join(run_cwd, cmd.chdir) if cmd.chdir else run_cwd
+                    prattribution.check(argv[1:], where, Block)
             elif name in ("curl", "wget") and groups & MERGES:
                 import mergeguard
 

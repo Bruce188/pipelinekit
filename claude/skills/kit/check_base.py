@@ -37,6 +37,7 @@ HELPERS = (
     "pr_merge_guard.py",
     "dockerguard.py",
     "ghguard.py",
+    "prattribution.py",
     "mergeguard.py",
 )
 HELPER_LOSS = {
@@ -59,6 +60,7 @@ HELPER_LOSS = {
     ),
     "dockerguard.py": "bash-guard.py refuses every docker and podman command",
     "ghguard.py": "bash-guard.py refuses every gh command, as it cannot check one",
+    "prattribution.py": "bash-guard.py cannot check gh commands for attribution",
     "mergeguard.py": (
         "bash-guard.py refuses every gh, curl and wget command, as it cannot "
         "check one for a merge"

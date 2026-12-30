@@ -618,6 +618,7 @@ footer {
     <h2 class="toc-heading">On this page</h2>
     <ul>
       <li class="lvl-2"><a href="#guard-hooks-and-permissions">Guard hooks and permissions</a></li>
+      <li class="lvl-3"><a href="#attribution-in-pull-requests-and-issues">Attribution in pull requests and issues</a></li>
       <li class="lvl-3"><a href="#the-never-stage-list">The never-stage list</a></li>
       <li class="lvl-2"><a href="#git-hooks">Git hooks</a></li>
       <li class="lvl-3"><a href="#file-size-limit">File size limit</a></li>
@@ -688,6 +689,10 @@ footer {
 <li><code>.env.example</code>, <code>.env.sample</code> and <code>.env.template</code> are carved out with <code>!</code> rules. Outside the current directory only an exact <code>.env</code> is denied.</li>
 </ul>
 </details>
+<h3 id="attribution-in-pull-requests-and-issues">Attribution in pull requests and issues</h3>
+<p>The <code>gh</code> group of <code>bash-guard.py</code> checks the text that <code>gh</code> writes to pull requests, issues, comments, reviews and releases: <code>gh pr create</code>, <code>edit</code>, <code>comment</code> and <code>review</code>, <code>gh issue create</code>, <code>edit</code> and <code>comment</code>, <code>gh release create</code> and <code>edit</code>, and a <code>gh api</code> write to any of them. It reads the title, the body and the release notes, also from a file (<code>--body-file</code>, <code>--notes-file</code>, or <code>--input</code> and <code>-F body=@file</code> for <code>gh api</code>). It blocks <code>Built by</code>, <code>Co-Authored-By</code>, <code>Generated with</code> and model signatures such as <code>Author: Claude Opus</code>. In ordinary commits, <code>commit-msg</code> checks model credits introduced by <code>Built by</code>, <code>Co-Authored-By:</code> or <code>Generated with</code>. A standalone author signature is checked only in GitHub text. You can still discuss a model in the description. Keep the builder's name in the loop records.</p>
+<p>Write the text literally or save the body in a regular UTF-8 file of at most 1 MiB before running <code>gh</code>. The guard also reads a literal body passed with <code>$(cat &lt;&lt;'EOF' …)</code>. It refuses unreadable files, standard input (<code>--body-file -</code>, <code>--input -</code>) and text it can only see at run time, such as <code>--body "$BODY"</code>, with <code>[parse.unparsable]</code>.</p>
+<p>To find earlier pull requests for review, run <code>python3 scripts/list-pr-attribution.py OWNER/REPO</code> from the kit checkout with <code>gh</code> signed in. It prints one URL per matching body across open, closed and merged pull requests. It makes no edits.</p>
 <h3 id="the-never-stage-list">The never-stage list</h3>
 <p><code>config/never-stage.txt</code> is the single list of paths that must not be committed. It is gitignore-style, with <code>!</code> negation, and covers env files, credentials, keys, and the local <code>docs/</code> workflow notes. Two layers hold it:</p>
 <ul>
@@ -906,6 +911,12 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>bash-guard</code></td>
 <td>ask</td>
 <td><code>DROP</code> or <code>TRUNCATE</code> sent to a database client</td>
+</tr>
+<tr>
+<td><code>gh.attribution</code></td>
+<td><code>bash-guard</code></td>
+<td>block</td>
+<td>Attribution in the <a href="#attribution-in-pull-requests-and-issues">title or body</a> of a pull request, an issue, a comment, a review or a release</td>
 </tr>
 <tr>
 <td><code>gh.refs-write</code></td>
