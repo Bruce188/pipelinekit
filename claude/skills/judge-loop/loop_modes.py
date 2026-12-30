@@ -373,16 +373,16 @@ def doubled_mean(rnd):
     return Fraction(doubled(rnd), len(rnd["scores"]))
 
 
-def low_gain(now, before, panel_size):
-    """True when the average rose by less than 0.2 (a fall counts)."""
-    return (now - before) * 5 < 2 * panel_size
+def low_gain(now, before):
+    """True if the average rose by less than 0.2. Both inputs are doubled means."""
+    return (now - before) * 5 < 2
 
 
 def stall_base(st, kind, build):
     """The doubled mean a new round of this panel is held against for the stall
-    count (low_gain with a panel size of 1), or None: in a build loop the best
-    earlier round of the same panel, so scores that swing up and down still
-    stall; in a plan loop the round before when it had the same panel."""
+    count, or None. A build uses the best earlier round of the same panel so
+    scores that swing up and down still stall. A plan uses the round before
+    when it had the same panel."""
     if not build:
         last = st["rounds"][-1] if st["rounds"] else None
         return doubled_mean(last) if last and panel_of(st, last) == kind else None
@@ -390,9 +390,10 @@ def stall_base(st, kind, build):
     return max(mine, default=None)
 
 
-def gain_text(now, before, panel_size):
+def gain_text(now, before):
+    """The gain between two doubled means, truncated to hundredths of a point."""
     diff = now - before
-    hundredths = abs(diff) * 50 // panel_size
+    hundredths = int(abs(diff) * 50)
     sign = "-" if diff < 0 else "+"
     return f"{sign}{hundredths // 100}.{hundredths % 100:02d}"
 
@@ -418,7 +419,7 @@ def scorecard_line(st, rnd):
     head = f"{name}: average {average_text(rnd['average'])}"
     before = st["rounds"][rnd["n"] - 2] if rnd["n"] > 1 else None
     if before is not None and panel_of(st, before) == kind:
-        gain = gain_text(doubled_mean(rnd), doubled_mean(before), 1)
+        gain = gain_text(doubled_mean(rnd), doubled_mean(before))
         head += f" (gain {gain})"
     scores = rnd["scores"]
     judges = ", ".join(

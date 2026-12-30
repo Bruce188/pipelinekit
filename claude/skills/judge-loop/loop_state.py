@@ -776,7 +776,7 @@ def state_ok(st, kind, name, git):
         if not build and (rnd["commit"] or not HEX64.fullmatch(rnd["plan_sha256"])):
             return False
         scores, results = rnd.get("scores"), rnd.get("results")
-        if not (isinstance(scores, dict) and isinstance(results, dict)):
+        if not (isinstance(scores, dict) and scores and isinstance(results, dict)):
             return False
         if not panel_field_ok(st, rnd.get("panel")):
             return False
