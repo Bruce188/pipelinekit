@@ -142,8 +142,8 @@ def marked_generated(ctx, base, names):
         if proc.returncode:
             return out
         fields = os.fsdecode(proc.stdout).split("\0")
-        triples = zip(fields[0::3], fields[1::3], fields[2::3], strict=False)
-        for path, attr, value in triples:
+        for j in range(0, len(fields) - 2, 3):
+            path, attr, value = fields[j : j + 3]
             if (attr, value) in GENERATED_ATTRS:
                 out.add(path)
     return out
@@ -186,14 +186,27 @@ class Hunks:
             "diff", *DIFF_FLAGS, "-U5", base, head, "--", *specs, limit=MAX_DIFF
         )
         self.over = len(body) > MAX_DIFF
-        patch, self.kept, self.total = unmoved(body[:MAX_DIFF])
         names = diff_names(ctx, base, head, specs)
+
+        def sources(index):
+            path = names[index]
+            if self.over:
+                raise ValueError("diff exceeds size limit")
+            blobs = tuple(
+                ctx.git.capped("cat-file", "blob", f"{rev}:{path}", limit=MAX_DIFF)
+                for rev in (base, head)
+            )
+            if any(len(blob) > MAX_DIFF for blob in blobs):
+                raise ValueError("source exceeds size limit")
+            return blobs
+
+        patch, self.kept, self.total = unmoved(body[:MAX_DIFF], names, sources)
         starts = [m.start() for m in FILE_START.finditer(patch)] or [0]
         ends = [*starts[1:], len(patch)]
         self.blocks = [
-            (names[i] if i < len(names) else "", patch[start:end])
-            for i, (start, end) in enumerate(zip(starts, ends, strict=True))
-            if end > start
+            (names[i] if i < len(names) else "", patch[start : ends[i]])
+            for i, start in enumerate(starts)
+            if ends[i] > start
         ]
 
     def head(self, *notes):
