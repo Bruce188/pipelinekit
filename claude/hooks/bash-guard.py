@@ -2,6 +2,7 @@
 """Allow simple Bash commands before loading the full checks in guardcore.py."""
 
 import json
+import os
 import re
 import sys
 
@@ -27,17 +28,27 @@ if __name__ == "__main__" and sys.argv[1:] in ([], ["merge"]):
         pass  # The full check reports invalid hook input.
     sys.stdin = io.TextIOWrapper(io.BytesIO(_input), encoding="utf-8")
 
-if __name__ == "__main__":
-    import os
-
-    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+if __name__ != "__main__":
+    # Git hooks and in-process callers use the guard's public names.
+    from guardcore import *  # noqa: F403
+else:
     try:
         from guardcore import main
-    except Exception as exc:
+
+        status = main()
+    except Exception:
+        reason = "bash-guard cannot load guardcore.py"
+        try:
+            import kitlog
+
+            kitlog.log("bash-guard", "error", "internal.crash", reason)
+        except Exception:
+            pass
         print(
-            f"BLOCKED: cannot load guardcore.py ({type(exc).__name__}) "
-            "[internal.crash]\nNext: run /kit to check the installation.",
+            f"BLOCKED: {reason} [internal.crash]\n"
+            "Next: run /kit to see what is broken, then run the command again.",
             file=sys.stderr,
         )
-        sys.exit(2)
-    sys.exit(main())
+        status = 2
+    sys.exit(status)

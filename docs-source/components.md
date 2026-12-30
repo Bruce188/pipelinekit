@@ -20,15 +20,15 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
              {"label": "permissions.ask", "tip": "Prompt before editing Claude config or destructive git"},
              {"label": "attribution off", "tip": "No co-author trailer or PR footer"}]},
   {"name": "Claude Code hooks", "color": "#f59e0b", "count": "4 scripts",
-   "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch and SQL rules"},
+   "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch, SQL, gh and pull request merge rules"},
              {"label": "block-bare-repo-markers.py", "tip": "PreToolUse Edit/Write"},
              {"label": "post-edit-format.py", "tip": "PostToolUse Edit/Write: prettier"},
              {"label": "session-check.py", "tip": "Startup self-check and open-work count, resume side session note"}]},
   {"name": "Git hooks", "color": "#3b82f6", "count": "global core.hooksPath",
    "chips": [{"label": "commit-msg", "tip": "Conventional commits, no attribution or emoji"},
-             {"label": "pre-commit", "tip": "never-stage paths, gitleaks on staged changes, file size limit"},
-             {"label": "pre-merge-commit", "tip": "Never-stage list, secret scan and file size limit on merges made without conflicts"},
-             {"label": "pre-push", "tip": "No pushes to main or master, none that close an open PR as merged"}]},
+             {"label": "pre-commit", "tip": "never-stage paths, gitleaks on staged changes and local merge history, file size limit"},
+             {"label": "pre-merge-commit", "tip": "Never-stage list, secret scan of changes and local history, and file size limit on clean merges"},
+             {"label": "pre-push", "tip": "Checks outgoing commits for listed paths and secrets, protects main and master and checks open PRs"}]},
   {"name": "Skills", "color": "#10b981", "count": "10 skills",
    "chips": [{"label": "dotnet-conventions"}, {"label": "deploy"}, {"label": "exchange-api-keys"},
              {"label": "docs-writer"},
@@ -58,6 +58,10 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
 | [Skills and agents](skills.html) | The skills, what they run without asking, the agents, the plan, build, judge loop, and gardening a project |
 | [Self-check](self-check.html) | What `/kit` checks, the check when a session starts, and `/kit update` |
 | [Shipping a pull request](shipping.html) | How Claude tests and merges its own pull requests, the gates of `ship.py merge`, and updating a stack |
+
+`bash-guard.py` blocks `git send-pack` and `git http-push` under `git.push-remote` because both skip the `pre-push` hook. Use `git push origin <branch>` to run the hook.
+
+`pre-push` checks each outgoing commit, including commits made by `git cherry-pick` or pushed after `git update-ref`. It refuses a path on the [never-stage list](hooks.html#the-never-stage-list) under `pre-push.never-stage` and a secret found by `gitleaks` under `pre-push.secret`. Deleting the file in a later commit still leaves the earlier commit in the push.
 
 Every refusal and question of the hooks carries a rule id, such as `git.force-push` or `git.config-indirect`; [the rule id list](hooks.html#rule-ids-and-the-event-log) names them all.
 

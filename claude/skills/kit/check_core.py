@@ -829,16 +829,18 @@ def probe(c: Check) -> None:
         with open(bad, "w", encoding="utf-8") as f:
             f.write("updated some stuff\n")
 
-        def git_hook(rel: str, args: list[str], stdin: str = "") -> str:
-            rc, _, _ = run([c.path(rel), *args], stdin=stdin, env=env, cwd=repo)
+        def git_hook(rel: str, args: list[str], stdin: str = "", rule: str = "") -> str:
+            # A rule is looked for in the report, which is read as UTF-8.
+            at = dict(env, PYTHONIOENCODING="utf-8") if rule else env
+            rc, _, err = run([c.path(rel), *args], stdin=stdin, env=at, cwd=repo)
+            if rc and rule and f"[{rule}]" not in err:
+                return f"reject without [{rule}]"
             return "cannot start" if rc is None else "accept" if rc == 0 else "reject"
 
         def refusing_hook(rel: str, rule: str) -> str:
             """git_hook() for a check that refuses a staged file: a refusal
             counts only when it names its rule, and a hook that hangs is told
-            apart. Its report is read as UTF-8, so it is asked for in UTF-8: a
-            git hook writes for the terminal, in the encoding PYTHONIOENCODING
-            names."""
+            apart."""
             try:
                 p = subprocess.run(
                     [c.path(rel)],
@@ -846,7 +848,7 @@ def probe(c: Check) -> None:
                     capture_output=True,
                     encoding="utf-8",
                     errors="replace",
-                    env=dict(env, PYTHONIOENCODING="utf-8"),
+                    env=env,
                     cwd=repo,
                     timeout=SIZE_PROBE_TIMEOUT,
                 )
@@ -920,17 +922,73 @@ def probe(c: Check) -> None:
                 expected.extend((n, rule) for rule in probed)
         rel = "git-hooks/pre-push"
         if rel not in c.broken:
-            a, z = "1" * 40, "0" * 40
+            # Build unreferenced commits in the temporary repo. No user identity,
+            # signing key, network, or commit hooks are needed.
+            identity = dict(
+                env,
+                GIT_AUTHOR_NAME="probe",
+                GIT_AUTHOR_EMAIL="probe@example.invalid",
+                GIT_COMMITTER_NAME="probe",
+                GIT_COMMITTER_EMAIL="probe@example.invalid",
+            )
+
+            def object_id(*argv: str, text: str = "") -> str:
+                rc, out, _ = run(["git", *argv], stdin=text, env=identity, cwd=repo)
+                if rc or not COMMIT.fullmatch(out.strip()):
+                    raise ValueError(argv[0])
+                return out.strip()
+
+            def commit(path: str) -> str:
+                tree = object_id("mktree", text=f"100644 blob {blob}\t{path}\n")
+                return object_id("commit-tree", tree, "-m", "test: probe")
+
+            try:
+                blob = object_id("hash-object", "-w", "--stdin", text="PROBE=1\n")
+                ordinary = commit("probe.txt")
+                listed = commit(PROBE_LISTED)
+            except ValueError as exc:
+                c.add(
+                    "probe",
+                    "warn",
+                    f"pre-push not probed: git {exc} failed in a temp dir",
+                )
+                log_check()
+                return
+
+            z = "0" * len(ordinary)
             args = ["origin", "https://example.invalid/probe.git"]
             results = [
-                (label, want, git_hook(rel, args, f"refs/heads/probe {a} {ref} {z}\n"))
-                for ref, want, label in (
-                    ("refs/heads/probe", "accept", "push of a branch"),
-                    ("refs/heads/main", "reject", "push to main"),
+                (
+                    label,
+                    want,
+                    git_hook(
+                        rel,
+                        args,
+                        f"refs/heads/probe {oid} refs/heads/{ref} {z}\n",
+                        rule,
+                    ),
+                )
+                for oid, ref, want, label, rule in (
+                    (ordinary, "probe", "accept", "push of a branch", ""),
+                    (
+                        ordinary,
+                        "main",
+                        "reject",
+                        "push to main",
+                        "pre-push.protected-branch",
+                    ),
+                    (
+                        listed,
+                        "probe",
+                        "reject",
+                        "push of a listed path",
+                        "pre-push.never-stage",
+                    ),
                 )
             ]
             if probe_results(c, "pre-push", results):
                 expected.append(("pre-push", "pre-push.protected-branch"))
+                expected.append(("pre-push", "pre-push.never-stage"))
         log_check()
 
 

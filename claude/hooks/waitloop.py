@@ -1,8 +1,12 @@
 """The wait group of bash-guard.py: warns about a waiting loop, refuses nothing.
 
-A `while`/`until` loop that sleeps, spins idle on a command or breaks out of
-`while true`/`until false`, or a `for` loop that sleeps and breaks, gets a
-note with the foreground alternative (see bash-guard.py). bash-guard.py
+A waiting loop is a `while`/`until` loop that sleeps, spins idle on a command or
+breaks out of `while true`/`until false`, or a `for` loop that sleeps and breaks.
+Leaving by `exit` or `return` counts as breaking; a `for` loop that sleeps but
+never breaks (a counted batch) gets no note. The note names the foreground
+alternative. Each `if` entry passes its keyword (`wait sleep`, `wait while`, ...)
+and warns only about a loop it owns: the first of those words that starts a
+command of the line, `sleep` when none does. So a line gets one note. bash-guard.py
 imports polls() and WAIT_NOTE from here; without this file it gives no note
 and still decides every other group. Stdlib only.
 """
@@ -79,7 +83,7 @@ def mask_single_quoted(cmd: str) -> str:
 
 def segments(
     cmd: str, bodies: list[tuple[str, bool]]
-) -> list[tuple[list[str], list[str], list[str]]]:
+) -> list[tuple[list[str], list[str], list[str], str]]:
     """The simple commands of a line in order, keywords kept, redirects dropped.
 
     Each comes with the text a heredoc or here-string feeds to its stdin, and
@@ -98,6 +102,7 @@ def segments(
     seg: list[str] = []
     fed: list[str] = []
     expanded: list[str] = []
+    before = ""
     redirect = ""
     for t in tokenize(mask_single_quoted(HEREDOC.sub(keep, cmd))):
         if redirect == "<<<":
@@ -110,13 +115,14 @@ def segments(
             redirect = ""
         elif t in SEPARATORS or (set(t) <= set(";&|\n()") and t):
             if seg:
-                out.append((seg, fed, expanded))
+                out.append((seg, fed, expanded, before))
+            before = t
             seg, fed, expanded = [], [], []
         elif set(t) <= set("<>&") and t:
             redirect = t
         else:
             seg.append(t)
-    return out + [(seg, fed, expanded)] if seg else out
+    return out + [(seg, fed, expanded, before)] if seg else out
 
 
 def waits(kind: str, cond: list[str], body: list[str]) -> bool:
@@ -133,11 +139,12 @@ def waits(kind: str, cond: list[str], body: list[str]) -> bool:
 
 
 def poll_loop(cmd: str, depth: int = 0, outer: tuple = ()) -> str:
-    """The `if` entry that owns the first waiting loop of the line, or "".
+    """The keyword (sleep, while, until, for) that stands for the first
+    waiting loop of the line, or "".
 
     The loop may sit in text the line hands to a shell: `sh -c`, `eval`, a
     heredoc or here-string fed to a shell's stdin, or a substitution outside
-    single quotes (an unquoted heredoc body included). The owner is the first
+    single quotes (an unquoted heredoc body included). The keyword is the first
     of `sleep`, `while`, `until` and `for` that starts a command of the line
     itself, in reading order, and `sleep` when none does. Each open loop is a
     frame [kind, part, {part: command names}]; `do` moves from the condition
@@ -149,7 +156,7 @@ def poll_loop(cmd: str, depth: int = 0, outer: tuple = ()) -> str:
     first = ""
     found = False
     bodies = list(outer)
-    for seg, fed, expanded in segments(cmd, bodies):
+    for seg, fed, expanded, before in segments(cmd, bodies):
         if found and first:
             return first
         inner = [
@@ -169,9 +176,14 @@ def poll_loop(cmd: str, depth: int = 0, outer: tuple = ()) -> str:
                 break
             elif word == "do" and frames:
                 frames[-1][1] = "body"
+            elif word in ("if", "case") and frames:
+                frames[-1][2]["conditional"] = True
+                if word == "case":
+                    break
             elif word == "done" and frames:
                 kind, _, parts = frames.pop()
-                found = found or waits(kind, parts["cond"], parts["body"])
+                if not parts.get("once"):
+                    found = found or waits(kind, parts["cond"], parts["body"])
                 if frames:
                     names = [n for n in parts["cond"] + parts["body"] if n not in EXITS]
                     frames[-1][2][frames[-1][1]] += names
@@ -181,7 +193,19 @@ def poll_loop(cmd: str, depth: int = 0, outer: tuple = ()) -> str:
         argv = strip_wrappers(seg)
         name = name_of(argv)
         if name and frames:
-            frames[-1][2][frames[-1][1]].append(name)
+            kind, part, parts = frames[-1]
+            # A standalone break ends the first turn. Keep conditional exits
+            # such as "test ... && break" and breaks inside an if or case.
+            if (
+                kind != "for"
+                and part == "body"
+                and seg == ["break"]
+                and before in (";", "\n")
+                and not parts.get("conditional")
+                and "continue" not in parts["body"]
+            ):
+                parts["once"] = True
+            parts[part].append(name)
         given = inner_command(argv)  # eval, sh -c, find -exec, ...
         if given:
             inner.append(given)

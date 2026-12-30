@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from claude.hooks.shellwords import pipelines
+
 HOOKS = Path(__file__).resolve().parents[1]
 GUARD = HOOKS / "bash-guard.py"
 NEVER_STAGE = HOOKS.parent / "config" / "never-stage.txt"
@@ -100,6 +102,9 @@ def run(env, cmd, cwd=None, args=()):
 BLOCK = [
     # remotes and pushes
     "git push evil feat",
+    "git push 2 >&1",
+    "git push '2'>&1",
+    r"git push \2>&1",
     "git -C . push evil feat",
     "git push origin feat | git push evil feat",
     "git remote add evil https://evil",
@@ -213,9 +218,24 @@ def test_git_C_into_repo_from_elsewhere(env):
     assert run(env, f"cd {env['repo']} && git add .env", cwd=env["root"]) == "block"
 
 
+@pytest.mark.parametrize(
+    "cmd,plain",
+    [
+        ("git push 2>&1", "git push"),
+        ("git push >/dev/null 2>&1", "git push"),
+        ("git push origin feat 2>&1", "git push origin feat"),
+        ("git push 2>&1>/dev/null", "git push"),
+    ],
+)
+def test_push_redirects(env, cmd, plain):
+    assert pipelines(cmd) == pipelines(plain)
+    assert run(env, cmd) == run(env, plain)
+
+
 def test_push_from_main_with_no_refspec(env, tmp_path):
     git(tmp_path, "init", "-q", "-b", "main")
     assert run(env, "git push", cwd=tmp_path) == "block"
+    assert run(env, "git push origin 2>&1", cwd=tmp_path) == "block"
     assert run(env, "git push origin HEAD", cwd=tmp_path) == "block"
 
 
@@ -426,11 +446,33 @@ def test_a_push_to_a_url_is_refused_without_repeating_it(env, tmp_path, remote):
     assert "h.example" not in (tmp_path / "s" / "events.jsonl").read_text()
 
 
+@pytest.mark.parametrize("sub", ["send-pack", "http-push"])
+def test_push_without_the_pre_push_hook_is_refused(env, tmp_path, sub):
+    cmd = f"git {sub} --force https://github.com/o/r main"
+    p = raw(env, cmd, tmp_path / "s", args=["git", "git"])
+    assert p.returncode == 2
+    assert p.stderr.splitlines()[0].endswith("[git.push-remote]")
+    (event,) = logged(tmp_path / "s")
+    assert (event["kind"], event["rule"]) == ("block", "git.push-remote")
+    assert "github.com" not in p.stderr
+    assert "github.com" not in (tmp_path / "s" / "events.jsonl").read_text()
+
+
 def test_a_push_to_another_remote_names_it(env, tmp_path):
     p = raw(env, "git push upstream feat", tmp_path / "s")
     assert p.returncode == 2
     (e,) = logged(tmp_path / "s")
     assert e["reason"] == "push to remote 'upstream' is not allowed; only origin"
+
+
+def test_attribution_refusal_keeps_github_text_private(env, tmp_path):
+    cmd = "gh pr create --title 'unpublished-title' --body 'Built by: test-author'"
+    p = raw(env, cmd, tmp_path, args=["gh", "gh"])
+    assert p.returncode == 2 and "[gh.attribution]" in p.stderr
+    (event,) = logged(tmp_path)
+    assert (event["kind"], event["rule"]) == ("block", "gh.attribution")
+    for text in ("unpublished-title", "test-author"):
+        assert text not in p.stderr and text not in json.dumps(event)
 
 
 def test_ask_names_its_rule_and_is_logged(env, tmp_path):
@@ -510,10 +552,11 @@ def test_quick_look_needs_no_helpers(env, tmp_path):
 def test_guard_works_without_the_log_helper(env, tmp_path):
     alone = tmp_path / "hooks"
     alone.mkdir()
+    shutil.copy(HOOKS / "guardcore.py", alone)
     shutil.copy(GUARD, alone / "bash-guard.py")
     shutil.copy(HOOKS / "shellwords.py", alone / "shellwords.py")
-    shutil.copy(HOOKS / "guardcore.py", alone)
     shutil.copy(HOOKS / "shellrun.py", alone / "shellrun.py")
+    shutil.copy(HOOKS / "gitconfigguard.py", alone / "gitconfigguard.py")
     p = raw(
         env, "git commit --no-verify -m x", tmp_path / "s", guard=alone / GUARD.name
     )
@@ -524,28 +567,60 @@ def test_guard_works_without_the_log_helper(env, tmp_path):
     assert not (tmp_path / "s").exists()
 
 
+def test_missing_docker_helper_refuses_only_docker_and_podman(env, tmp_path):
+    for file in HOOKS.glob("*.py"):
+        if file.name != "dockerguard.py":
+            shutil.copy(file, tmp_path)
+    state = tmp_path / "s"
+    guard = tmp_path / GUARD.name
+    for cmd in ("docker run node", "podman container create node"):
+        p = raw(env, cmd, state, args=["docker"], extra={"PYTHONPATH": ""}, guard=guard)
+        assert p.returncode == 2 and not p.stdout
+        assert "[internal.crash]" in p.stderr and "Next: run /kit" in p.stderr
+    assert [e["rule"] for e in logged(state)] == ["internal.crash"] * 2
+    assert raw(env, "git status", state, guard=guard).returncode == 0
+
+
+@pytest.mark.parametrize("how", ["missing", "damaged", "cut short"])
+@pytest.mark.parametrize(
+    "name", ["guardcore.py", "shellrun.py", "shellwords.py", "gitconfigguard.py"]
+)
+def test_a_guard_that_cannot_load_a_helper_says_so(env, tmp_path, name, how):
+    hooks = tmp_path / "kit" / "hooks"
+    hooks.mkdir(parents=True)
+    for file in HOOKS.glob("*.py"):
+        shutil.copy(file, hooks)
+    text = {"missing": None, "damaged": "def (", "cut short": "import re\n"}[how]
+    (hooks / name).unlink()
+    if text:
+        (hooks / name).write_text(text)
+    p = raw(env, "git status", tmp_path / "s", guard=hooks / GUARD.name)
+    assert p.returncode == 2 and not p.stdout
+    assert p.stderr.splitlines() == [
+        f"BLOCKED: bash-guard cannot load {name} [internal.crash]",
+        "Next: run /kit to see what is broken, then run the command again.",
+    ]
+    assert [e["rule"] for e in logged(tmp_path / "s")] == ["internal.crash"]
+
+
 def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    for name in (
+    names = [
         "bash-guard.py",
-        "kitlog.py",
+        "gitconfigguard.py",
         "guardcore.py",
+        "kitlog.py",
         "shellrun.py",
-        "shellwords.py",
-    ):
+    ]
+    names.append("shellwords.py")
+    for name in names:
         shutil.copy(HOOKS / name, hooks / name)
     p = raw(
         env, "git commit --no-verify -m x", tmp_path / "s", guard=hooks / GUARD.name
     )
     assert p.returncode == 2 and len(logged(tmp_path / "s")) == 1
-    assert sorted(f.name for f in hooks.iterdir()) == [
-        "bash-guard.py",
-        "guardcore.py",
-        "kitlog.py",
-        "shellrun.py",
-        "shellwords.py",
-    ]
+    assert sorted(f.name for f in hooks.iterdir()) == names
 
 
 def guard_rules():
@@ -554,7 +629,9 @@ def guard_rules():
     names = (
         "bash-guard.py",
         "guardcore.py",
+        "dockerguard.py",
         "ghguard.py",
+        "prattribution.py",
         "mergeguard.py",
         "gitconfigguard.py",
     )
@@ -574,9 +651,13 @@ def guard_rules():
 
 def git_hook_rules():
     text = "".join((HOOKS.parent / "git-hooks" / n).read_text() for n in GIT_HOOKS)
-    text += (HOOKS / "filesize.py").read_text()  # run by both commit hooks
-    text += GUARD.read_text() + (HOOKS / "guardcore.py").read_text()
+    for name in ("filesize.py", "mergecheck.py"):  # run by both commit hooks
+        text += (HOOKS / name).read_text()
+    text += (
+        HOOKS / "guardcore.py"
+    ).read_text()  # `bash-guard.py pre-commit`, run by pre-commit
     text += (HOOKS / "pr_merge_guard.py").read_text()  # run by pre-push
+    text += (HOOKS / "outgoing.py").read_text()
     return set(re.findall(r"\b(?:commit-msg|pre-commit|pre-push)\.[a-z][a-z-]+", text))
 
 
@@ -588,7 +669,7 @@ def test_every_refusal_has_a_rule_id():
         assert rule.split(".")[0] in ("git", "docker", "fetch", "sql", "gh", "parse"), (
             rule
         )
-    assert len(git_hook_rules()) == 18, git_hook_rules()
+    assert len(git_hook_rules()) == 28, git_hook_rules()
 
 
 def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
@@ -600,6 +681,8 @@ def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
     assert len(found) == 4, found
     rules |= found
+    formatter = (HOOKS / "post-edit-format.py").read_text()
+    rules.update(re.findall(r'"(format\.[a-z-]+)"', formatter))
     listed = {}
     for page in sorted((REPO / "docs-source").glob("*.md")):
         for line in page.read_text().splitlines():

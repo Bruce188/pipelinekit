@@ -663,15 +663,15 @@ footer {
              {"label": "permissions.ask", "tip": "Prompt before editing Claude config or destructive git"},
              {"label": "attribution off", "tip": "No co-author trailer or PR footer"}]},
   {"name": "Claude Code hooks", "color": "#f59e0b", "count": "4 scripts",
-   "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch and SQL rules"},
+   "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch, SQL, gh and pull request merge rules"},
              {"label": "block-bare-repo-markers.py", "tip": "PreToolUse Edit/Write"},
              {"label": "post-edit-format.py", "tip": "PostToolUse Edit/Write: prettier"},
              {"label": "session-check.py", "tip": "Startup self-check and open-work count, resume side session note"}]},
   {"name": "Git hooks", "color": "#3b82f6", "count": "global core.hooksPath",
    "chips": [{"label": "commit-msg", "tip": "Conventional commits, no attribution or emoji"},
-             {"label": "pre-commit", "tip": "never-stage paths, gitleaks on staged changes, file size limit"},
-             {"label": "pre-merge-commit", "tip": "Never-stage list, secret scan and file size limit on merges made without conflicts"},
-             {"label": "pre-push", "tip": "No pushes to main or master, none that close an open PR as merged"}]},
+             {"label": "pre-commit", "tip": "never-stage paths, gitleaks on staged changes and local merge history, file size limit"},
+             {"label": "pre-merge-commit", "tip": "Never-stage list, secret scan of changes and local history, and file size limit on clean merges"},
+             {"label": "pre-push", "tip": "Checks outgoing commits for listed paths and secrets, protects main and master and checks open PRs"}]},
   {"name": "Skills", "color": "#10b981", "count": "10 skills",
    "chips": [{"label": "dotnet-conventions"}, {"label": "deploy"}, {"label": "exchange-api-keys"},
              {"label": "docs-writer"},
@@ -901,6 +901,8 @@ footer {
 </tr>
 </tbody>
 </table>
+<p><code>bash-guard.py</code> blocks <code>git send-pack</code> and <code>git http-push</code> under <code>git.push-remote</code> because both skip the <code>pre-push</code> hook. Use <code>git push origin &lt;branch&gt;</code> to run the hook.</p>
+<p><code>pre-push</code> checks each outgoing commit, including commits made by <code>git cherry-pick</code> or pushed after <code>git update-ref</code>. It refuses a path on the <a href="hooks.html#the-never-stage-list">never-stage list</a> under <code>pre-push.never-stage</code> and a secret found by <code>gitleaks</code> under <code>pre-push.secret</code>. Deleting the file in a later commit still leaves the earlier commit in the push.</p>
 <p>Every refusal and question of the hooks carries a rule id, such as <code>git.force-push</code> or <code>git.config-indirect</code>; <a href="hooks.html#rule-ids-and-the-event-log">the rule id list</a> names them all.</p>
 <h2 id="claude-md-template">CLAUDE.md template</h2>
 <p><code>claude/CLAUDE.md.template</code> is 102 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>

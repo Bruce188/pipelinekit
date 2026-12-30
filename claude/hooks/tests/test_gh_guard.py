@@ -1,5 +1,4 @@
-"""bash-guard.py's gh group: `gh api` may read, but not change refs, rulesets
-or branch protection on GitHub (#377)."""
+"""bash-guard.py's gh group: protected writes and attribution in GitHub text."""
 
 from __future__ import annotations
 
@@ -22,6 +21,29 @@ UNPARSABLE = "block parse.unparsable"
 REF = "repos/o/r/git/refs/heads/main"
 
 CASES = [
+    (
+        "curl -X PUT https://api.github.com/repos/o/r/contents/F "
+        '-d \'{"branch":"main"}\'',
+        REFS,
+    ),
+    (
+        "curl -X PUT https://api.github.com/repos/o/r/contents/F "
+        '-d \'{"branch":"feat"}\'',
+        "allow",
+    ),
+    (
+        "gh api graphql -f query='mutation($b:String!){createCommitOnBranch("
+        "input:{branch:{branchName:$b}}){clientMutationId}}' -f b=master",
+        REFS,
+    ),
+    (
+        "gh api graphql -f query='mutation($b:String!){createCommitOnBranch("
+        "input:{branch:{branchName:$b}}){clientMutationId}}' -f b=feat",
+        "allow",
+    ),
+    ("gh api repos/o/r/pulls --jq $Q", UNPARSABLE),
+    ('gh api "`echo endpoint`"', "allow"),
+    ("gh api `echo endpoint`", UNPARSABLE),
     # writes to a ref, in every spelling of the method
     (f"gh api -X PATCH {REF} -F sha=abc -F force=true", REFS),
     (f"gh api --method PATCH {REF} -f sha=abc", REFS),
@@ -117,7 +139,50 @@ CASES = [
     ("gh api --paginate repos/o/r/git/refs/heads", "allow"),
     ("gh api graphql -f query='query { viewer { login } }'", "allow"),
     ('gh api graphql -f query=\'{ repository(owner:"o", name:"r") { id } }\'', "allow"),
-    ("gh api $E", "allow"),
+    ("gh api $E", UNPARSABLE),
+    ('gh api "$E"', "allow"),
+    ('gh api repos/o/r/pulls --jq "$Q"', "allow"),
+    ('M="-X PUT"; gh api $M repos/o/r/pulls/7/merge', UNPARSABLE),
+    (f"gh api $M {REF}", UNPARSABLE),
+    ("gh api repos/o/r/rulesets/1 $M", UNPARSABLE),
+    ("gh api graphql $ARGS", UNPARSABLE),
+    ("gh api graphql -f $KEY=x", UNPARSABLE),
+    ("gh api graphql -f query='{viewer{login}}' -F n=$PR", "allow"),
+    ("gh api graphql -f query='{viewer{login}}' -F owner=\"$OWNER\"", "allow"),
+    ("gh api graphql -f query='{viewer{login}}' -F body=@note.md", "allow"),
+    ("gh api graphql -f query='{viewer{login}}' -f title='deleteRef fails'", "allow"),
+    ("gh alias set rmrule 'api -X DELETE repos/o/r/rulesets/1'", RULES),
+    ("gh alias set rmrule '!gh api -X DELETE repos/o/r/rulesets/1'", RULES),
+    ("gh alias set co 'pr checkout'", "allow"),
+    ("gh repo sync o/r --force", REFS),
+    ("gh repo sync o/r", "allow"),
+    ("gh api -X PUT repos/o/r/contents/F -f branch=main", REFS),
+    ("gh api -X DELETE repos/o/r/contents/F -f branch=master", REFS),
+    ("gh api -X GET repos/o/r/contents/F -f branch=main", "allow"),
+    ("gh api -X PUT repos/o/r/contents/F -f branch=feat", "allow"),
+    (
+        "gh api graphql -f query='mutation{createCommitOnBranch(input:"
+        '{branch:{branchName:"main"}}){clientMutationId}}\'',
+        REFS,
+    ),
+    (
+        "gh api graphql -f query='mutation{createCommitOnBranch(input:"
+        '{branch:{branchName:"feat"}}){clientMutationId}}\'',
+        "allow",
+    ),
+    (
+        'curl -X DELETE -H "Authorization: Bearer $GH_TOKEN" '
+        "https://api.github.com/repos/o/r/rulesets/1",
+        RULES,
+    ),
+    (f"curl -X PATCH https://api.github.com/{REF} -d '{{}}'", REFS),
+    ("curl -X PUT https://api.github.com/repos/o/r/branches/main/protection", PROT),
+    ("wget --method=DELETE https://api.github.com/repos/o/r/rulesets/1", RULES),
+    ("curl -d x https://api.github.com/repos/o/r/rulesets", RULES),
+    ("curl -X DELETE https://example.org/repos/o/r/rulesets", "allow"),
+    ("curl https://api.github.com/repos/o/r/rulesets/1", "allow"),
+    (f"curl -X GET https://api.github.com/{REF}", "allow"),
+    ("wget https://api.github.com/repos/o/r/branches/main/protection", "allow"),
     (
         "gh api graphql -f query='query($o:String!)"
         '{repository(owner:$o,name:"r"){id}}\' -F o=x',
@@ -137,7 +202,12 @@ def verdict(cmd: str, groups: list[str], cwd: Path) -> str:
     e = dict(os.environ, PIPELINEKIT_LOG="0")
     payload = json.dumps({"tool_input": {"command": cmd}, "cwd": str(cwd)})
     p = subprocess.run(
-        [str(GUARD), *groups], input=payload, capture_output=True, text=True, env=e
+        [str(GUARD), *groups],
+        input=payload,
+        capture_output=True,
+        text=True,
+        env=e,
+        timeout=10,
     )
     if p.returncode == 2:
         first = p.stderr.splitlines()[0]
@@ -152,21 +222,112 @@ def verdict(cmd: str, groups: list[str], cwd: Path) -> str:
 
 
 @pytest.mark.parametrize("cmd,expected", CASES, ids=[c for c, _ in CASES])
-def test_gh_api_writes(cmd, expected, tmp_path):
-    # as settings.json runs it for `gh *`, and with every group
-    assert verdict(cmd, ["gh", "gh"], tmp_path) == expected
-    assert verdict(cmd, [], tmp_path) == expected
+def test_gh_api_writes(cmd, expected, tmp_path, guard_verdict):
+    # the group on its own, and every group, as settings.json runs it
+    assert guard_verdict(cmd, tmp_path, {"gh"}) == expected
+    assert guard_verdict(cmd, tmp_path) == expected
 
 
 def test_other_groups_leave_gh_alone(tmp_path):
     assert verdict(f"gh api -X DELETE {REF}", ["git", "git"], tmp_path) == "allow"
 
 
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "gh pr create --draft --title fix --body 'Summary\n\nBuilt by: Claude Opus'",
+        "gh pr edit 12 --body='Changes\nco-authored-by: Codex'",
+        "gh issue create --title 'Fix (Generated with Claude Code)' --body ok",
+        "gh pr --repo o/r create --title='BUILT BY a bot'",
+        "gh pr edit 7 -b 'Details\n\nAuthor: Claude Sonnet 4.6'",
+        "gh issue create -t'Generated with Copilot'",
+        "gh pr create -dt=Fix -b'Fix\n— GPT-6.3 Astra through Codex (xhigh effort)'",
+        "gh pr edit --body $'Summary\\n\\nClaude Opus'",
+        "gh issue create --body 'Summary\n**By:** ChatGPT'",
+        "gh issue create --label '--title' --body 'Built by: Claude Opus'",
+        "gh pr edit 2 --body 'Fix\n\nSigned-off-by: GPT-5.3-Codex'",
+        "gh pr edit 4 --body 'Author: Claude Opus <bot@example.invalid>'",
+        "gh issue create --body 'Details\n\n\U0001f916 Claude Code'",
+        "gh pr edit 7 --body 'Notes\nClaude 3.5 Sonnet'",
+        "gh pr create --body 'Notes\n— Claude Opus and GPT-6.3 Astra'",
+        "gh pr create --body \"$(cat <<'EOF'\nBuilt by: Claude Opus\nEOF\n)\"",
+    ],
+)
+def test_attribution_in_title_or_body(cmd, tmp_path):
+    assert verdict(cmd, ["gh", "gh"], tmp_path) == "block gh.attribution"
+    assert verdict(cmd, [], tmp_path) == "block gh.attribution"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "gh pr create --title 'Fix Claude Code setup' --body 'Closes #7'",
+        "gh pr edit 7 --body 'Claude Opus and GPT-6.3 work.\nCodex tests pass.'",
+        "gh issue create --body 'Compare Gemini and Claude' --label 'Built by hand'",
+        "gh pr edit 7 --add-label '--body-file' --title 'Fix'",
+        "gh pr create --title 'Fix $HOME expansion' --body 'Quote `$PATH`'",
+        "gh pr create --body \"$(cat <<'EOF'\nSummary\n\nCloses #7\nEOF\n)\"",
+        "gh pr list --search 'Built by: Codex'",
+        "gh issue edit 12 --body 'Generated with Codex'",
+        "echo 'Built by: Claude' && gh pr edit 12 --add-label docs",
+    ],
+)
+def test_clean_or_unrelated_text(cmd, tmp_path):
+    assert verdict(cmd, ["gh", "gh"], tmp_path) == "allow"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "gh pr create --body-file 'pr text.md'",
+        "gh pr edit 7 --body-file='pr text.md'",
+        "gh issue create -F'pr text.md'",
+        "cd sub && gh pr create -F 'pr text.md'",
+        "env -C sub gh pr edit --body-file 'pr text.md'",
+    ],
+)
+def test_body_file_in_command_directory(cmd, tmp_path):
+    folder = tmp_path / "sub" if "sub " in cmd else tmp_path
+    folder.mkdir(exist_ok=True)
+    body = folder / "pr text.md"
+    body.write_text("Summary\n\nGenerated with Copilot\n")
+    assert verdict(cmd, ["gh", "gh"], tmp_path) == "block gh.attribution"
+    body.write_text("Summary\n\nCloses #7\n")
+    assert verdict(cmd, ["gh", "gh"], tmp_path) == "allow"
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        "--body-file missing",
+        "--body-file -",
+        "-F pipe",
+        '--body-file="$FILE"',
+        '--body "$BODY"',
+        '--title="$(cat title)"',
+    ],
+)
+def test_uncheckable_text_is_refused(flags, tmp_path):
+    os.mkfifo(tmp_path / "pipe")
+    cmd = f"gh pr edit 7 {flags}"
+    assert verdict(cmd, ["gh", "gh"], tmp_path) == UNPARSABLE
+
+
+# What bash-guard.py loads for every command.
+BASE_FILES = (
+    "bash-guard.py",
+    "guardcore.py",
+    "gitconfigguard.py",
+    "shellrun.py",
+    "shellwords.py",
+)
+
+
 def test_a_gh_check_leaves_nothing_beside_the_hooks(tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    copied = ("bash-guard.py", "guardcore.py", "shellrun.py", "shellwords.py")
-    for name in (*copied, "ghguard.py", "mergeguard.py"):
+    copied = (*BASE_FILES, "ghguard.py", "mergeguard.py", "prattribution.py")
+    for name in copied:
         shutil.copy(HOOKS / name, hooks / name)
     payload = json.dumps(
         {"tool_input": {"command": f"gh api -X DELETE {REF}"}, "cwd": str(tmp_path)}
@@ -180,55 +341,76 @@ def test_a_gh_check_leaves_nothing_beside_the_hooks(tmp_path):
         env=e,
     )
     assert p.returncode == 2 and "[gh.refs-write]" in p.stderr
-    assert sorted(f.name for f in hooks.iterdir()) == [
-        "bash-guard.py",
-        "ghguard.py",
-        "guardcore.py",
-        "mergeguard.py",
-        "shellrun.py",
-        "shellwords.py",
-    ]
+    assert sorted(f.name for f in hooks.iterdir()) == sorted(copied)
 
 
-def test_without_ghguard_a_gh_command_is_refused(tmp_path):
-    hooks = tmp_path / "hooks"
-    hooks.mkdir()
-    for name in ("bash-guard.py", "guardcore.py", "shellrun.py", "shellwords.py"):
-        shutil.copy(HOOKS / name, hooks / name)
-    e = dict(os.environ, PIPELINEKIT_LOG="0")
+@pytest.mark.parametrize("missing", ["ghguard.py", "mergeguard.py"])
+@pytest.mark.parametrize("broken", [None, "", "def unfinished("])
+def test_cannot_load_helper(tmp_path, missing, broken):
+    for name in (*BASE_FILES, "ghguard.py", "mergeguard.py", "kitlog.py"):
+        if name != missing:
+            shutil.copy(HOOKS / name, tmp_path)
+    if broken is not None:
+        (tmp_path / missing).write_text(broken)
+    e = dict(os.environ, PIPELINEKIT_STATE_DIR=str(tmp_path))
 
-    def run(cmd: str) -> int:
-        payload = json.dumps({"tool_input": {"command": cmd}, "cwd": str(tmp_path)})
+    def run(cmd):
         return subprocess.run(
-            [str(hooks / "bash-guard.py")],
-            input=payload,
+            [str(tmp_path / "bash-guard.py")],
+            input=json.dumps({"tool_input": {"command": cmd}}),
             capture_output=True,
             text=True,
             env=e,
-        ).returncode
+        )
 
-    assert run("gh api repos/o/r/pulls") == 2
-    assert run("git status") == 0
+    assert run("git status").returncode == 0
+    p = run("gh pr merge 1")
+    assert p.returncode == 2 and "[internal.crash]" in p.stderr
+    assert f"cannot load {missing}" in p.stderr
+    assert f"cannot load {missing}" in (tmp_path / "events.jsonl").read_text()
 
 
-# The merge rule reads mergeguard.py, also for a command name known only at
-# run time; without it, the rule refuses rather than lets a merge through.
-@pytest.mark.parametrize("cmd", ["gh pr merge 1", '"$GH" pr merge 1'])
-def test_without_mergeguard_the_merge_rule_refuses(tmp_path, cmd):
-    for name in (
-        "bash-guard.py",
-        "guardcore.py",
-        "shellrun.py",
-        "shellwords.py",
-        "ghguard.py",
-    ):
-        shutil.copy(HOOKS / name, tmp_path / name)
-    payload = json.dumps({"tool_input": {"command": cmd}, "cwd": str(tmp_path)})
+@pytest.mark.parametrize("prefix", ["", "!gh "])
+def test_saved_write_alias(tmp_path, monkeypatch, prefix):
+    monkeypatch.setenv("GH_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "config.yml").write_text(
+        f"aliases:\n    rmrule: '{prefix}api -X DELETE repos/o/r/rulesets/1'\n"
+    )
+    assert verdict("gh rmrule", [], tmp_path) == RULES
+
+
+@pytest.mark.parametrize("folder", [".claude", "custom"])
+def test_installed_merge_step(tmp_path, folder):
+    home = tmp_path / folder
+    hooks = home / "hooks"
+    hooks.mkdir(parents=True)
+    for name in (*BASE_FILES, "ghguard.py", "mergeguard.py"):
+        shutil.copy(HOOKS / name, hooks)
+    ship = home / "skills/ship/ship.py"
+    ship.parent.mkdir(parents=True)
+    shutil.copy(HOOKS.parent / "skills/ship/ship.py", ship)
     p = subprocess.run(
-        [str(tmp_path / "bash-guard.py"), "merge"],
-        input=payload,
+        [str(hooks / "bash-guard.py")],
+        input=json.dumps({"tool_input": {"command": "gh pr merge 5"}}),
         capture_output=True,
         text=True,
-        env=dict(os.environ, PIPELINEKIT_LOG="0"),
+        env=dict(os.environ, HOME=str(tmp_path), CLAUDE_HOME=str(home)),
     )
-    assert p.returncode == 2 and "[internal.crash]" in p.stderr, p.stderr
+    assert p.returncode == 2
+    assert f"python3 ~/{folder}/skills/ship/ship.py merge <pr>" in p.stderr
+
+
+def test_saved_shell_alias_checks_pr_text(tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "config.yml").write_text(
+        "aliases:\n    publish: '!gh pr create --body \"$1\"'\n"
+    )
+    assert (
+        verdict("gh publish 'Built by a bot'", [], tmp_path) == "block gh.attribution"
+    )
+    assert verdict("gh publish 'Release notes'", [], tmp_path) == "allow"
+
+
+def test_defining_a_shell_alias_does_not_read_a_future_body_file(tmp_path):
+    cmd = """gh alias set publish '!gh pr create --body-file "$1"'"""
+    assert verdict(cmd, [], tmp_path) == "allow"

@@ -187,6 +187,70 @@ INDIRECT = [
     ("git config --rename-section foo alias", "git.config-indirect"),
 ]
 
+GLOBAL = "git.config-global"
+REMOTE = "git.remote-change"
+# A write to the global config through --file, by any path to it, and one that
+# keeps a changed push destination for later pushes.
+CONFIG_WRITE = [
+    ("git config -f ~/.gitconfig user.name x", GLOBAL),
+    ("git config -f~/.gitconfig user.name x", GLOBAL),
+    ("git config set -f ~/.gitconfig user.name x", GLOBAL),
+    ("git config --file=$HOME/.gitconfig --remove-section core", GLOBAL),
+    ("git config -f ~/.gitconfig --unset core.hooksPath", "git.config-hookspath"),
+    ("git config --fil ~/.config/git/config user.name x", GLOBAL),
+    ("git config --file /etc/../etc/gitconfig user.name x", GLOBAL),
+    ("git config -f ~/.gitconfi? user.name x", GLOBAL),
+    ("cd ~ && git config -f .gitconfig user.name x", GLOBAL),
+    ('cd "$HOME" && git config -f .gitconfig user.name x', GLOBAL),
+    ('git -C "$D" config -f .gitconfig user.name x', GLOBAL),
+    ("F=~/.gitconfig; git config -f $F user.name x", GLOBAL),
+    ("ls | xargs -I{} git config --file={} user.name x", GLOBAL),
+    ("ls | xargs -I{} git config -f {} user.name x", GLOBAL),
+    # git reads no option after the name, so this one only fails
+    ("ls | xargs git config user.name x -f", "allow"),
+    ("git config --remove-section core", "git.config-hookspath"),
+    ("git config remove-section CORE", "git.config-hookspath"),
+    ("git config -f .git/config --remove-section core", "git.config-hookspath"),
+    ("git config remote.origin.pushurl elsewhere", REMOTE),
+    ("git config --add remote.origin.url elsewhere", REMOTE),
+    ("git config --replace-all Remote.origin.PushURL elsewhere", REMOTE),
+    ("git config set url.elsewhere.pushInsteadOf origin", REMOTE),
+    ("git config url.elsewhere.insteadOf origin", REMOTE),
+    ("git config --unset remote.origin.pushurl", REMOTE),
+    ('git config "remote.$R.pushurl" elsewhere', REMOTE),
+    ("git config remote.origin.push HEAD:main", "git.push-all"),
+    ("git config remote.origin.push '+refs/heads/*'", "git.push-all"),
+    ("git config remote.origin.push heads/main", "git.push-all"),
+    ("git config remote.origin.push HEAD:feat", "git.push-remote"),
+    ("git config remote.origin.mirror true", "git.push-all"),
+    ("git config branch.feat.pushRemote up", "git.push-remote"),
+    ("git config remote.pushDefault up", "git.push-remote"),
+    ("git config branch.feat.remote up", "git.push-remote"),
+    ("git config --add branch.feat.remote https://h.example/r", "git.push-remote"),
+    ('git config branch.feat.remote "$R"', "git.push-remote"),
+    ("echo up | xargs git config branch.feat.remote", "git.push-remote"),
+    ("git config branch.feat.remote origin", "allow"),
+    ("git config branch.feat.remote .", "allow"),
+    ("git config branch.feat.remote", "allow"),
+    ("git config --unset branch.feat.remote", "allow"),
+    ("git commit -m 'git config branch.feat.remote up'", "allow"),
+    ("git config push.default matching", "git.push-all"),
+    ('git config push.default "$P"', "git.push-all"),
+    ("echo matching | xargs git config push.default", "git.push-all"),
+    ("git config push.default simple", "allow"),
+    ("git config --unset push.default", "allow"),
+    ("git config remote.origin.url", "allow"),
+    ("git config --get remote.origin.url", "allow"),
+    ("git config get remote.origin.pushurl", "allow"),
+    ("git config --get-all -f ~/.gitconfig user.name", "allow"),
+    ("git config --add remote.origin.fetch '+refs/x/*:refs/y/*'", "allow"),
+    ("git config -f .gitmodules submodule.a.url x", "allow"),
+    ('git -C "$D" config -f .gitmodules submodule.a.url x', "allow"),
+    ("git config --remove-section branch.feat", "allow"),
+    ("git ls-files -o", "allow"),
+    ("git commit -m 'git config remote.origin.pushurl x'", "allow"),
+]
+
 # Plumbing: commits made without `git commit` run no hooks, and an index
 # entry is staging.
 PLUMBING = [
@@ -261,6 +325,8 @@ PARSED = [
     ("git commit -m x \\\n  --no-verify", "git.no-verify"),
     ("git $(echo push) origin main", "parse.unparsable"),
     ("git $sub origin main", "parse.unparsable"),
+    ("git send-pack origin HEAD:refs/heads/main", "git.push-remote"),
+    ("git http-push https://example.com/r.git main", "git.push-remote"),
 ]
 
 # Comments, quotes, set -k, arithmetic and default assignments, aliases, brace
@@ -291,7 +357,7 @@ SHELL_READS = [
     ("git commit -m x {--no-verify,}", "git.no-verify"),
     ("{git,commit,--no-verify,-m,x}", "git.no-verify"),
     ("git commit -m x --no-verif{y..y}", "git.no-verify"),
-    ("/usr/bin/gi[t] push origin main", "git.push-protected"),
+    ("/usr/bin/gi[t] push origin main", "parse.unparsable"),
     ("git push origin 'refs/heads/*:refs/heads/*'", "git.push-all"),
     ("coproc n { git push origin main; }", "git.push-protected"),
     ("git pu?h origin main", "parse.unparsable"),
@@ -454,6 +520,7 @@ ALLOWED = [
     + WRAPPED
     + CONFIG_ENV
     + INDIRECT
+    + CONFIG_WRITE
     + PLUMBING
     + OVERRIDES
     + NESTED
@@ -466,6 +533,122 @@ ALLOWED = [
 )
 def test_route(env, cmd, want):
     assert verdict(env, cmd) == want
+
+
+def test_a_link_to_the_global_config_is_the_global_config(env, tmp_path, monkeypatch):
+    (tmp_path / "dotfiles").write_text("")
+    (tmp_path / ".gitconfig").symlink_to("dotfiles")
+    monkeypatch.setitem(GIT_ENV, "HOME", str(tmp_path))
+    monkeypatch.setitem(GIT_ENV, "XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    for name in ("dotfiles", ".gitconfig", "xdg/git/config"):
+        assert verdict(env, f"git config -f {tmp_path / name} a.b c") == GLOBAL, name
+    assert verdict(env, f"git config -f {tmp_path / 'other'} a.b c") == "allow"
+
+
+PLAIN = "git push"
+TO_MAIN = [("branch.feat.remote", "origin"), ("branch.feat.merge", "refs/heads/main")]
+UPSTREAM = [*TO_MAIN, ("push.default", "upstream")]
+
+
+@pytest.mark.parametrize(
+    "config,cmd,want",
+    [
+        ([], PLAIN, "allow"),
+        ([("branch.feat.remote", "origin")], PLAIN, "allow"),
+        ([("branch.feat.remote", "up")], PLAIN, "git.push-remote"),
+        ([("branch.feat.remote", "up")], "git push -u --tags", "git.push-remote"),
+        ([("branch.feat.remote", "up")], "git push origin feat", "allow"),
+        ([("branch.feat.remote", "https://h.example/r")], PLAIN, "git.push-remote"),
+        ([("branch.other.remote", "up")], PLAIN, "allow"),
+        ([("branch.feat.pushRemote", "up")], PLAIN, "git.push-remote"),
+        ([("remote.pushDefault", "up")], PLAIN, "git.push-remote"),
+        # pushRemote, then pushDefault, then remote.
+        (
+            [("branch.feat.pushRemote", "origin"), ("remote.pushDefault", "up")],
+            PLAIN,
+            "allow",
+        ),
+        (
+            [("remote.pushDefault", "origin"), ("branch.feat.remote", "up")],
+            PLAIN,
+            "allow",
+        ),
+        # What the command itself sets wins.
+        ([], "git -c branch.feat.remote=up push", "git.push-remote"),
+        ([], "git -c branch.feat.remote=origin push", "allow"),
+        (
+            [("branch.feat.remote", "up")],
+            "git -c branch.feat.remote=origin push",
+            "allow",
+        ),
+        (
+            [("branch.feat.remote", "up")],
+            "git -c branch.FEAT.remote=origin push",
+            "git.push-remote",
+        ),
+        # `.` pushes to a branch of the repository itself.
+        ([("branch.feat.remote", ".")], PLAIN, "allow"),
+        ([*UPSTREAM, ("branch.feat.remote", ".")], PLAIN, "git.push-protected"),
+        # One remote with another name is the one git takes.
+        ([("remote.origin.url", None)], PLAIN, "git.push-remote"),
+        # push.default: only upstream reaches a branch of another name.
+        (TO_MAIN, PLAIN, "allow"),
+        (TO_MAIN, "git -c push.default=current push origin", "allow"),
+        (TO_MAIN, "git -c push.default=simple push origin", "allow"),
+        (TO_MAIN, "git -c push.default=nothing push origin", "allow"),
+        (TO_MAIN, "git -c push.default=upstream push origin", "git.push-protected"),
+        (TO_MAIN, "git -c push.default=tracking push", "git.push-protected"),
+        (
+            TO_MAIN,
+            "git -c push.default=upstream push origin feat",
+            "git.push-protected",
+        ),
+        (UPSTREAM, PLAIN, "git.push-protected"),
+        (UPSTREAM, "git push origin feat", "git.push-protected"),
+        (UPSTREAM, "git push origin refs/heads/feat", "git.push-protected"),
+        (UPSTREAM, "git push origin feat:feat", "allow"),
+        (UPSTREAM, "git push origin HEAD", "allow"),
+        (UPSTREAM, "git push --delete origin feat", "allow"),
+        (UPSTREAM, "git -c push.default=simple push", "allow"),
+        ([], "git -c push.default=matching push origin", "git.push-all"),
+        ([], 'git -c push.default="$P" push origin', "git.push-all"),
+        (
+            [],
+            "echo matching | xargs -I{} git -c push.default={} push origin",
+            "git.push-remote",
+        ),
+        # The repository named on the command line, or one that is not known.
+        (
+            [("branch.feat.remote", "up")],
+            "cd / && git -C {repo} push",
+            "git.push-remote",
+        ),
+        (
+            [("branch.feat.remote", "up")],
+            "cd / && git --git-dir={repo}/.git push",
+            "git.push-remote",
+        ),
+        ([], 'git -C "$D" push', "parse.unparsable"),
+        ([], 'git -C "$D" -c push.default=upstream push origin', "parse.unparsable"),
+        ([], 'git -C "$D" push origin', "allow"),
+        ([], "git -C /no/such/folder push", "parse.unparsable"),
+    ],
+)
+def test_where_a_push_goes(env, tmp_path, config, cmd, want):
+    repo = make_repo(tmp_path / "repo")
+    git(repo, "config", "remote.origin.url", "https://h.example/origin")
+    git(repo, "config", "remote.up.url", "https://h.example/up")
+    for key, value in config:
+        git(repo, "config", *([key, value] if value else ["--unset", key]))
+    assert verdict(env, cmd.replace("{repo}", str(repo)), cwd=repo) == want
+
+
+def test_a_push_of_main_with_a_literal_push_default(env, tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
+    for value in ("current", "simple", "upstream", "nothing"):
+        cmd = f"git -c push.default={value} push origin"
+        assert verdict(env, cmd, cwd=repo) == "git.push-protected", value
 
 
 def test_an_alias_that_calls_itself_is_refused(env):
@@ -554,3 +737,200 @@ def test_runtime_option_values(env):
         "commit --am=$X",
     ):
         assert verdict(env, "git " + args) not in ("allow", "ask")
+
+
+@pytest.mark.parametrize(
+    "runner",
+    [
+        "busybox sh -c '{}'",
+        "ash -c '{}'",
+        "unshare -r {}",
+        "setpriv --reuid 1 {}",
+        "setarch x86_64 -R {}",
+        "prlimit --nofile=20 {}",
+        "systemd-run --user {}",
+        "fakeroot {}",
+        "faketime yesterday {}",
+        "faketime -f -1d {}",
+        "hyperfine '{}'",
+        "caffeinate -i {}",
+        "make -f - <<'END'\nx := $(shell {})\nEND",
+        "sem --id job {}",
+        "sem '{}'",
+        "tmux -c '{}'",
+        "make -f - <<'END'\nx:; {}\nEND",
+        "ssh-agent {}",
+        "sg users -c '{}'",
+        "uv run {}",
+        "nsenter -t 1 -m {}",
+        "linux64 {}",
+        "dbus-run-session -- {}",
+        "xvfb-run -a {}",
+        "mapfile -C '{}' -c 1",
+        "complete -C '{}' tool",
+        "compgen -C '{}' x",
+        "tmux new-session -d '{}'",
+        "tmux new-window bash -c '{}'",
+        "tmux send-keys '{}' Enter",
+        "echo '{}' | at now",
+        "ssh host '{}'",
+        "ssh -p 22 host {}",
+        "make -f - <<'END'\nx:\n\t{}\nEND",
+        "git config sendemail.tocmd '{}'",
+    ],
+)
+def test_rare_runner(runner, tmp_path, guard_verdict, env):
+    if runner == "uv run {}":
+        assert (
+            verdict(env, runner.format("git push origin main")) == "git.push-protected"
+        )
+    assert guard_verdict(runner.format("git status"), tmp_path) == "allow"
+    assert guard_verdict(runner.format("git push origin main"), tmp_path).startswith(
+        "block "
+    )
+
+
+@pytest.mark.parametrize(
+    "bad,good",
+    [
+        ("hash -p /bin/echo git", "hash -t git"),
+        (
+            "cd ~/.config/gh && printf x > config.yml; gh m 5",
+            "cd docs && printf x >config.yml; gh pr list",
+        ),
+        (
+            "printf x > $HOME/.config/gh/config.yml; gh m 5",
+            "printf x > ./config.yml; gh pr list",
+        ),
+        (
+            "git commit -m $(echo x --no-verify) --",
+            'git commit -m "$(echo x --no-verify)" --',
+        ),
+        ('gh alias set x "pr view $CMD"', "gh alias set x 'pr view'"),
+        ("GLOBIGNORE=gio; /usr/bin/gi? commit --no-verify", "git commit -m x"),
+        ("git commit -m x --no-verif?", "git log -- '*.py'"),
+        ('BASH_ALIASES[x]="git commit -m $CMD"', "BASH_ALIASES[x]='git status'"),
+        ('gh alias set x "$CMD"', "gh alias set x 'pr list'"),
+        (
+            "printf x > ~/.config/gh/config.yml >out; gh m 5",
+            "printf x >out; gh pr list",
+        ),
+        ("git commit -m $(echo x) --no-verify", 'git commit -m "$(echo x)"'),
+        ("printf x > ~/.config/gh/config.yml", "printf x > docs/gh/config.yml"),
+        ("printf x | tee $GH_CONFIG_DIR/config.yml", "cat ~/.config/gh/config.yml"),
+        ("git commit -m `printf 'x --no-verify'`", 'git commit -m "`echo x`"'),
+        ("git commit -m -- --no-verify", "git commit -m --message"),
+        (
+            "git config alias.x 'push origin HEAD:master'",
+            "git config alias.x 'push origin HEAD:topic'",
+        ),
+        ("git commit -m --no-verify --no-verify", "git commit -m --no-verify"),
+        (
+            'M=$(printf "x --no-verify"); git commit -m $M',
+            'M=$(printf "x --no-verify"); git commit -m "$M"',
+        ),
+        (
+            "rg ALLOW_MAIN_PUSH=1 | sh; git status",
+            "rg -n ALLOW_MAIN_PUSH file; git status",
+        ),
+        (
+            "git -c alias.x='!git push origin' x --all",
+            "git -c alias.x='!git push origin' x topic",
+        ),
+        (
+            "git -c alias.x='!git push origin' status",
+            "git -c alias.x='!git push origin' x topic",
+        ),
+        (
+            """python3 -c "print('gh pr merge')" >x; sh x""",
+            """python3 -c "print('gh pr merge')" """,
+        ),
+        ("""git clone -c alias.x='!git push origin' url""", "git clone url"),
+        (
+            "git commit -m $(printf 'x --no-verify')",
+            """git commit -m "$(printf 'x --no-verify')" """,
+        ),
+        (r"git merge $'\x{2d}-no-verify'", r"git commit -m $'\x{2d}x'"),
+        ("touch -- --no-verify; git merge *", "touch -- --no-verify; git log -- *"),
+        ('alias x="git commit -m $CMD"', "alias x='git commit -m x'"),
+        ('git config alias.x "$CMD"', "git config alias.x status"),
+        (
+            "env -u ALLOW_MAIN_PUSH git push origin topic",
+            "env -u OTHER git push origin topic",
+        ),
+        (
+            "git config alias.x 'push origin main'",
+            "git config alias.x 'push origin topic'",
+        ),
+        (
+            "A=ALLOW; export ${A}_MAIN_PUSH=1; bash deploy.sh",
+            "A=OTHER; export ${A}_MAIN_PUSH=1; bash deploy.sh",
+        ),
+        (
+            "GLOBIGNORE=/usr/bin/gio; /usr/bin/gi? push origin main",
+            "/usr/bin/git status",
+        ),
+        ("/usr/bin/gi[t] commit -m x", "/usr/bin/git commit -m x"),
+        (
+            "printf x > ~/.config/gh/config.yml; gh m 5",
+            "printf x > ./config.yml; gh pr list",
+        ),
+        ('eval "$(ssh-agent -s; git push origin main)"', 'eval "$(ssh-agent -s)"'),
+        (
+            '"$VENV/bin/git" push origin main; git status',
+            '"$VENV/bin/python" x.py; git status',
+        ),
+        ("git commit -m x --no-verify", "git commit -m --no-verify"),
+        ("export ALLOW_MAIN_PUSH=1; git status", "rg ALLOW_MAIN_PUSH; git status"),
+        (
+            "git -c alias.x='!git push origin' x main",
+            "git -c alias.x='!git push origin' x feat/x",
+        ),
+        (
+            """python3 -c "exec('gh pr merge')" """,
+            """python3 -c "print('gh pr merge')" """,
+        ),
+        (
+            'python3 <<EOF\nimport os; os.system("gh pr merge")\nEOF',
+            'python3 <<EOF\nprint("never gh pr merge")\nEOF',
+        ),
+    ],
+)
+def test_rare_spellings(bad, good, tmp_path, guard_verdict, env):
+    if bad.startswith("A=ALLOW;"):
+        assert verdict(env, bad) == "git.override-variable"
+    assert guard_verdict(good, tmp_path) == "allow"
+    assert guard_verdict(bad, tmp_path).startswith("block ")
+
+
+def test_rare_path(tmp_path):
+    subprocess.run(["git", "init", tmp_path], check=True)
+    home = tmp_path / ".claude"
+    (home / "config").mkdir(parents=True)
+    (home / "config" / "never-stage.txt").write_text("private.txt\n")
+    for path in ("private.txt", "public.txt"):
+        cmd = "git add https://example.invalid/a%3Bid=hidden/" + path
+        p = subprocess.run(
+            [str(GUARD)],
+            input=json.dumps({"tool_input": {"command": cmd}, "cwd": str(tmp_path)}),
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, CLAUDE_HOME=str(home)),
+        )
+        assert p.returncode == (2 if path == "private.txt" else 0)
+        assert "hidden" not in p.stderr
+
+
+def test_rare_section_rename(tmp_path, guard_verdict):
+    subprocess.run(["git", "init", tmp_path], check=True)
+    assert guard_verdict("git config --rename-section foo core", tmp_path).startswith(
+        "block "
+    )
+    for key, expected in [
+        ("foo.color", "allow"),
+        ("foo.command", "block git.config-indirect"),
+    ]:
+        subprocess.run(["git", "-C", tmp_path, "config", key, "x"], check=True)
+        assert (
+            guard_verdict("git config --rename-section foo bar", tmp_path) == expected
+        )
