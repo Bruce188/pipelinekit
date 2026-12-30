@@ -182,15 +182,18 @@ def test_comparable_names(seed):
         hider = hiders[name]
         assert ship_private.left("note", text.encode(), hider=hider), text
         hidden = hider.hide(text)
-        # Only the line with the code goes; a short one gets a shorter mark.
-        assert hidden == "\n".join(
-            line
-            if not any(code in line for code in (part, "&nbsp;", "%20", *CODED_ESCAPES))
-            else GONE
-            if len(line) >= 10
-            else "***"
-            for line in text.split("\n")
-        )
+        # A percent-encoded letter still identifies the other words of a
+        # split name. Preserve the surrounding colours on uncoded lines.
+        split = "\n" in value and part.startswith("%") and len(part) == 3
+        expected = []
+        for line in text.split("\n"):
+            if any(code in line for code in (part, "&nbsp;", "%20", *CODED_ESCAPES)):
+                line = GONE if len(line) >= 10 else "***"
+            elif split:
+                for word in name.split():
+                    line = line.replace(word, "***")
+            expected.append(line)
+        assert hidden == "\n".join(expected), text
         assert hider.hide(hidden) == hidden
         assert not ship_private.left("note", hidden.encode(), hider=hider)
 
