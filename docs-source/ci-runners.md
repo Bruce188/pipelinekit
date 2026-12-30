@@ -10,18 +10,22 @@ The workflow `.github/workflows/ci.yml` runs on GitHub's runners. Repository var
 
 | Job | Runner without a variable | Variable |
 |-----|---------------------------|----------|
-| `lint`, `install-smoke`, `tests (installer, ubuntu)`, `tests (docs-writer, ubuntu)`, `report` | `ubuntu-latest` | `CI_RUNNER` |
-| `tests (ship and hooks, ubuntu)`, `tests (self-check, ubuntu)`, `tests (kit and judge loop, ubuntu)` | `ubuntu-latest` | `CI_RUNNER_LARGE` |
-| `tests (shell, ship and hooks, macos)`, `tests (kit and judge loop, macos)` | `macos-latest` | `CI_RUNNER_MACOS` |
+| `lint` (includes the install smoke test), `tests (installer, ubuntu)`, `tests (docs-writer, ubuntu)`, `report` | `ubuntu-latest` | `CI_RUNNER` |
+| `tests (ship and garden, ubuntu)`, `tests (self-check, ubuntu)`, `tests (judge loop, ubuntu)`, `tests (kit, ubuntu)`, `tests (hooks, ubuntu)` | `ubuntu-latest` | `CI_RUNNER_LARGE` |
+| `tests (all, macos)` | `macos-latest` | `CI_RUNNER_MACOS` |
 | `hooks-python39` | `ubuntu-24.04` | none: it needs an image that has Python 3.9 |
 
 Each variable changes its own jobs only. A pull request from a fork runs on GitHub's runners whatever the variables say.
 
-The Python tests start one worker per core of the runner they get, so an 8 vCPU label runs 8 workers. The shell tests of a job run at the same time (`tests/side-by-side.sh`), so a new shell test belongs in a file of its own once a file takes much longer than the others. Python packages and Playwright are pinned in `tests/requirements.txt`; the packages are cached with the official action.
+On Linux the Python tests start one worker per core of the runner they get, so an 8 vCPU label runs 8 workers. The shell tests of a job run at the same time (`tests/side-by-side.sh`), so a new shell test belongs in a file of its own once a file takes much longer than the others. The official setup-python and cache actions cache pip downloads and the Playwright browser. The Python suite uses `tests/requirements-core.txt`. Only docs-writer installs the full `tests/requirements.txt`, so repeated self-checks do not launch a browser probe.
 
 Every job has a time limit (`timeout-minutes`). A job that hangs would otherwise hold its runner for six hours, and on a paid runner use up the free minutes.
 
-> A run takes two macOS jobs, because GitHub runs at most five of an account at once. They hold about the same amount of work: macOS is the slowest part of a run, so the longer of the two decides how long the run takes.
+## Measuring a run
+
+For each system, count from the first job starting to the last job finishing, including waits for more runners. In [run 52718811296](https://github.com/bruce188-labs/pipelinekit/actions/runs/52718811296), Ubuntu took 6m40s. The last job started 1m41s late and ran for 4m59s. The two Mac jobs ran in succession and took 33m28s together.
+
+The targets are 6 minutes on Ubuntu and 25 on macOS. The Linux matrix lists the heavy jobs first, though GitHub controls start times. On macOS one job runs the installer and git-hook scripts alongside the full Python suite, then runs docs-writer. Two Python workers per logical core let another test run while one waits for a child process. The slowest 40 test phases appear in the pytest output.
 
 ## Labels that fit
 
@@ -44,7 +48,7 @@ Blacksmith gives an organization 3,000 free minutes a month, counted in minutes 
 | 8 vCPU Linux | 4x | 750 |
 | 6 vCPU macOS | 20x | 150 |
 
-With the recommended labels, add the minutes for the small jobs to four times the combined minutes for the three jobs on 8 vCPU. Check the total against Blacksmith's usage page after the first runs. macOS on Blacksmith would change that: 10 minutes on the 6 vCPU runner already count 200, so the free minutes cover about 15 runs.
+With the recommended labels, add the minutes for the small jobs to four times the combined minutes for the five jobs on 8 vCPU. Check the total against Blacksmith's usage page after the first runs. macOS on Blacksmith would change that: 10 minutes on the 6 vCPU runner already count 200, so the free minutes cover about 15 runs.
 
 Blacksmith bills for use beyond the free minutes unless you set a $0 limit that blocks new work. With a higher limit, jobs already running can finish and take spending a little past the limit. Prices and factors change, so compare them with [Blacksmith's documentation](https://docs.blacksmith.sh/blacksmith-runners/overview.md) first.
 
@@ -84,9 +88,12 @@ The two kinds do not cancel each other, because the merge gate of the `ship` ski
 ## Run the tests as CI does
 
 ```bash
-python3 -m pip install -r tests/requirements.txt
+python3 -m pip install -r tests/requirements-core.txt
 python3 -m pytest -q claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests claude/skills/judge-loop/tests claude/skills/garden/tests --numprocesses=logical --dist=worksteal
 bash tests/side-by-side.sh claude/hooks/tests/test_*.sh tests/test_*.sh
+python3 -m pip install -r tests/requirements.txt
+python3 -m playwright install --with-deps --only-shell chromium
+bash tests/side-by-side.sh claude/skills/docs-writer/tests/test_*.sh
 ```
 
 Without `pytest-xdist`, leave out `--numprocesses` and `--dist`: the tests then run one after another. A second full run on the same machine waits for the first either way.

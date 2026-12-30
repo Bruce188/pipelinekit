@@ -5,7 +5,9 @@ The install comes from conftest.py; origin is a local repository.
 
 import json
 import os
+import shutil
 import subprocess
+import threading
 import time
 
 import pytest
@@ -38,9 +40,11 @@ def git(kit, cwd, *args):
     return p.stdout.strip()
 
 
-@pytest.fixture
-def tracked(kit, tmp_path):
-    """The install says it came from a checkout whose origin is a local repo."""
+@pytest.fixture(scope="module")
+def repositories(installed, tmp_path_factory):
+    """Seed both repositories once. The relative remote survives each copy."""
+    kit = installed
+    tmp_path = tmp_path_factory.mktemp("repositories")
     origin, work = tmp_path / "origin.git", tmp_path / "work"
     git(kit, tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
     git(kit, tmp_path, "init", "-q", "-b", "main", str(work))
@@ -49,9 +53,18 @@ def tracked(kit, tmp_path):
     (work / "scripts" / "install.sh").write_text("exit 0\n")
     git(kit, work, "add", "f0", "scripts")
     git(kit, work, "commit", "-qm", "feat: start")
-    git(kit, work, "remote", "add", "origin", str(origin))
+    git(kit, work, "remote", "add", "origin", "../origin.git")
     git(kit, work, "push", "-q", "origin", "main")
-    head = git(kit, work, "rev-parse", "HEAD")
+    return tmp_path, git(kit, work, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def tracked(kit, tmp_path, repositories):
+    """The install says it came from a checkout whose origin is a local repo."""
+    template, head = repositories
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    for repo in (origin, work):
+        shutil.copytree(template / repo.name, repo, symlinks=True)
     edit_json(
         kit,
         "pipelinekit/manifest.json",
@@ -393,12 +406,12 @@ def test_a_checkout_without_the_installer_is_named_so(tracked):
 
 
 def test_origin_is_asked_while_the_other_checks_run(tracked, monkeypatch, tmp_path):
-    # A remote that does not answer costs no time of its own: it is asked
-    # while the probes run, and they take seconds anyway.
+    # Neither task can finish until both have started.
+    overlap = threading.Barrier(2, timeout=3)
     asked = []
 
     def slow_remote(checkout, branch):
-        time.sleep(2)
+        overlap.wait()
         asked.append(branch)
         return {"state": "unreachable", "commit": ""}
 
@@ -406,7 +419,7 @@ def test_origin_is_asked_while_the_other_checks_run(tracked, monkeypatch, tmp_pa
     monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("HOME", str(tracked["kit"]["user"]))
     monkeypatch.setattr(check_py, "ask_remote", slow_remote)
-    monkeypatch.setattr(check_py, "probe", lambda c: time.sleep(2))
+    monkeypatch.setattr(check_py, "probe", lambda c: overlap.wait())
     monkeypatch.setattr(check_py, "check_environment", lambda c: None)
     start = time.monotonic()
     c = check_py.run_checks(str(tracked["kit"]["home"]), False)

@@ -618,6 +618,7 @@ footer {
     <h2 class="toc-heading">On this page</h2>
     <ul>
       <li class="lvl-2"><a href="#jobs-and-variables">Jobs and variables</a></li>
+      <li class="lvl-2"><a href="#measuring-a-run">Measuring a run</a></li>
       <li class="lvl-2"><a href="#labels-that-fit">Labels that fit</a></li>
       <li class="lvl-2"><a href="#what-the-free-minutes-cover">What the free minutes cover</a></li>
       <li class="lvl-2"><a href="#switch-to-blacksmith">Switch to Blacksmith</a></li>
@@ -647,17 +648,17 @@ footer {
 </thead>
 <tbody>
 <tr>
-<td><code>lint</code>, <code>install-smoke</code>, <code>tests (installer, ubuntu)</code>, <code>tests (docs-writer, ubuntu)</code>, <code>report</code></td>
+<td><code>lint</code> (includes the install smoke test), <code>tests (installer, ubuntu)</code>, <code>tests (docs-writer, ubuntu)</code>, <code>report</code></td>
 <td><code>ubuntu-latest</code></td>
 <td><code>CI_RUNNER</code></td>
 </tr>
 <tr>
-<td><code>tests (ship and hooks, ubuntu)</code>, <code>tests (self-check, ubuntu)</code>, <code>tests (kit and judge loop, ubuntu)</code></td>
+<td><code>tests (ship and garden, ubuntu)</code>, <code>tests (self-check, ubuntu)</code>, <code>tests (judge loop, ubuntu)</code>, <code>tests (kit, ubuntu)</code>, <code>tests (hooks, ubuntu)</code></td>
 <td><code>ubuntu-latest</code></td>
 <td><code>CI_RUNNER_LARGE</code></td>
 </tr>
 <tr>
-<td><code>tests (shell, ship and hooks, macos)</code>, <code>tests (kit and judge loop, macos)</code></td>
+<td><code>tests (all, macos)</code></td>
 <td><code>macos-latest</code></td>
 <td><code>CI_RUNNER_MACOS</code></td>
 </tr>
@@ -669,11 +670,11 @@ footer {
 </tbody>
 </table>
 <p>Each variable changes its own jobs only. A pull request from a fork runs on GitHub's runners whatever the variables say.</p>
-<p>The Python tests start one worker per core of the runner they get, so an 8 vCPU label runs 8 workers. The shell tests of a job run at the same time (<code>tests/side-by-side.sh</code>), so a new shell test belongs in a file of its own once a file takes much longer than the others. Python packages and Playwright are pinned in <code>tests/requirements.txt</code>; the packages are cached with the official action.</p>
+<p>On Linux the Python tests start one worker per core of the runner they get, so an 8 vCPU label runs 8 workers. The shell tests of a job run at the same time (<code>tests/side-by-side.sh</code>), so a new shell test belongs in a file of its own once a file takes much longer than the others. The official setup-python and cache actions cache pip downloads and the Playwright browser. The Python suite uses <code>tests/requirements-core.txt</code>. Only docs-writer installs the full <code>tests/requirements.txt</code>, so repeated self-checks do not launch a browser probe.</p>
 <p>Every job has a time limit (<code>timeout-minutes</code>). A job that hangs would otherwise hold its runner for six hours, and on a paid runner use up the free minutes.</p>
-<blockquote>
-<p>A run takes two macOS jobs, because GitHub runs at most five of an account at once. They hold about the same amount of work: macOS is the slowest part of a run, so the longer of the two decides how long the run takes.</p>
-</blockquote>
+<h2 id="measuring-a-run">Measuring a run</h2>
+<p>For each system, count from the first job starting to the last job finishing, including waits for more runners. In <a href="https://github.com/bruce188-labs/pipelinekit/actions/runs/52718811296">run 52718811296</a>, Ubuntu took 6m40s. The last job started 1m41s late and ran for 4m59s. The two Mac jobs ran in succession and took 33m28s together.</p>
+<p>The targets are 6 minutes on Ubuntu and 25 on macOS. The Linux matrix lists the heavy jobs first, though GitHub controls start times. On macOS one job runs the installer and git-hook scripts alongside the full Python suite, then runs docs-writer. Two Python workers per logical core let another test run while one waits for a child process. The slowest 40 test phases appear in the pytest output.</p>
 <h2 id="labels-that-fit">Labels that fit</h2>
 <table>
 <thead>
@@ -735,7 +736,7 @@ footer {
 </tr>
 </tbody>
 </table>
-<p>With the recommended labels, add the minutes for the small jobs to four times the combined minutes for the three jobs on 8 vCPU. Check the total against Blacksmith's usage page after the first runs. macOS on Blacksmith would change that: 10 minutes on the 6 vCPU runner already count 200, so the free minutes cover about 15 runs.</p>
+<p>With the recommended labels, add the minutes for the small jobs to four times the combined minutes for the five jobs on 8 vCPU. Check the total against Blacksmith's usage page after the first runs. macOS on Blacksmith would change that: 10 minutes on the 6 vCPU runner already count 200, so the free minutes cover about 15 runs.</p>
 <p>Blacksmith bills for use beyond the free minutes unless you set a $0 limit that blocks new work. With a higher limit, jobs already running can finish and take spending a little past the limit. Prices and factors change, so compare them with <a href="https://docs.blacksmith.sh/blacksmith-runners/overview.md">Blacksmith's documentation</a> first.</p>
 <h2 id="switch-to-blacksmith">Switch to Blacksmith</h2>
 <ol>
@@ -766,9 +767,12 @@ gh<span class="w"> </span>variable<span class="w"> </span>delete<span class="w">
 </ul>
 <p>The two kinds do not cancel each other, because the merge gate of the <code>ship</code> skill refuses a pull request while a check on its last commit is cancelled. For the same reason, starting a second run by hand on the same commit blocks the merge until the cancelled one has run again: <code>gh run rerun &lt;id&gt;</code>.</p>
 <h2 id="run-the-tests-as-ci-does">Run the tests as CI does</h2>
-<div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>tests/requirements.txt
+<div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>tests/requirements-core.txt
 python3<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>-q<span class="w"> </span>claude/hooks/tests<span class="w"> </span>claude/skills/kit/tests<span class="w"> </span>claude/skills/ship/tests<span class="w"> </span>claude/skills/judge-loop/tests<span class="w"> </span>claude/skills/garden/tests<span class="w"> </span>--numprocesses<span class="o">=</span>logical<span class="w"> </span>--dist<span class="o">=</span>worksteal
 bash<span class="w"> </span>tests/side-by-side.sh<span class="w"> </span>claude/hooks/tests/test_*.sh<span class="w"> </span>tests/test_*.sh
+python3<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>tests/requirements.txt
+python3<span class="w"> </span>-m<span class="w"> </span>playwright<span class="w"> </span>install<span class="w"> </span>--with-deps<span class="w"> </span>--only-shell<span class="w"> </span>chromium
+bash<span class="w"> </span>tests/side-by-side.sh<span class="w"> </span>claude/skills/docs-writer/tests/test_*.sh
 </code></pre></div>
 
 <p>Without <code>pytest-xdist</code>, leave out <code>--numprocesses</code> and <code>--dist</code>: the tests then run one after another. A second full run on the same machine waits for the first either way.</p>
