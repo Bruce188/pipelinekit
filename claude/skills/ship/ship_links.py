@@ -393,6 +393,10 @@ def declarations(body, html, here):
     if problem := visibility_problem(rows):
         return None, problem
     if not isinstance(html, str) or not html.strip():
+        if body.rfind("<!--") > body.rfind("-->"):
+            for number in candidates:
+                if rows[number - 1][3] == "HTML comment":
+                    return fail("open HTML comment", HIDDEN, number=number)
         if candidates or parsed:
             return fail(
                 "missing or empty GitHub rendering",

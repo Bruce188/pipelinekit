@@ -48,3 +48,13 @@ def test_standalone_list_item_starts_coverage(sb):
     done = record_pass(sb)
     assert done.returncode == 0, done.stderr
     assert "1 left for later" in acceptance_gate(sb)["detail"]
+
+
+@pytest.mark.parametrize("line", ["Closes #4", "Part of #1", "Covers: one"])
+def test_empty_rendering_after_open_comment(line):
+    from ship_links import declarations
+
+    found, error = declarations("<!-- note\n\n" + line, "", "o/r")
+    assert found is None
+    assert "line 3" in error and "close the comment" in error
+    assert "Run the command again" not in error
