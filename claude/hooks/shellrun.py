@@ -25,10 +25,6 @@ from shellwords import (  # noqa: E402
     ADDED,
     ASSIGN,
     BRACES,
-    CONFIG_LONG,
-    CONFIG_MODES,
-    CONFIG_SHORT,
-    CONFIG_VALUE,
     INTERP,
     NAME_OPTION,
     RUNTIME_VALUES,
@@ -55,12 +51,26 @@ from shellwords import (  # noqa: E402
     var_name,
 )
 
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# The characters of kitlog.CONTROL, one at a time; a test holds that.
+CONTROL = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\xad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e"
+    r"\u2060-\u206f\u2800\u3164\ufeff\uffa0\ud800-\udfff\U000e0000-\U000e007f]"
+)
+
+
+def as_bytes(match: re.Match) -> str:
+    """A character as the bytes it has in a file name, which $'...' of every
+    bash reads (bash 3.2 has no \\u)."""
+    try:
+        data = match.group().encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:  # half of a pair, not a byte of a file name
+        data = match.group().encode("utf-8", "surrogatepass")
+    return "".join(f"\\x{byte:02x}" for byte in data)
 
 
 def shown(text: str) -> str:
     """`text` on one printable line."""
-    return CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
+    return CONTROL.sub(as_bytes, text)
 
 
 def as_word(path: str) -> str:
@@ -840,46 +850,12 @@ def names_changed(words: list[str], cmd: Command, ctx: dict) -> list[str]:
     return out
 
 
-def config_args(args: list[str]) -> tuple[str, set[str], list[str]]:
-    mode = args[0] if args and args[0] in CONFIG_MODES else ""
-    opts: set[str] = {mode} if mode else set()
-    positional: list[str] = []
-    i = 1 if mode else 0
-    while i < len(args):
-        a = args[i]
-        if a == "--":
-            positional += args[i + 1 :]
-            break
-        if a.startswith("--"):
-            key, eq, _ = a.partition("=")
-            name = pick(key, CONFIG_LONG) or key[2:]
-            opts.add(name)
-            if name in CONFIG_VALUE and not eq:
-                i += 1
-        elif a.startswith("-") and len(a) > 1:
-            for j, ch in enumerate(a[1:]):
-                opts.add(CONFIG_SHORT.get(ch, ch))
-                if ch == "f":
-                    if j == len(a) - 2:
-                        i += 1
-                    break
-        else:  # git reads no option after the first other word
-            positional += args[i:]
-            break
-        i += 1
-    return mode, opts, positional
-
-
 # Git settings whose values are commands, including per-driver helpers.
 CONFIG_COMMAND = re.compile(
     r"pager\..+|.+\.(?:editor|pager|askpass|.*command|gitproxy|fsmonitor|helper|"
     r"external|textconv|driver|cmd|program|difffilter|recentobjectshook|"
     r"uploadpack|receivepack|packobjectshook|update|process|clean|smudge)|"
     r"(?:browser|difftool|mergetool|man)\..+\.path"
-)
-PUSH_SETTING = re.compile(
-    r"remote\..+\.(?:push|url|pushurl|mirror)|url\..+\.(?:push)?insteadof|"
-    r"branch\..+\.pushremote|remote\.pushdefault|push\.default"
 )
 
 
@@ -1036,7 +1012,7 @@ def bodies(
     cmd: str, i: int, pending: list, subs: list[str] | None, docs: list[str]
 ) -> int:
     """Read pending bodies in order, joining unquoted lines before comparing."""
-    from shellwords import prepare
+    from shellwords import DYN, prepare
 
     original = len(cmd)
     for delim, quoted, dash, at in pending:
@@ -1063,8 +1039,11 @@ def bodies(
                 raise ParseError("could not identify the here-document delimiter")
         docs[at] = "\n".join(lines)
         if not quoted and subs is not None:
-            subs += prepare(docs[at], here=True)[1]
+            text, inner, _ = prepare(docs[at], here=True)
+            subs += inner
             docs[at] = re.sub(r"\\([\\$`])", r"\1", docs[at])
+            if DYN in text:
+                docs[at] = Expands(docs[at])
     pending.clear()
     return i + original - len(cmd)
 

@@ -5,7 +5,8 @@
 # user's own in another CLAUDE_HOME, a skill of the user's own named like a kit
 # skill, files an older install left at paths the kit no longer has, a
 # CLAUDE_HOME that is a link, one with a space in its path (refused), a
-# HOME with a space in its path and no email, and, moved from test_install.sh,
+# HOME with a space in its path and no email, a retired hook under an invalid
+# settings.json, and, moved from test_install.sh,
 # frontend-design folders and agents of the user's own with kit names (a) to
 # (t), files of the user's own in kit skill folders among them.
 # Last: an install that stops on a broken settings.json.
@@ -14,7 +15,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
 trap 'chmod -R u+rw "$T" 2>/dev/null; rm -rf "$T"' EXIT
 export GIT_CONFIG_NOSYSTEM=1
-unset PIPELINEKIT_LOG
+# The caller's git config must not reach a case that names none of its own.
+unset PIPELINEKIT_LOG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM
 
 fail() { echo "test_install_edges: $1" >&2; [ -z "${2:-}" ] || cat "$2" >&2; exit 1; }
 # install <case> [CLAUDE_HOME]: install into $T/<case> with --no-serena; the
@@ -37,6 +39,51 @@ printf 'open("%s", "w").write("ran")\nraise SystemExit("planted json.py ran")\n'
 (cd "$T/cwd" && install cwd && echo "$RC" >"$T/cwd/rc")
 [ "$(cat "$T/cwd/rc")" -eq 0 ] || fail "the install failed with a json.py in its folder" "$T/cwd/err"
 [ ! -e "$T/cwd/ran" ] || fail "the planted json.py ran"
+
+# bash-guard.py is copied after every file it imports.
+mkdir -p "$T/order-bin"
+printf '#!/bin/sh\necho "$*" >>"%s"\nexec "%s" "$@"\n' "$T/cp.log" "$(command -v cp)" >"$T/order-bin/cp"
+chmod +x "$T/order-bin/cp"
+(PATH="$T/order-bin:$PATH" && install order && [ "$RC" -eq 0 ]) || fail "the install failed" "$T/order/err"
+[[ "$(grep -F "$REPO_ROOT/claude/hooks/" "$T/cp.log" | tail -1)" == *bash-guard.py* ]] ||
+  fail "bash-guard.py is not the last hook copied" "$T/cp.log"
+grep -qF gitconfigguard.py "$T/cp.log" || fail "gitconfigguard.py was not copied" "$T/cp.log"
+
+# A helper hook that cannot be copied stops the install: the old bash-guard.py
+# stays, so none runs beside an old or missing helper.
+mkdir -p "$T/fail-bin" "$T/helper/.claude/hooks"
+printf '#!/bin/sh\ncase "$*" in *hooks/gitconfigguard.py*) echo "cp: no space" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' \
+  "$(command -v cp)" >"$T/fail-bin/cp"
+chmod +x "$T/fail-bin/cp"
+echo "old guard" >"$T/helper/.claude/hooks/bash-guard.py"
+(PATH="$T/fail-bin:$PATH" && install helper && [ "$RC" -ne 0 ]) || fail "the install went on without a helper hook" "$T/helper/out"
+[ "$(cat "$T/helper/.claude/hooks/bash-guard.py")" = "old guard" ] || fail "bash-guard.py was replaced without its helper"
+
+# An interrupted update must leave the working guard from the first install.
+guard="$T/order/.claude/hooks/bash-guard.py"
+echo '# previous install' >>"$guard"
+cp "$guard" "$T/previous"
+cat >"$T/fail-bin/cp" <<'SH'
+#!/bin/sh
+if [ "$1" = -p ]; then shift; fi
+case "$1" in
+  */hooks/bash-guard.py)
+    dst=$2
+    if [ -d "$dst" ]; then dst="$dst/bash-guard.py"; fi
+    head -c 100 "$1" >"$dst"
+    echo "partial copy" >&2
+    exit 1 ;;
+esac
+exec "$REAL_CP" -p "$@"
+SH
+export REAL_CP
+REAL_CP="$(command -v cp)"
+(PATH="$T/fail-bin:$PATH" && install order && [ "$RC" -ne 0 ]) ||
+  fail "the update continued after a partial copy"
+grep -qxF "partial copy" "$T/order/err" || fail "did not interrupt the guard copy"
+cmp -s "$guard" "$T/previous" || fail "the update damaged the working guard"
+HOME="$T/order" "$guard" <<<'{"tool_input":{"command":"ls"}}' ||
+  fail "the previous guard no longer allows ls"
 
 # A kit skill that is a link to a folder of the user's: the link goes, named
 # with its target, and the target is left as it was.
@@ -216,21 +263,19 @@ assert p.returncode == 0 and p.stdout == "", (p.returncode, p.stdout, p.stderr)
 PY
   fail "the hooks in a HOME with a space are wired wrong"
 
-# An upgrade: earlier versions wired bash-guard.py 15 times, 14 of them with an
-# `if` pattern. The next install leaves the one entry that has none, keeps the
+# An upgrade: earlier versions wired bash-guard.py 13 times, each with an `if`
+# pattern. The next install leaves the one entry that has none, keeps the
 # user's own hook, and the self-check finds the new entry wired.
 python3 -I - "$H/.claude" <<'PY'
 import json, sys
 path = sys.argv[1] + "/settings.json"
 d = json.load(open(path))
 old = [("git", "git"), ("docker", "docker"), ("docker", "podman"), ("fetch", "curl"), ("fetch", "wget")]
-old += [("sql", p) for p in ("psql", "mysql", "mariadb", "sqlite3")] + [("gh", "gh"), ("merge",)]
+old += [("sql", p) for p in ("psql", "mysql", "mariadb", "sqlite3")]
 old += [("wait", w) for w in ("sleep", "while", "until", "for")]
 entries = [{"type": "command", "command": "echo mine", "if": "Bash(git *)"}]
 for args in old:
-    e = {"type": "command", "command": sys.argv[1] + "/hooks/bash-guard.py", "args": list(args), "timeout": 15}
-    if args != ("merge",):
-        e["if"] = f"Bash({args[1]} *)"
+    e = {"type": "command", "command": sys.argv[1] + "/hooks/bash-guard.py", "args": list(args), "timeout": 15, "if": f"Bash({args[1]} *)"}
     entries.append(e)
 (group,) = [g for g in d["hooks"]["PreToolUse"] if g["matcher"] == "Bash"]
 group["hooks"] = entries
@@ -253,6 +298,26 @@ PY
 HOME="$H" CLAUDE_HOME="$H/.claude" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONFIG_HOME="$H/.config" \
   PIPELINEKIT_STATE_DIR="$H/state" python3 "$H/.claude/skills/kit/check.py" --no-remote >"$H/check" 2>&1 &&
   grep -qxF "Result: healthy" "$H/check" || fail "the self-check is not healthy after the upgrade" "$H/check"
+
+# settings.json that is not valid JSON stops the install while it still names a
+# retired hook: the script stays until a later install has replaced the entry.
+seed retired; H="$T/retired" OLD="$T/retired/.claude/hooks/post-edit-format.sh"
+mkdir -p "$H/.claude/hooks"
+c="$(git -C "$REPO_ROOT" rev-list -1 --all -- claude/hooks/post-edit-format.sh)"
+git -C "$REPO_ROOT" show "$c^:claude/hooks/post-edit-format.sh" >"$OLD"
+wired="{\"hooks\": {\"PostToolUse\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"$OLD\"}]}]}}"
+printf '%s,\n' "$wired" >"$H/.claude/settings.json"
+install retired
+[ "$RC" -ne 0 ] || fail "an install over an invalid settings.json went on"
+grep -qF 'settings.json is not valid JSON' "$H/err" || fail "the invalid settings.json is not named" "$H/err"
+[ -f "$OLD" ] || fail "a stopped install removed a hook that settings.json still names"
+printf '%s\n' "$wired" >"$H/.claude/settings.json"
+install retired
+[ "$RC" -eq 0 ] || fail "the install failed after settings.json was repaired" "$H/err"
+[ ! -e "$OLD" ] || fail "the retired hook is still there"
+if grep -qF 'post-edit-format.sh' "$H/.claude/settings.json"; then
+  fail "settings.json still names the retired hook"
+fi
 
 # The cases below came from test_install.sh, which installs with this identity.
 export USER_NAME="Test User" USER_EMAIL="test@example.com"

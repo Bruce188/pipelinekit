@@ -133,11 +133,12 @@ def waits(kind: str, cond: list[str], body: list[str]) -> bool:
 
 
 def poll_loop(cmd: str, depth: int = 0, outer: tuple = ()) -> str:
-    """The `if` entry that owns the first waiting loop of the line, or "".
+    """The keyword (sleep, while, until, for) that stands for the first
+    waiting loop of the line, or "".
 
     The loop may sit in text the line hands to a shell: `sh -c`, `eval`, a
     heredoc or here-string fed to a shell's stdin, or a substitution outside
-    single quotes (an unquoted heredoc body included). The owner is the first
+    single quotes (an unquoted heredoc body included). The keyword is the first
     of `sleep`, `while`, `until` and `for` that starts a command of the line
     itself, in reading order, and `sleep` when none does. Each open loop is a
     frame [kind, part, {part: command names}]; `do` moves from the condition

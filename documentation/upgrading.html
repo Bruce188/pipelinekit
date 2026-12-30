@@ -623,6 +623,7 @@ footer {
       <li class="lvl-2"><a href="#file-size-limit">File size limit</a></li>
       <li class="lvl-2"><a href="#merges-only-through-ship-py-merge">Merges only through ship.py merge</a></li>
       <li class="lvl-2"><a href="#new-merge-gates">New merge gates</a></li>
+      <li class="lvl-2"><a href="#stricter-command-checks">Stricter command checks</a></li>
       <li class="lvl-2"><a href="#never-stage-list-in-pre-commit">Never-stage list in pre-commit</a></li>
       <li class="lvl-2"><a href="#judge-rounds">Judge rounds</a></li>
       <li class="lvl-2"><a href="#rolling-back">Rolling back</a></li>
@@ -843,7 +844,11 @@ data files, and the project and designer files an IDE writes. <code>git merge</c
 runs the same check through the new global <code>pre-merge-commit</code> hook before it
 records a merge it made without conflicts. That hook also runs the <code>gitleaks</code>
 secret scan of <code>pre-commit</code>, so a merge that brings in a secret is now refused
-with <code>[pre-commit.secret]</code>. Git runs neither hook for
+with <code>[pre-commit.secret]</code>. On a merge the scan also reads the incoming commits
+that are on no remote, and takes <code>.gitleaks.toml</code> and <code>.gitleaksignore</code> from
+<code>HEAD</code>, or from the merge when they are the same as on a base branch on
+<code>origin</code>. In every commit, a repository's <code>.gitattributes</code> no longer hides text
+from the scan (Git 2.43 and later). Git runs neither hook for
 <code>git rebase</code>, <code>git cherry-pick</code>, <code>git revert</code>, <code>git am</code> or <code>git stash</code>, so
 what those commands record is not checked.</p>
 <p>To exempt more paths, commit a <code>.file-size-exempt</code> at the top of the repository,
@@ -858,9 +863,16 @@ skills and scripts that Claude runs: one that merges with <code>gh pr merge</cod
 blocked afterwards. Switch it to
 <code>python3 ~/.claude/skills/ship/ship.py merge &lt;pr&gt;</code>, which runs the merge checks
 and then merges. The number must be the pull request of the checked-out branch;
-it can be left out. Merges made in a terminal or by CI are not affected. <code>ALLOW_PR_MERGE_PUSH=1</code>, which lets
-<code>pre-push</code> pass a push that merges a pull request, is now refused in a command
-Claude runs, like <code>ALLOW_MAIN_PUSH</code>.</p>
+it can be left out. Merges made in a terminal or by CI are not affected.
+<code>ALLOW_PR_MERGE_PUSH=1</code>, which lets <code>pre-push</code> pass a push that merges a pull
+request, is now refused in a command Claude runs, like <code>ALLOW_MAIN_PUSH</code>.
+<a href="hooks.html#merges-and-github-writes">Merges and GitHub writes</a> lists every
+form that is refused.</p>
+<p><code>/kit</code> now warns when the default branch of a GitHub repository takes a force
+push or a deletion. <code>/kit protect</code> adds a
+<a href="installation.html#protect-the-default-branch-on-github">ruleset</a> after asking;
+only an admin of the repository can do that.
+<code>PIPELINEKIT_PROTECT_CHECK=0</code> in the environment turns the check off.</p>
 <h2 id="new-merge-gates">New merge gates</h2>
 <p><code>ship.py merge</code> checks more gates. A pull request that was open before
 the update can fail them once:</p>
@@ -896,14 +908,97 @@ the update can fail them once:</p>
 <p>A <code>Release files:</code> value now reads the way <code>.gitignore</code> reads a pattern: <code>*</code>
 no longer crosses <code>/</code>, so <code>deploy/*.yml</code> covers <code>deploy/app.yml</code> but not
 <code>deploy/eu/app.yml</code>. Write <code>deploy/**/*.yml</code> for every level.</p>
+<h2 id="stricter-command-checks">Stricter command checks</h2>
+<p>If Claude Code refuses every Bash command after an update, open your own terminal.
+From your pipelinekit checkout, run <code>bash scripts/install.sh</code> to restore the hooks.</p>
+<p><code>bash-guard.py</code> now refuses some commands it used to let through, because it
+cannot see what git would run or which config git would read:</p>
+<table>
+<thead>
+<tr>
+<th>Before</th>
+<th>Rule id</th>
+<th>Now</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>git push origin $(git branch --show-current)</code></td>
+<td><code>parse.unparsable</code></td>
+<td><code>git push origin feat/x</code></td>
+</tr>
+<tr>
+<td><code>sudo git pull</code></td>
+<td><code>git.config-environment</code></td>
+<td><code>git pull</code></td>
+</tr>
+<tr>
+<td><code>HOME=/tmp/h git status</code></td>
+<td><code>git.config-environment</code></td>
+<td><code>git status</code></td>
+</tr>
+<tr>
+<td><code>git config alias.up '!git fetch &amp;&amp; git status'</code></td>
+<td><code>git.config-indirect</code></td>
+<td><code>git fetch &amp;&amp; git status</code></td>
+</tr>
+<tr>
+<td><code>git push --force-with-lease origin feat/x</code></td>
+<td><code>git.force-push</code></td>
+<td>asks first; merge the base in and push without force</td>
+</tr>
+<tr>
+<td><code>gh api -X PATCH repos/o/r/git/refs/heads/x ...</code></td>
+<td><code>gh.refs-write</code></td>
+<td><code>git push origin x</code></td>
+</tr>
+<tr>
+<td><code>gh repo sync --force</code></td>
+<td><code>gh.refs-write</code></td>
+<td><code>gh repo sync</code>, or a merge and a push</td>
+</tr>
+<tr>
+<td><code>gh api -X POST repos/o/r/rulesets ...</code></td>
+<td><code>gh.ruleset-write</code></td>
+<td><code>/kit protect</code>, or your own terminal</td>
+</tr>
+<tr>
+<td><code>gh api -X PUT repos/o/r/branches/main/protection ...</code></td>
+<td><code>gh.protection-write</code></td>
+<td>your own terminal</td>
+</tr>
+<tr>
+<td><code>gh api $ENDPOINT</code></td>
+<td><code>parse.unparsable</code></td>
+<td><code>gh api "$ENDPOINT"</code></td>
+</tr>
+</tbody>
+</table>
+<p>Every force push now asks, also one with a lease and one to your own feature
+branch. A run without anyone to answer stops there, so take force pushes out of
+its instructions.</p>
+<p>The first row holds for every command name, and for every argument of <code>commit</code>,
+<code>push</code>, <code>merge</code> and the like, that is known only at run time. A command name
+passes when the line itself shows what it is, such as <code>$HOME/bin/tool</code> or a
+variable set once on the line. The message after <code>-m</code> may still come from a
+variable.
+<a href="hooks.html#what-bash-guard-py-checks">Hooks and rule ids</a> has more examples.</p>
 <h2 id="never-stage-list-in-pre-commit">Never-stage list in pre-commit</h2>
 <p>The global <code>pre-commit</code> hook now refuses a commit that adds or changes a path
 on <code>config/never-stage.txt</code> (env files, credentials, keys, the local <code>docs/</code>
 workflow notes), with <code>[pre-commit.never-stage]</code>. Before, only <code>bash-guard.py</code>
 held the list, and only for commands Claude ran. A commit from a terminal, or
-of a path that was already in the index, now gets the same refusal. If a
-repository tracks a listed file on purpose, a commit that changes it is
-refused as well; a commit that removes it goes through.</p>
+of a path that was already in the index, now gets the same refusal. A commit
+that removes a listed file goes through, and so does a merge that brings one in
+exactly as it is on a base branch of <code>origin</code> (its default branch, <code>main</code>,
+<code>master</code> or <code>release/*</code>), with a warning.</p>
+<p>If a repository tracks a listed file on purpose, a commit that changes it is
+refused as well. To allow it, put the path with a <code>!</code> in front at the end of
+<code>~/.claude/config/never-stage.txt</code>, such as <code>!docs/plans/roadmap.md</code>, or
+<code>!/.npmrc</code> for a file at the top of a repository. The list holds for every
+repository on the machine. Add the same line to
+<code>claude/config/never-stage.txt</code> in your pipelinekit checkout: the installer
+copies that file over the installed one.</p>
 <h2 id="judge-rounds">Judge rounds</h2>
 <p>A new judge loop has a budget of four rounds, on a high-risk path too. The
 default was three, or five with <code>loop.py start --high-risk</code>, so a loop can now

@@ -115,13 +115,12 @@ class Filled(Expands):
 
 
 class Seg(list):
-    """The words of one command. `fed` is the text the line writes to its
-    stdin: a here-document, a here-string, or what echo or printf pipes in.
-    `sets` names the variables that its {NAME}>file redirections set."""
+    """Command words, stdin, output path and variables set by {NAME}>file."""
 
     fed = ""
     sets: tuple[str, ...] = ()
     inputs: tuple[str, ...] = ()
+    output = ""
 
 
 def runtime(word: str) -> int:
@@ -358,7 +357,9 @@ def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], i
             if nxt == "[" or (c == "$" and inner.startswith("(")):
                 inner = f"(({inner}))" if nxt == "[" else f"({inner})"
             subs.append(inner)
-            out.append(DYN + masked(cmd[i : end + 1]))
+            out.append(
+                DYN + (MASK[c] if dq or c != "$" else c) + masked(cmd[i + 1 : end + 1])
+            )
             i = end + 1
         elif (
             not dq
@@ -407,7 +408,7 @@ def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], i
         elif c == "`":
             end = backtick_end(cmd, i)
             subs.append(re.sub(r"\\(?:\n|([\\`$]))", r"\1", cmd[i + 1 : end]))
-            out.append(DYN + masked(cmd[i : end + 1]))
+            out.append(DYN + (QUOTE if dq else "") + masked(cmd[i : end + 1]))
             i = end + 1
         elif not dq and c == "#" and (not out or out[-1][-1:] in WORD_END):
             end = cmd.find("\n", i)
@@ -506,7 +507,7 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
     commands inside substitutions and here-documents come back as extra
     pipelines. Raises ParseError if the text can't be read."""
     if not cmd.isascii() and re.search(r"[\ud800-\udfff]", cmd):
-        raise ParseError("the command contains an unpaired surrogate")
+        raise ParseError("the command contains an unpaired surrogate", PRIVATE_STEP)
     if PRIVATE.search(cmd):
         raise ParseError(PRIVATE_MSG, PRIVATE_STEP)
     text, subs, docs = prepare(cmd)
@@ -555,8 +556,10 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
                 seg.sets += (t[1:],)
             elif redirect:
                 if redirect == "<<<":
-                    seg.fed = fill(t.translate(UNMASK), repl)
+                    seg.fed = fill(word_of(t), repl)
                     seg.inputs += (seg.fed,)
+                elif redirect in (">", ">>"):
+                    seg.output = t.translate(UNMASK)
                 elif redirect == "<" and t.startswith(DYN + MASK["<"]):
                     seg.fed = shown_by(t.translate(UNMASK)[2:-1])
                 redirect = ""
@@ -717,6 +720,7 @@ class Command:
             else:
                 break
         self.argv = Seg(as_git(words[i:]) or ["sh"] * self.shell)
+        self.argv.inputs = getattr(seg, "inputs", ())
         self.argv.fed = getattr(seg, "fed", "")
 
     def options(self, words: list[str], i: int) -> int:

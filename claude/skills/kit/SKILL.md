@@ -36,7 +36,7 @@ Run the checker through Bash with these flags only. The one value that may come 
 | `python3 "${CLAUDE_SKILL_DIR}/check.py" --days 30` | activity of the last 30 days instead of 7 (1 to 365) |
 | `python3 "${CLAUDE_SKILL_DIR}/check.py" --session "${CLAUDE_SESSION_ID}"` | activity of this session only |
 | `python3 "${CLAUDE_SKILL_DIR}/check.py" --json` | for scripts: `healthy`, `counts`, `results[]`, `update` (with a `reason` when the check did not run), `activity[]` |
-| `python3 "${CLAUDE_SKILL_DIR}/check.py" --no-remote` | does not ask the remote for updates |
+| `python3 "${CLAUDE_SKILL_DIR}/check.py" --no-remote` | does not ask the remote for updates and does not ask GitHub about the default branch |
 | `python3 "${CLAUDE_SKILL_DIR}/check.py" --refresh` | asks the remote now, also when it answered earlier |
 
 Exit code: 0 healthy, 1 problems found, 2 the checker itself failed.
@@ -73,12 +73,12 @@ Never pass a commit id that did not come from the plan you just ran, and never a
 2. Read the last line.
    - `Already protected: ...`: say that a ruleset doing the same is there, so nothing changes, and stop.
    - `Cannot protect: <reason>`: give the reason. A 403 or 404 usually means `gh` is not logged in with admin rights on the repository, or its plan has no rulesets (private repositories on a free plan). Stop.
-   - `Not protected: <repo> (<branch>). Apply with: ...`: go on.
-3. Ask an interactive question, the recommended option first:
+   - `No ruleset doing all of this on <repo> (<branch>). Apply with: ...`: go on. The branch can still refuse force pushes and deletion another way, such as classic branch protection, and `/kit` then passes it.
+3. Name the repository from the plan and ask an interactive question, the recommended option first:
    - Add the ruleset. Upside: GitHub itself refuses a force push to the default branch or its deletion, from any machine, script or agent the kit does not see. Downside: every change, the user's own included, goes through a pull request; a direct push to the default branch is refused too.
    - Not now. Upside: nothing changes on GitHub. Downside: only the kit's hooks stand between an agent and a force push, and they see only what this machine runs; the report keeps warning.
-4. After a yes, run `protect.py apply` from the same folder, exactly so. It goes through the normal permission prompt, checks again and creates the ruleset only when none doing the same is there.
-5. Report its last line (`Created ruleset ...`, `Already protected: ...` or `Cannot protect: ...`) and how to take the ruleset off again: on GitHub under Settings > Rules > Rulesets, by the user. Never remove or change a ruleset yourself; `bash-guard` refuses `gh api` writes to rulesets and branch protection.
+4. After a yes, run the command after `Apply with:` on the last line of the plan exactly as printed. The normal permission prompt shows `protect.py apply OWNER/NAME`. It checks that the repository still matches the plan and creates the ruleset only if needed.
+5. Report its last line. If it says `Outcome unknown`, the ruleset may already be active. Run the plan again for the same repository to check before trying another write. Explain how to take the ruleset off again: on GitHub under Settings > Rules > Rulesets, by the user. Never remove or change a ruleset yourself; `bash-guard` refuses `gh api` writes to rulesets and branch protection.
 
 ## What the report covers
 
@@ -87,7 +87,7 @@ Never pass a commit id that did not come from the plan you just ran, and never a
 | Install | hooks, git hooks, skills and agents are present, hooks executable; `kit-judge.md`, `kit-strong-judge.md` and `kit-sweeper.md` may only read (`Read, Grep, Glob`); `settings.json` resolves; the SessionStart entry of `session-check.py` keeps its type and timeout, `disableAllHooks` is not set; global `core.hooksPath`; kit files over the file size limit (1,500 lines or 50,000 bytes) are a warning, not in `--quick` |
 | Changes since install | files against the hashes in the install manifest, and kit scripts that lost their executable bit; the kit's hook entries and deny/ask rules in `settings.json`; an entry the user edited that still runs the kit's script is an info line, a warning when something around the script can drop its answer |
 | Live probe | every hook gets input it must block and input it must allow; the format hook, which never blocks, a file it must format and one it must leave alone |
-| Environment | python3, Claude Code and gitleaks versions (a Claude Code older than 2.1.295 is a warning, and so is a program that fails on `--version`); whether `gh` is logged in (exit code of `gh auth status` only); whether Playwright for python3 can start chromium or has no browser downloaded, and in a Node project the Playwright its `node_modules` hold; WSL; a repository with its own `core.hooksPath`; a Bash sandbox that denies `gh` its own login file; a `frontend-design` plugin enabled next to the kit's copy; the project's `High risk:` and `Second family:` lines (information only, also in `--quick`); a GitHub repository whose default branch takes force pushes or deletion (a warning; `/kit protect` adds a ruleset) |
+| Environment | python3, Claude Code and gitleaks versions (a Claude Code older than 2.1.295 is a warning, and so is a program that fails on `--version`); whether `gh` is logged in (exit code of `gh auth status` only); whether Playwright for python3 can start chromium or has no browser downloaded, and in a Node project the Playwright its `node_modules` hold; WSL; a repository with its own `core.hooksPath`; a Bash sandbox that denies `gh` its own login file; a `frontend-design` plugin enabled next to the kit's copy; the project's `High risk:` and `Second family:` lines (information only, also in `--quick`); a GitHub repository whose default branch takes force pushes or deletion (a warning; admins can use `/kit protect`, others can ask an admin) |
 | Standard checks of this repository | which of the `ship` skill's standard checks (green base, acceptance test, combined test) the repository in the current directory switched off with a line in its `CLAUDE.md` on the default branch, or that all three are on, and which branch it read: `ship.py` reads the lines on the base branch of each pull request, which can be another branch. Never a problem by itself |
 | Updates | whether the remote of the checkout has commits this install lacks: up to date, update available, or not checked. Never a problem by itself |
 | Activity | what the hooks blocked, asked about, let through on an override or failed on in the last 7 days, per rule, from their event log (`~/.local/state/pipelinekit/events.jsonl`). The log holds rule ids and reasons, never the command |
@@ -97,7 +97,7 @@ Never pass a commit id that did not come from the plan you just ran, and never a
 - A `permissions.deny` match and a prompt the user declined leave no trace, so they are not in the report.
 - Activity covers the kit's own hooks, from the first refusal after this version was installed. `PIPELINEKIT_LOG=0` switches the log off; `--quick` leaves the section out.
 - The update check asks the remote at most once a day, while the other checks run, and gives it 5 seconds; offline it says `not checked` and how long ago it asked, and asks again after an hour or with `--refresh`. `PIPELINEKIT_UPDATE_CHECK=0` switches it off; `--quick` leaves it out.
-- The default-branch check asks GitHub through `gh` on every full run, 5 seconds per call; it says `not checked` when `gh` cannot tell. `PIPELINEKIT_PROTECT_CHECK=0` switches it off; `--quick` and `--no-remote` leave it out.
+- The default-branch check asks GitHub through `gh` on every full run, 5 seconds per call; it counts only rules the current user cannot bypass and says `not checked` when `gh` cannot tell. `PIPELINEKIT_PROTECT_CHECK=0` switches it off; `--quick` and `--no-remote` leave it out.
 - `session-check.py` runs this checker with `--quick` on startup and prints one line only when something fails, plus, when something waits, one line counting the judge loops, owner questions and failed ship rounds that wait in the checkout (`openwork.py`; `PIPELINEKIT_OPEN_WORK=0` turns that line off). On resume it sends Claude a reminder about finished side sessions. `PIPELINEKIT_SESSION_CHECK=0` switches it all off.
 - The Bash sandbox line is part of `--quick` too. Being a `[warn]` at most, it never makes the session-start check speak.
 - The report describes the session it runs in. Another environment (a different WSL distro, an SSH host, a sandboxed session) can differ; run the check there.

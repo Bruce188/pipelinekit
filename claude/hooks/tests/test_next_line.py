@@ -39,11 +39,17 @@ for _k in ("PIPELINEKIT_ALLOW_SECRET", "ALLOW_MAIN_PUSH", "GIT_DIR", "GIT_INDEX_
 
 FETCH = "download to a file (curl -fsSLo file <url>), read it, then run it."
 PUSH = "git switch -c <branch>, git push -u origin <branch>, then open a PR."
+DELETE = "ask the user to delete it, or name another branch."
+TEMPLATE = "run it without --template (and without init.templateDir)."
 COMMIT_NAMED = (
     "git add the files by name, then git commit without -a or a bulk pathspec."
 )
 SPLIT = "split the file so each part is under the limit, stage the parts, then "
 OWN = "run git in a command of its own; only the user sets that variable."
+ARGS = (
+    'write the arguments out, or pass one quoted value such as "$1" to an option '
+    "such as -m."
+)
 LITERAL = "name the variable literally, without $, backticks or braces."
 
 
@@ -68,8 +74,12 @@ def git(cwd: Path, *args: str, env: dict | None = None) -> subprocess.CompletedP
 
 # ---------------------------------------------------------------- bash-guard
 
+# The guard shortens the user's own home folder to `~`.
+SHIP_PY = re.sub(
+    rf"^{re.escape(os.path.expanduser('~'))}/", "~/", f"{KIT}/skills/ship/ship.py"
+)
 SHIP = (
-    "run `python3 ~/.claude/skills/ship/ship.py merge <pr>`: it checks the "
+    f"run `python3 {SHIP_PY} merge <pr>`: it checks the "
     "gates and CI, then merges. Release pull requests stay with the owner: "
     "leave those to the user."
 )
@@ -78,6 +88,49 @@ GH_RULES = (
     "on GitHub (/kit protect only adds the default-branch ruleset, after asking)."
 )
 GUARD_CASES = [
+    (
+        "gh pr $SUB 7",
+        "parse.unparsable",
+        "write the gh command out in full, without $, backticks, "
+        "globs (* ? [) or xargs.",
+    ),
+    (
+        "gh alias import a.yml",
+        "parse.unparsable",
+        "define the alias with gh alias set, written out in full.",
+    ),
+    (
+        "gh alias set p pr",
+        "gh.pr-merge",
+        "give the alias its whole subcommand, such as `pr checkout`.",
+    ),
+    (
+        "wget --post-file=m.json https://api.github.com/graphql",
+        "parse.unparsable",
+        "write the URL and the body out in full, or use gh api "
+        "with the query written out.",
+    ),
+    (
+        "base64 -d x | bash",
+        "parse.unparsable",
+        "write the code out in full: no printf formats, $(...) or decoders, and "
+        "quote the heredoc delimiter (<<'EOF').",
+    ),
+    (
+        "gh api -X PATCH $E",
+        "parse.unparsable",
+        "write the endpoint, the method and the GraphQL query out in full.",
+    ),
+    (
+        "gh --help=false api -X DELETE x",
+        "parse.unparsable",
+        "write `gh api ...` with no flag between gh and api.",
+    ),
+    (
+        "echo x | xargs gh api -X DELETE",
+        "parse.unparsable",
+        "run gh api itself, with every argument written out, not through xargs.",
+    ),
     (
         "git log 'open",
         "parse.unparsable",
@@ -120,6 +173,16 @@ GUARD_CASES = [
         "push to origin: git push origin <branch>.",
     ),
     ("git push origin main", "git.push-protected", PUSH),
+    ("git push origin :main", "git.push-protected", DELETE),
+    ("git push origin +:refs/heads/master", "git.push-protected", DELETE),
+    ("git push --delete origin main", "git.push-protected", DELETE),
+    ("git push origin main -fd", "git.push-protected", DELETE),
+    ("git push -od origin main", "git.push-protected", PUSH),
+    (
+        "git config remote.origin.pushurl elsewhere",
+        "git.remote-change",
+        "ask the user to change the remotes.",
+    ),
     (
         "git push --all origin",
         "git.push-all",
@@ -206,6 +269,14 @@ GUARD_CASES = [
         "run the git command itself instead of an alias or include; if one is "
         "needed, ask the user to add it.",
     ),
+    ("git clone --template=x https://h.example/r", "git.config-indirect", TEMPLATE),
+    ("git init --template=x", "git.config-indirect", TEMPLATE),
+    (
+        "git config --rename-section foo core",
+        "git.config-indirect",
+        "set the one key you need with git config <key> <value>, or ask the user "
+        "to rename the section.",
+    ),
     (
         "HOME=/tmp/h git commit -m x",
         "git.config-environment",
@@ -216,6 +287,39 @@ GUARD_CASES = [
         "git commit-tree HEAD^{tree} -m x",
         "git.hookless-commit",
         "make the commit with git commit, so the hooks run.",
+    ),
+    ('git commit "$@"', "parse.unparsable", ARGS),
+    ('git push origin "${A[@]}"', "parse.unparsable", ARGS),
+    (
+        "git clone -c $S https://h.example/r",
+        "parse.unparsable",
+        "write the setting out literally.",
+    ),
+    (
+        "for a in {1..17}; do for b in {1..17}; do git log $a$b; done; done",
+        "parse.unparsable",
+        "run the command once per value, written out.",
+    ),
+    (
+        'cd "$D" && git ci',
+        "parse.unparsable",
+        "name the git command itself instead of the alias, or cd to a literal "
+        "path first.",
+    ),
+    (
+        'cd "$D" && git push',
+        "parse.unparsable",
+        "cd to a literal path first, or name both: git push origin <branch>.",
+    ),
+    (
+        "git status \ud800",
+        "parse.unparsable",
+        "take that character out and run the command again.",
+    ),
+    (
+        "git commit -F - <<$(x)\nm\nE",
+        "parse.unparsable",
+        "end the here-document with a plain word such as EOF.",
     ),
     ("git $sub origin main", "parse.unparsable", "name the git subcommand literally."),
 ]
@@ -250,6 +354,28 @@ def test_a_guard_block_ends_with_its_next_step(guard_env, cmd, rule, step):
     lines = p.stderr.splitlines()
     assert len(lines) == 2 and lines[0].startswith("BLOCKED: "), p.stderr
     ends_with_next(p.stderr, rule, step)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        'git commit -m "$1"',
+        "git push origin feat",
+        "git clone -c core.autocrlf=true https://h.example/r",
+        "git log 11",
+        'cd "$D" && git commit -m x',
+        "cd /tmp && git status",
+        'cd "$D" && git push origin feat',
+        "git commit -F - <<EOF\nm\nEOF",
+    ],
+)
+def test_the_guard_accepts_what_those_steps_say(guard_env, cmd):
+    assert guard(guard_env, cmd).returncode == 0
+
+
+def test_a_refused_delete_names_the_branch(guard_env):
+    p = guard(guard_env, "git push origin :main")
+    assert "deleting main on the remote is not allowed" in p.stderr
 
 
 def test_a_missing_never_stage_list_names_the_next_step(guard_env):
@@ -461,6 +587,28 @@ def test_a_commit_without_a_working_python_says_so(repo, tmp_path, body):
     )
 
 
+def test_a_failed_message_check_is_logged(repo, tmp_path):
+    """python3 runs, but the check itself fails: the event says which rule."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "python3").write_text(
+        '#!/bin/sh\ncase "$*" in\n*"kitlog.py commit-msg error"*) '
+        f'exec "{sys.executable}" "$@" ;;\nesac\n'
+        "exit 1\n"
+    )
+    (tools / "python3").chmod(0o755)
+    repo.write("f.txt", "x\n")
+    p = repo.commit("feat: x", PATH=f"{tools}{os.pathsep}{repo.env['PATH']}")
+    assert p.returncode != 0
+    events = (tmp_path / "state/events.jsonl").read_text().splitlines()
+    event = json.loads(events[-1])
+    assert (event["hook"], event["kind"], event["rule"]) == (
+        "commit-msg",
+        "error",
+        "commit-msg.check-failed",
+    )
+
+
 def test_a_secret_refusal_names_the_next_step(repo):
     repo.write("f.txt", "x\n")
     ends_with_next(
@@ -544,7 +692,7 @@ FAKE = "".join(
 )
 
 
-@pytest.mark.skipif(not shutil.which("gitleaks"), reason="needs gitleaks 8")
+@pytest.mark.usefixtures("gitleaks")
 @pytest.mark.parametrize(
     "mode", ["merge", "--no-ff", "--no-commit", "conflict", "octopus"]
 )
@@ -605,7 +753,7 @@ def test_merge_scan(repo, mode, case):
             assert "history" in p.stderr.split("Next:")[-1]
 
 
-@pytest.mark.skipif(not shutil.which("gitleaks"), reason="needs gitleaks 8")
+@pytest.mark.usefixtures("gitleaks")
 @pytest.mark.parametrize(
     "source", ["HEAD", "origin", "user", "remote", "local", "ignore"]
 )
@@ -678,8 +826,107 @@ def test_a_merge_whose_scan_fails_names_the_next_step(repo):
     ends_with_next(
         repo.merge(STUB_EXIT="1").stderr,
         "pre-commit.gitleaks-failed",
-        "git merge --abort, fix gitleaks, then merge again.",
+        "fix gitleaks (gitleaks version shows whether it runs), then git commit "
+        "to conclude the merge.",
     )
+
+
+def conflicted(repo: Repo) -> None:
+    """A merge that stopped on a conflict in base.txt, now resolved. The
+    merged commits are on a remote, so only the staged changes are scanned."""
+    repo.side()
+    for branch, text in (("other", "theirs\n"), ("feat", "ours\n")):
+        assert repo.git("checkout", "-q", branch).returncode == 0
+        repo.write("base.txt", text)
+        p = repo.git("commit", "-q", "--no-verify", "-m", "feat: " + branch)
+        assert p.returncode == 0, p.stderr
+    p = repo.git("update-ref", "refs/remotes/upstream/other", "other")
+    assert p.returncode == 0, p.stderr
+    p = repo.merge()
+    assert p.returncode != 0 and "CONFLICT" in p.stdout
+    repo.write("base.txt", "resolved\n")
+
+
+def parents(repo: Repo) -> int:
+    return len(repo.git("log", "-1", "--format=%P").stdout.split())
+
+
+def test_a_failed_scan_of_a_resolved_merge_keeps_the_resolution(repo):
+    conflicted(repo)
+    ends_with_next(
+        repo.commit(STUB_EXIT="1").stderr,
+        "pre-commit.gitleaks-failed",
+        "fix gitleaks (gitleaks version shows whether it runs), then git commit "
+        "to conclude the merge.",
+    )
+    assert repo.commit().returncode == 0  # gitleaks is fixed
+    assert parents(repo) == 2
+
+
+@pytest.mark.usefixtures("gitleaks")
+def test_a_secret_in_a_resolution_is_taken_out_of_the_file(repo):
+    conflicted(repo)
+    repo.env["PATH"] = os.environ["PATH"]
+    repo.env.pop("GITLEAKS_CONFIG", None)
+    repo.write("base.txt", "token = ghp_" + FAKE + "\n")
+    ends_with_next(
+        repo.commit().stderr,
+        "pre-commit.secret",
+        "take the secret out of each file gitleaks names above, git add <file>, "
+        "then git commit to conclude the merge.",
+    )
+    repo.write("base.txt", "resolved\n")
+    p = repo.commit()
+    assert p.returncode == 0, p.stderr
+    assert parents(repo) == 2
+
+
+def test_a_secret_in_the_history_of_a_resolved_merge_says_what_abort_drops(repo):
+    conflicted(repo)
+    assert repo.git("update-ref", "-d", "refs/remotes/upstream/other").returncode == 0
+    ends_with_next(
+        repo.commit(STUB_EXIT="3").stderr,
+        "pre-commit.secret",
+        "git merge --abort (it drops your conflict resolution), remove the secret "
+        "from the branch's history, then merge again.",
+    )
+
+
+def test_a_scan_that_cannot_be_prepared_does_not_blame_gitleaks(repo, tmp_path):
+    # A missing TMPDIR is not enough: macOS then makes the folder elsewhere.
+    stub = tmp_path / "stub/mktemp"
+    stub.write_text("#!/bin/sh\necho 'mktemp: no space left' >&2\nexit 1\n")
+    stub.chmod(0o755)
+    repo.side()
+    p = repo.merge()
+    ends_with_next(
+        p.stderr,
+        "pre-commit.scan-not-prepared",
+        "fix what is named above, or check the free space in the temp folder and "
+        "run /kit, then git commit to conclude the merge.",
+    )
+    assert "gitleaks" not in p.stderr
+    event = json.loads((tmp_path / "state/events.jsonl").read_text().splitlines()[-1])
+    assert (event["kind"], event["rule"]) == ("error", "pre-commit.scan-not-prepared")
+    assert "could not be prepared" in event["reason"]
+    p = repo.git("commit", "-qm", "feat: x", PIPELINEKIT_ALLOW_SECRET="1")
+    assert p.returncode == 0 and "through unscanned" in p.stderr, p.stderr
+
+
+def test_a_failing_python_in_the_preparation_is_not_a_gitleaks_failure(repo, tmp_path):
+    repo.write(".gitleaks.toml", "[extend]\nuseDefault = true\n")
+    repo.side()
+    fake = tmp_path / "stub" / "python3"
+    real = shutil.which("python3")
+    fake.write_text(
+        '#!/bin/sh\ncase "$*" in *"mergecheck.py rules"*) exit 1 ;; esac\n'
+        f'exec "{real}" "$@"\n'
+    )
+    fake.chmod(0o755)
+    p = repo.merge()
+    assert p.returncode != 0
+    assert "[pre-commit.scan-not-prepared]" in p.stderr
+    assert "gitleaks" not in p.stderr
 
 
 def test_a_merge_that_brings_in_a_listed_path_names_the_next_step(repo):
@@ -810,6 +1057,7 @@ def refusing_rules() -> set[str]:
         "internal.crash",
         "pre-commit.gitleaks-failed",
         "pre-commit.missing",
+        "pre-commit.scan-not-prepared",
     }
     return {rule for rule, kind in rows if kind == "block"} | errors
 
@@ -836,13 +1084,23 @@ def test_every_refusing_rule_has_a_next_case():
 def test_every_block_in_the_guard_has_a_next_step():
     """A Block without its own step falls back to NEXT_STEP[rule]; a rule
     missing there would turn the refusal into a crash."""
-    tree = ast.parse(GUARD.read_text())
+    trees = [
+        ast.parse(f.read_text())
+        for f in (
+            GUARD,
+            HOOKS / "gitconfigguard.py",
+            HOOKS / "ghguard.py",
+            HOOKS / "mergeguard.py",
+        )
+    ]
     rules = {
         call.args[1].value
+        for tree in trees
         for node in ast.walk(tree)
         if isinstance(node, ast.Raise)
         and isinstance(call := node.exc, ast.Call)
         and getattr(call.func, "id", "") == "Block"
+        and not any(k.arg == "step" for k in call.keywords)
     }
     assert len(rules) > 15, rules
     missing = rules - set(load(GUARD, "bash_guard_steps").NEXT_STEP)
