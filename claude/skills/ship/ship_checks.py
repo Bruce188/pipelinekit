@@ -209,7 +209,7 @@ def checklist_items(body):
 
 
 def current_criteria(repo, pr):
-    """(required items, error, count left for later) for the issues the work is for."""
+    """Return required items, an error and an optional (partial issue, count left)."""
     head = (pr or {}).get("headRefName") or repo.branch
     closing = set()
     if pr:
@@ -266,7 +266,10 @@ def current_criteria(repo, pr):
                 why = f"no matching criterion in #{n}: {min(unknown)}"
                 return [], f"{why}; {hint}", None
             selected = [item for item in found if item in names]
-            left = sum(open_item and text not in names for text, open_item in items)
+            left = (
+                n,
+                sum(open_item and text not in names for text, open_item in items),
+            )
             found = selected
         out += [f"{name}#{n} {text}" for text in found]
     return out, "", left
@@ -289,7 +292,7 @@ def show_criteria(items):
     return f"{shown}; and {more} more" if more > 0 else shown
 
 
-def missing_criteria(stored, current, *, partial=False):
+def missing_criteria(stored, current, *, partial=None):
     """Match each recorded item once. A closing issue can add a follow-up."""
     stored = stored if isinstance(stored, list) else []
     covered = Counter(c for c in stored if isinstance(c, str))
@@ -300,7 +303,7 @@ def missing_criteria(stored, current, *, partial=False):
     missing = []
     for item in current:
         key = item
-        if not partial and not covered[key]:
+        if not item.startswith(f"#{partial} ") and not covered[key]:
             stem = suffix.sub("", item)
             if stems[stem] == recorded[stem] == 1:
                 key = stem

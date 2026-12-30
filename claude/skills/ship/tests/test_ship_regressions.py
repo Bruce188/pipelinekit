@@ -1,0 +1,18 @@
+"""Acceptance and merge checks for partial work."""
+
+from ship_fixtures import ref
+from test_ship_accept import acceptance_gate, record_pass
+
+
+def test_follow_up_on_closed_issue_beside_partial_issue(sb):
+    pr = sb.pr(
+        body="Part of #1\nCovers: one\nCloses #2", closingIssuesReferences=[ref(2)]
+    )
+    bodies = {"1": "- [ ] one\n- [ ] later", "2": "- [ ] check"}
+    sb.state(pr=pr, bodies=bodies)
+    assert record_pass(sb).returncode == 0
+    bodies["2"] += " #12"
+    sb.state(pr=pr, bodies=bodies, issues={"12": "OPEN"})
+    result = acceptance_gate(sb)
+    assert result["state"] == "pass", result
+    assert "1 left for later" in result["detail"]

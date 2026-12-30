@@ -968,10 +968,11 @@ def tested_gate(repo, head, pr=None, base=""):
             f"round {n} was a session test; an acceptance result comes from a "
             "fresh tester agent",
         )
-    criteria, error, left = current_criteria(repo, pr)
+    criteria, error, scope = current_criteria(repo, pr)
     if error:
         return gate("tested", "fail", error)
-    missing = missing_criteria(last.get("criteria"), criteria, partial=left is not None)
+    partial, left = scope or (None, None)
+    missing = missing_criteria(last.get("criteria"), criteria, partial=partial)
     if missing:
         detail = f"no passing acceptance result for: {show_criteria(missing)}"
         return gate("tested", "fail", detail)
