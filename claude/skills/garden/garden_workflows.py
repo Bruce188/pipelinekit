@@ -109,6 +109,10 @@ def commands(run):
             word.append(DYNAMIC)
             i = variable.end()
             continue
+        elif run.startswith("${", i):
+            # VARIABLE found no closing brace. Retrying at each nested
+            # opener would scan the same unreadable suffix repeatedly.
+            return
         elif quote:
             word.append(char)
         elif char in "'\"":
@@ -236,7 +240,7 @@ VALUE_OPTIONS = {
         "-o",
         "--output",
     },
-    "npm": NODE_VALUES,
+    "npm": NODE_VALUES | {"--loglevel", "--workspace"},
     "pnpm": NODE_VALUES,
     "yarn": NODE_VALUES,
     "pip": PIP_VALUES,
@@ -255,23 +259,29 @@ def known_flags(argv):
     for word in argv:
         if word == "--":
             return True
-        option = word.partition("=")[0] if word.startswith("-") else word
+        property_value = argv[0] == "dotnet" and re.match(r"/p:\w+=", word)
+        option = (
+            word.partition("=")[0] if word.startswith("-") or property_value else word
+        )
         if word in HELP or (DYNAMIC in option and not value):
             return False
         value = word in values and not value
     return True
 
 
+PYTHON = re.compile(r"py|python(?:3(?:\.\d+)?)?")
+EXECUTABLES = {"npm.cmd": "npm", "dotnet.exe": "dotnet"}
+
+
 def install_commands(run):
     for command in commands(run):
         argv = executable(command)
-        if (
-            argv
-            and argv[0] in {"python", "python3", "py"}
-            and argv[1:3] == ["-m", "pip"]
-        ):
+        if not argv:
+            continue
+        argv[0] = EXECUTABLES.get(argv[0], argv[0])
+        if PYTHON.fullmatch(argv[0]) and argv[1:3] == ["-m", "pip"]:
             argv = argv[2:]
-        if argv and known_flags(argv):
+        if known_flags(argv):
             yield argv
 
 
@@ -283,6 +293,10 @@ def dotnet_restores(argv):
         return False
     if args[0] == "test" and any(a.lower().endswith(".dll") for a in args):
         return False
+    if args[0] == "msbuild":
+        return any(arg.lower() == "-t:restore" for arg in args[1:])
+    if args[0] in {"watch", "format"}:
+        return len(argv) == 2
     return args[0] in {"restore", "build", "test", "publish", "pack", "run"} or (
         args[:2] == ["tool", "restore"]
     )
@@ -302,7 +316,7 @@ def node_installs(argv):
             break
         if arg == "-v":
             return False
-        if arg in NODE_VALUES:
+        if arg in VALUE_OPTIONS[tool]:
             i += 1
             if i == len(argv):
                 return False
@@ -311,16 +325,23 @@ def node_installs(argv):
         i += 1
     if tool == "yarn":
         return not args or args[0] == "install"
-    return (tool == "npm" and args[:1] == ["ci"]) or args in (["install"], ["i"])
+    if tool == "npm" and args[:1] in (["ci"], ["clean-install"]):
+        return True
+    return args in (["install"], ["i"])
 
 
 def python_installs(argv):
-    if argv[0] in {"pip", "pip3"} and argv[1:2] == ["install"]:
+    if argv[0] in {"pip", "pip3"}:
+        args = before_separator(argv)[1:]
+        if args[:1] == ["--quiet"]:
+            args = args[1:]
+        if args[:1] != ["install"]:
+            return False
         return any(
             arg == "."
             or arg.startswith((".[", "-r", "-e", "--requirement=", "--editable="))
             or arg in PIP_VALUES
-            for arg in before_separator(argv)[2:]
+            for arg in args[1:]
         )
     return argv[:2] in (
         ["poetry", "install"],
@@ -333,9 +354,9 @@ def python_installs(argv):
 def java_installs(argv):
     tool = argv[0].removeprefix("./")
     return (
-        tool in {"mvn", "mvnw", "gradle", "gradlew"}
+        tool in {"mvn", "mvnw", "gradle", "gradlew", "gradlew.bat"}
         and len(argv) > 1
-        and "-v" not in argv
+        and not {"-v", "-version", "--stop"}.intersection(argv)
     )
 
 
@@ -347,7 +368,7 @@ INSTALLS = {
     "actions/setup-dotnet": ("cache", dotnet_restores),
     "ruby/setup-ruby": (
         "bundler-cache",
-        lambda argv: argv[:2] == ["bundle", "install"],
+        lambda argv: argv == ["bundle"] or argv[:2] == ["bundle", "install"],
     ),
 }
 # Actions that keep a cache; setup-uv and setup-gradle do so without being told.
@@ -573,6 +594,9 @@ def cancels(owner):
     """
     rule = owner.get("concurrency")
     if isinstance(rule, Table):
+        # No two workflow runs can share this group, even with cancellation on.
+        if re.fullmatch(r"\$\{\{\s*github\.run_id\s*\}\}", words(rule.get("group"))):
+            return False
         value = words(rule.get("cancel-in-progress"))
     else:
         named = CANCEL.search(words(rule))
