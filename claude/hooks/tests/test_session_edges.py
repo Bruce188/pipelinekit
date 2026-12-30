@@ -58,3 +58,18 @@ def test_overlapping_stops_emit_one_line(home, tmp_path, monkeypatch, capsys):
     monkeypatch.setitem(env, "scan", overlapping_scan)
     hook["main"]()
     assert capsys.readouterr().out == ""
+
+
+def test_cleanup_preserves_declined_offer_for_resumed_session(home, tmp_path):
+    import os
+
+    from test_fresh_session import append, prompt
+
+    path = transcript(tmp_path, boundary(), call(150_000))
+    assert run(home, path)["decision"] == "block"
+    append(path, prompt("declined", "no"))
+    for state in (tmp_path / "state/fresh-session").iterdir():
+        os.utime(state, (1, 1))
+    assert run(home, path, session="other")
+    append(path, boundary(), call(155_000))
+    assert "decision" not in run(home, path)

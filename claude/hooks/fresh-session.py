@@ -60,7 +60,7 @@ FULL_SHARE = 0.75  # a restart above this share of the compaction size is full
 CLOSE_SECONDS = 30 * 60  # two compactions within this leave no room either
 MAX_INPUT = 1_000_000
 STALE_HOURS = 6  # a background task with no notification after this is over
-KEEP_DAYS = 30  # state files older than this are removed
+KEEP_DAYS = 30  # expire JSON state, retain the once-per-session marker
 LAUNCHED = ("Async agent launched", "Command running in background")
 LATER = " Ask Claude for a hand-off to move to a fresh session."
 NOTIFIED = re.compile(r"<tool-use-id>([^<\s]{1,200})</tool-use-id>")
@@ -583,7 +583,8 @@ def prune(folder):
     """Remove state files of sessions older than KEEP_DAYS (at most 100)."""
     old = time.time() - KEEP_DAYS * 86400
     try:
-        names = os.listdir(folder)[:1000]
+        # A session can resume months later. Keep its empty .asked marker.
+        names = [name for name in os.listdir(folder) if name.endswith(".json")][:1000]
     except OSError:
         return
     gone = 0
