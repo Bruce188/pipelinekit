@@ -312,3 +312,65 @@ def test_large_directory_keeps_a_partial_sample(sb, history, monkeypatch, cap):
     s = sessions.scan_sessions(project, NOW)
     assert any("left out" in note for note in s["notes"])
     assert s["files"] == 2
+
+
+def test_malformed_events_are_not_silently_discarded(sb):
+    transcript(
+        sb,
+        {"type": "progress"},
+        {"a": 1},
+        message(NOW, "assistant", use(1, "Agent")),
+        message(NOW, "user", dict(result(1), tool_use_id=None)),
+        *call("Read", 8),
+    )
+    s = sb.scan_json()["friction"]["sessions"]
+    assert s["notes"] == ["2 broken lines"]
+    assert s["missing_results"] == 0
+    assert s["slowest"] == [{"tool": "file read", "seconds": 8}]
+
+
+def test_empty_agent_text_is_no_result(sb):
+    start, reply = call("Agent", 4)
+    transcript(
+        sb,
+        start,
+        dict(reply, toolUseResult={"content": [{"type": "text", "text": " "}]}),
+        start,
+        message(NOW, "user", dict(result(1), content="  ")),
+    )
+    assert sb.scan_json()["friction"]["sessions"]["missing_results"] == 2
+
+
+def test_wait_commands_have_to_be_command_words(sb):
+    transcript(
+        sb,
+        *call("Bash", 20, command="echo do sleep"),
+        *call("Bash", 30, command="wait-for-it db"),
+        *call("Bash", 4, command="while true; do sleep 4; done"),
+        *call("Bash", 5, command="/bin/sleep 5"),
+    )
+    s = sb.scan_json()["friction"]["sessions"]
+    assert (s["wait_calls"], s["wait_seconds"]) == (2, 9)
+
+
+def test_one_broken_line_can_contain_multiple_bad_blocks_and_a_valid_call(sb):
+    transcript(
+        sb,
+        message(NOW, "assistant", use(1, ""), use(2, ""), {}, use(3, "Read")),
+        message(NOW, "user", result(3)),
+        {"type": "progress"},
+    )
+    s = sb.scan_json()["friction"]["sessions"]
+    assert s["notes"] == ["1 broken line"]
+    assert s["slowest"] == [{"tool": "file read", "seconds": 0}]
+
+
+def test_an_image_result_is_not_empty(sb):
+    start, reply = call("Agent", 4)
+    transcript(sb, start, dict(reply, toolUseResult={"content": [{"type": "image"}]}))
+    assert sb.scan_json()["friction"]["sessions"]["missing_results"] == 0
+
+
+def test_missing_message_content_is_broken(sb):
+    transcript(sb, {"timestamp": NOW.isoformat(), "type": "user", "message": {}})
+    assert sb.scan_json()["friction"]["sessions"]["notes"] == ["1 broken line"]
