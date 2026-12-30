@@ -665,6 +665,11 @@ footer {
 <td>Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (<code>--no-verify</code> or a prefix git takes of it, <code>core.hooksPath</code>, a git alias, include or config value that hides one, <code>HOME</code> or <code>GIT_CONFIG_*</code> changed for git), commits made without <code>git commit</code>, staging <code>config/never-stage.txt</code> paths or bulk staging, sensitive docker mounts, <code>curl \| sh</code>, and <code>gh api</code> writes to branch refs, rulesets and branch protection (checked by <code>ghguard.py</code>, which <code>mergeguard.py</code> loads as well), and a pull request merged other than through <code>ship.py merge</code>: <code>gh pr merge</code> in any form, or the merge API through <code>gh api</code>, curl or wget (checked by <code>mergeguard.py</code>). Asks before a force push to any branch, <code>docker --privileged</code> and DROP/TRUNCATE. Warns on waiting loops</td>
 </tr>
 <tr>
+<td><code>bash-guard.py</code></td>
+<td>PreToolUse for GitHub MCP tools</td>
+<td>Blocks pull request merges and writes to <code>main</code> or <code>master</code> (see <a href="#merges-and-github-writes">merges and GitHub writes</a>)</td>
+</tr>
+<tr>
 <td><code>block-bare-repo-markers.py</code></td>
 <td>PreToolUse <code>Edit\|Write</code></td>
 <td>Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down. Checks judge loop stop reports for missing follow-up issues</td>
@@ -769,7 +774,12 @@ footer {
 <li><code>gh alias import</code>, and a gh command the guard does not know after <code>GH_CONFIG_DIR</code> or <code>XDG_CONFIG_HOME</code> changed on the line, as either can bring in an alias</li>
 </ul>
 <p>Writes past the git hooks are refused too: <code>gh.refs-write</code>, <code>gh.ruleset-write</code> and <code>gh.protection-write</code> in the <a href="#rule-ids-and-the-event-log">list of rules</a>.</p>
-<p>A merge through a tool that is not Bash, such as one of a GitHub MCP server, is not checked (<a href="https://github.com/bruce188-labs/pipelinekit/issues/591">#591</a>).</p>
+<p>For MCP servers with <code>github</code> in their name (any case), <code>mcpguard.py</code> applies the same rules before the tool runs.</p>
+<ul>
+<li><code>merge_pull_request</code> is refused with <code>gh.pr-merge</code>. Use <code>ship.py merge</code> instead.</li>
+<li><code>create_or_update_file</code>, <code>delete_file</code>, <code>push_files</code> and <code>update_pull_request_branch</code> are refused with <code>gh.refs-write</code> when <code>branch</code> names <code>main</code> or <code>master</code>, including <code>refs/heads/main</code> and <code>refs/heads/master</code>.</li>
+<li>Reads and writes to other branches pass. The guard cannot infer a branch from a pull request number alone, so an update with only that number passes.</li>
+</ul>
 <h3 id="what-it-does-not-see">What it does not see</h3>
 <p><code>bash-guard.py</code> stops mistakes. It is not a sandbox: someone who hides a command on purpose gets past it. The git hooks and branch protection on the server cover what it misses. It does not see:</p>
 <ul>
@@ -1002,7 +1012,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>gh.refs-write</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>gh api</code> that creates, moves or deletes a git ref (<code>git/refs</code> also written <code>git%2Frefs</code> or <code>git//refs</code>, as for the paths of the three rows below, with <code>-X</code>/<code>--method</code> PATCH, PUT, POST or DELETE, or fields that make it a POST), or a GraphQL <code>createRef</code>, <code>updateRef(s)</code> or <code>deleteRef</code> mutation: a branch moved past the git hooks and the push rules</td>
+<td>A <a href="#merges-and-github-writes">GitHub MCP write</a> to <code>main</code> or <code>master</code>, <code>gh api</code> that creates, moves or deletes a git ref (<code>git/refs</code> also written <code>git%2Frefs</code> or <code>git//refs</code>, as for the paths of the three rows below, with <code>-X</code>/<code>--method</code> PATCH, PUT, POST or DELETE, or fields that make it a POST), or a GraphQL <code>createRef</code>, <code>updateRef(s)</code> or <code>deleteRef</code> mutation: a branch moved past the git hooks and the push rules</td>
 </tr>
 <tr>
 <td><code>gh.ruleset-write</code></td>

@@ -117,7 +117,7 @@ hs = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
 cmds = [h["command"] for h in hs]
 keys = [json.dumps(h, sort_keys=True) for h in hs]
 assert len(keys) == len(set(keys)), "duplicate hooks after re-run"
-assert sum(c.endswith("/bash-guard.py") for c in cmds) == 1
+assert sorted(h["args"] for h in hs if h["command"].endswith("/bash-guard.py")) == [[], ["mcp"]]
 assert "echo my-hook" in cmds, "user hook lost"
 assert any("/mine.sh arg" in c for c in cmds), "bash -c hook lost"
 assert not any(c.endswith(("block-push-main.sh", "env-scrub.py")) for c in cmds), "old kit hook kept"

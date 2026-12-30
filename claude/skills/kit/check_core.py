@@ -751,8 +751,15 @@ def probe(c: Check) -> None:
                 )
                 for cmd, want, label in GUARD_PROBES
             ]
+            for name, args, label in (
+                ("merge_pull_request", {"pullNumber": 1}, "GitHub MCP merge"),
+                ("push_files", {"branch": "main"}, "GitHub MCP push to main"),
+            ):
+                call = payload(f"mcp__github__{name}", args, plain)
+                results.append((label, "block", hook(rel, ["mcp"], call, plain)))
             if probe_results(c, "bash-guard.py", results):
-                expected.append(("bash-guard", "git.no-verify"))
+                for rule in ("git.no-verify", "gh.pr-merge", "gh.refs-write"):
+                    expected.append(("bash-guard", rule))
 
         rel = "hooks/block-bare-repo-markers.py"
         if rel not in c.broken:

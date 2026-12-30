@@ -40,6 +40,7 @@ HELPERS = (
     "pr_merge_guard.py",
     "ghguard.py",
     "mergeguard.py",
+    "mcpguard.py",
 )
 # mergeguard.py imports ghguard.py, so both files stop the same commands.
 NO_MERGE_CHECK = (
@@ -80,6 +81,7 @@ HELPER_LOSS = {
     ),
     "ghguard.py": NO_MERGE_CHECK,
     "mergeguard.py": NO_MERGE_CHECK,
+    "mcpguard.py": "bash-guard.py refuses the GitHub MCP tools it checks",
 }
 GIT_HOOKS = ("commit-msg", "pre-commit", "pre-merge-commit", "pre-push")
 # Used when there is no manifest; a test keeps it equal to claude/skills/.
@@ -128,7 +130,9 @@ BLANK = frozenset("\u115f\u1160\u3164\uffa0\u2800")
 # name. Anything else is counted, not quoted.
 PLAIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+-]{0,39}")
 PLAIN_EVENT = re.compile(r"[A-Za-z]{1,40}")
-PLAIN_MATCHER = re.compile(r"[A-Za-z0-9_.*|-]{0,60}")
+PLAIN_MATCHER = re.compile(
+    r"[A-Za-z0-9_.*|-]{0,60}|\^mcp__[A-Za-z0-9_.*|()\[\]-]{1,140}\$"
+)
 PLAIN_RULE = re.compile(r"[A-Za-z0-9_]{1,40}(\([!-~]([ -~]{0,78}[!-~])?\))?")
 PLAIN_VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}")
 PLAIN_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/+@-]{0,79}")

@@ -22,7 +22,7 @@ from check_fixtures import (
     snapshot,
 )
 
-KIT_HOOK_ENTRIES = 4
+KIT_HOOK_ENTRIES = 5
 
 # ---------------------------------------------------------------- healthy
 
@@ -40,7 +40,7 @@ def test_verbose_lists_every_probe(kit):
     rc, out = check(kit, "--verbose")
     assert rc == 0, out
     for line in (
-        "[pass] bash-guard.py: 9 probes as expected",
+        "[pass] bash-guard.py: 11 probes as expected",
         "[pass] block-bare-repo-markers.py: 2 probes as expected",
         "[pass] post-edit-format.py: 1 probe as expected",
         "[pass] session-check.py: 2 probes as expected",
@@ -48,7 +48,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] pre-commit: 3 probes as expected",
         "[pass] pre-merge-commit: 3 probes as expected",
         "[pass] pre-push: 2 probes as expected",
-        "[pass] event log: 8 refusals recorded",
+        "[pass] event log: 10 refusals recorded",
         "[pass] hook helper: kitlog.py",
         "[pass] hook helper: filesize.py",
         "[pass] hook helper: mergecheck.py",
@@ -300,7 +300,7 @@ def test_missing_size_helper(kit):
     ) in out
     assert "[pass] pre-commit: 2 probes as expected" in out
     assert "[pass] pre-merge-commit: 2 probes as expected" in out
-    assert "[pass] event log: 6 refusals recorded" in out
+    assert "[pass] event log: 8 refusals recorded" in out
     assert LIMIT not in out
 
 
@@ -746,6 +746,8 @@ def test_guard_that_allows_everything(kit):
     rc, out = check(kit)
     assert rc == 1
     assert "bash-guard.py: commit --no-verify gave 'allow', expected 'block'" in out
+    assert "GitHub MCP merge gave 'allow', expected 'block'" in out
+    assert "GitHub MCP push to main gave 'allow', expected 'block'" in out
     assert "DROP TABLE through psql gave 'allow', expected 'ask'" in out
     assert "a sleep loop gave 'allow', expected 'warn'" in out
     assert "[warn] changed since install: hooks/bash-guard.py" in out
