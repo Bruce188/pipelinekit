@@ -10,22 +10,24 @@ The workflow `.github/workflows/ci.yml` runs on GitHub's runners. Repository var
 
 | Job | Runner without a variable | Variable |
 |-----|---------------------------|----------|
-| `lint`, `install-smoke`, `shell tests (installer, ubuntu)`, `shell tests (docs-writer, ubuntu)`, `report` | `ubuntu-latest` | `CI_RUNNER` |
-| `python tests (ship and hooks, ubuntu)`, `python tests (kit and judge loop, ubuntu)` | `ubuntu-latest` | `CI_RUNNER_LARGE` |
-| `python tests (macos)`, `shell tests (macos)` | `macos-latest` | `CI_RUNNER_MACOS` |
+| `lint`, `install-smoke`, `tests (installer, ubuntu)`, `tests (docs-writer, ubuntu)`, `report` | `ubuntu-latest` | `CI_RUNNER` |
+| `tests (ship and hooks, ubuntu)`, `tests (kit and judge loop, ubuntu)` | `ubuntu-latest` | `CI_RUNNER_LARGE` |
+| `tests (shell, ship and hooks, macos)`, `tests (kit and judge loop, macos)` | `macos-latest` | `CI_RUNNER_MACOS` |
 
 Each variable changes its own jobs only. A pull request from a fork runs on GitHub's runners whatever the variables say.
 
-Each `python tests` job starts one worker per core of the runner it gets, so an 8 vCPU label runs 8 workers. The shell tests of a job run at the same time (`tests/side-by-side.sh`). Python packages and the Playwright browser are pinned in `tests/requirements.txt` and cached with the official actions, which Blacksmith speeds up without changes.
+The Python tests start one worker per core of the runner they get, so an 8 vCPU label runs 8 workers. The shell tests of a job run at the same time (`tests/side-by-side.sh`), so a new shell test belongs in a file of its own once a file takes much longer than the others. Python packages and Playwright are pinned in `tests/requirements.txt`; the packages are cached with the official action.
 
-> A run takes two macOS jobs, because GitHub runs at most five of an account at once.
+Every job has a time limit (`timeout-minutes`). A job that hangs would otherwise hold its runner for six hours, and on a paid runner use up the free minutes.
+
+> A run takes two macOS jobs, because GitHub runs at most five of an account at once. They hold about the same amount of work: macOS is the slowest part of a run, so the longer of the two decides how long the run takes.
 
 ## Labels that fit
 
 | Variable | Recommended | Also possible |
 |----------|-------------|---------------|
-| `CI_RUNNER` | `blacksmith-2vcpu-ubuntu-2404` | `blacksmith-4vcpu-ubuntu-2404` |
-| `CI_RUNNER_LARGE` | `blacksmith-8vcpu-ubuntu-2404` | `blacksmith-4vcpu-ubuntu-2404`, `blacksmith-16vcpu-ubuntu-2404`, `blacksmith-32vcpu-ubuntu-2404` |
+| `CI_RUNNER` | `blacksmith-2vcpu-ubuntu-2604` | `blacksmith-4vcpu-ubuntu-2604` |
+| `CI_RUNNER_LARGE` | `blacksmith-8vcpu-ubuntu-2604` | `blacksmith-4vcpu-ubuntu-2604`, `blacksmith-16vcpu-ubuntu-2604`, `blacksmith-32vcpu-ubuntu-2604` |
 | `CI_RUNNER_MACOS` | not set: GitHub's macOS runners are free for a public repository | `blacksmith-6vcpu-macos-latest`, `blacksmith-12vcpu-macos-latest` |
 
 ## What the free minutes cover
@@ -39,7 +41,7 @@ Blacksmith gives an organization 3,000 free minutes a month, counted in minutes 
 | 8 vCPU Linux | 4x | 750 |
 | 6 vCPU macOS | 20x | 150 |
 
-A full run with the recommended labels should use about 17 of them: about 5 for the small jobs and about 12 for the two `python tests` jobs on 8 vCPU. The free minutes then cover about 175 full runs a month. This is an estimate from the times on GitHub's runners with 4 cores, so check it against Blacksmith's usage page after the first runs. macOS on Blacksmith would change that: 10 minutes on the 6 vCPU runner already count 200, so the free minutes cover about 15 runs.
+A full run with the recommended labels should use about 17 of them: about 5 for the small jobs and about 12 for the two jobs on 8 vCPU. The free minutes then cover about 175 full runs a month. This is an estimate from the times on GitHub's runners with 4 cores, so check it against Blacksmith's usage page after the first runs. macOS on Blacksmith would change that: 10 minutes on the 6 vCPU runner already count 200, so the free minutes cover about 15 runs.
 
 Use above the free minutes is billed. Prices and factors change, so compare them with [Blacksmith's documentation](https://docs.blacksmith.sh/blacksmith-runners/overview.md) first.
 
@@ -50,8 +52,8 @@ Use above the free minutes is billed. Prices and factors change, so compare them
 3. Set the variables, under *Settings, Secrets and variables, Actions, Variables* or with `gh`:
 
 ```bash
-gh variable set CI_RUNNER --body blacksmith-2vcpu-ubuntu-2404
-gh variable set CI_RUNNER_LARGE --body blacksmith-8vcpu-ubuntu-2404
+gh variable set CI_RUNNER --body blacksmith-2vcpu-ubuntu-2604
+gh variable set CI_RUNNER_LARGE --body blacksmith-8vcpu-ubuntu-2604
 ```
 
 4. Start a run (`gh workflow run ci.yml --ref <branch>`) and read the runner's name in the first lines of a job's log.

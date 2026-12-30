@@ -28,11 +28,13 @@ concurrency:
 # Repository variables pick the runners: CI_RUNNER for the small jobs,
 # CI_RUNNER_LARGE for the Python tests on Linux, CI_RUNNER_MACOS for macOS.
 # Without them, and for a pull request from a fork, every job runs on GitHub's.
-# See docs-source/ci-runners.md.
+# See docs-source/ci-runners.md. Each job has a time limit, about three times what
+# it needs: without one a job that hangs holds its runner for six hours.
 jobs:
   lint:
     name: lint
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
     env:
       CI: '1'
     steps:
@@ -42,18 +44,9 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.11'
-      - name: Restore apt cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: /var/cache/apt/archives
-          key: apt-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml') }}
-      - name: Restore pip cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: ~/.cache/pip
-          key: pip-${{ runner.os }}-${{ hashFiles('pyproject.toml') || 'no-pyproject' }}
       - name: Install shellcheck
-        run: sudo apt-get update && sudo apt-get install -y shellcheck
+        # GitHub's Ubuntu image has it; another runner's may not.
+        run: command -v shellcheck || { sudo apt-get update && sudo apt-get install -y shellcheck; }
       - name: Run shellcheck
         run: shellcheck -S warning claude/hooks/*.sh claude/hooks/tests/*.sh claude/git-hooks/* scripts/*.sh scripts/cloud/*.sh tests/*.sh
       - name: Install ruff
@@ -66,8 +59,11 @@ jobs:
         # The whole repo, so a new skill is linted without editing this step.
         run: ruff check . && ruff format --check .
 
-  shell-tests:
-    name: shell tests (${{ matrix.name }})
+  # Four suites. Each has a Linux job of its own. macOS runs them in two jobs
+  # that take about as long as each other: a macOS runner is slower, and GitHub
+  # runs five macOS jobs at once, so more jobs would wait for one.
+  tests:
+    name: tests (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
@@ -78,86 +74,62 @@ jobs:
           - name: docs-writer, ubuntu
             docs-writer: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
-          - name: macos  # both in one job: GitHub runs five macOS jobs at once
-            installer: true
-            docs-writer: true
-            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_MACOS || 'macos-latest' }}
-    runs-on: ${{ matrix.runs-on }}
-    env:
-      CI: '1'
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          fetch-depth: 0  # tests/test_install.sh seeds old kit files from history
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: '3.11'
-          cache: ${{ matrix.docs-writer && 'pip' || '' }}  # the installer job installs none, and an empty cache is an error
-          cache-dependency-path: tests/requirements.txt
-      - name: Run git-hook and installer tests
-        if: matrix.installer
-        run: bash tests/side-by-side.sh claude/hooks/tests/test_*.sh tests/test_*.sh
-      - name: Restore browser cache
-        if: matrix.docs-writer
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            ~/Library/Caches/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/requirements.txt') }}
-      - name: Install the docs-writer tests' packages and browser
-        if: matrix.docs-writer
-        run: |
-          python -m pip install --user -r tests/requirements.txt
-          python -m playwright install --with-deps chromium  # test_interactive.py; prints SKIP without it
-      - name: Run docs-writer tests
-        if: matrix.docs-writer
-        run: bash tests/side-by-side.sh claude/skills/docs-writer/tests/test_*.sh
-
-  python-tests:
-    name: python tests (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
           - name: ship and hooks, ubuntu
             ship: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
           - name: kit and judge loop, ubuntu
             kit: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
-          - name: macos  # both halves in one job, see shell-tests
+          - name: shell, ship and hooks, macos
+            installer: true
+            docs-writer: true
             ship: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_MACOS || 'macos-latest' }}
+          - name: kit and judge loop, macos
             kit: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_MACOS || 'macos-latest' }}
     runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 30
     env:
       CI: '1'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: ${{ matrix.installer && '0' || '1' }}  # the installer tests seed old kit files from history
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.11'
-          cache: pip
+          # The installer tests need no packages, and an empty cache is an error.
+          cache: ${{ matrix.name != 'installer, ubuntu' && 'pip' || '' }}
           cache-dependency-path: tests/requirements.txt
       - name: Install the tests' packages
+        if: matrix.name != 'installer, ubuntu'
         run: python -m pip install --user -r tests/requirements.txt
-      # Two halves that take about as long as each other, on one worker per core
-      # of the runner, whatever its size.
+      - name: Install the docs-writer tests' browser
+        if: matrix.docs-writer
+        # test_interactive.py runs it without a window; it prints SKIP without one.
+        run: python -m playwright install --with-deps --only-shell chromium
+      # A suite also runs after a failure in the one before it.
+      - name: Run git-hook and installer tests
+        if: matrix.installer && !cancelled()
+        run: bash tests/side-by-side.sh claude/hooks/tests/test_*.sh tests/test_*.sh
+      - name: Run docs-writer tests
+        if: matrix.docs-writer && !cancelled()
+        run: bash tests/side-by-side.sh claude/skills/docs-writer/tests/test_*.sh
+      # One worker per core of the runner, whatever its size.
       - name: Run ship, hook and garden tests
-        if: matrix.ship
+        if: matrix.ship && !cancelled()
         run: python -m pytest -q claude/skills/ship/tests claude/hooks/tests claude/skills/garden/tests --numprocesses=logical --dist=worksteal --durations=40
       - name: Run self-check and judge loop tests
-        if: matrix.kit && !cancelled()  # on macOS also after a failure in the first half
+        if: matrix.kit && !cancelled()
         run: python -m pytest -q claude/skills/kit/tests claude/skills/judge-loop/tests --numprocesses=logical --dist=worksteal --durations=40
 
   install-smoke:
     name: install-smoke
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
     env:
       CI: '1'
     steps:
@@ -185,9 +157,10 @@ jobs:
 
   report:
     name: report
-    needs: [lint, shell-tests, python-tests, install-smoke]
+    needs: [lint, tests, install-smoke]
     if: ${{ failure() && github.event_name == 'schedule' }}
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: write

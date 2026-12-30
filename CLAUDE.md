@@ -19,6 +19,9 @@ Project-specific rules only; user-global rules live in `~/.claude/CLAUDE.md`.
 | `scripts/ci-report.sh` | Opens or updates the issue for a failed scheduled CI run (the `report` job in `.github/workflows/ci.yml`); test in `tests/test_ci_report.sh` |
 | `conftest.py` | The lock that keeps a second full test run waiting for the first (`PIPELINEKIT_TEST_LOCK` names another lock file, `PIPELINEKIT_TEST_LOCK_WAIT` the wait limit); test in `claude/skills/kit/tests/test_suite_lock.py` |
 | `tests/test_install.sh` | Installer test in a throwaway HOME |
+| `tests/test_install_updates.sh` | Updates of an older kit: which lines of CLAUDE.md stay and which go |
+| `tests/test_install_homes.sh` | Other homes, users without a name, and checkouts the installer must cope with |
+| `tests/install_lib.sh` | The throwaway HOME and the checks these three share |
 | `tests/test_install_serena.sh` | The installer's serena step, against a fake `uv` and `serena` |
 | `tests/test_install_edges.sh` | Installer cases `tests/test_install.sh` has no room for |
 | `tests/side-by-side.sh` | Runs the shell tests it is given at the same time; CI uses it |
@@ -31,14 +34,14 @@ Project-specific rules only; user-global rules live in `~/.claude/CLAUDE.md`.
 - Hooks stay stdlib-only (bash, python3); no new runtime deps.
 - Every hook change runs its test in `claude/hooks/tests/`.
 - A refusal carries a rule id (`group.name`) and is logged through `kitlog.py`, never with the command text. Every id is listed in `docs-source/hooks.md`; a test holds that.
-- Installer changes run `bash tests/test_install.sh`, `bash tests/test_install_serena.sh` and `bash tests/test_install_edges.sh`.
+- Installer changes run `bash tests/side-by-side.sh tests/test_install*.sh`.
 - Self-check changes run `python3 -m pytest -q claude/skills/kit/tests`. A new hook or skill goes into the lists at the top of `check_base.py`, with a live probe for a hook in `check_core.py`. The update check only informs: it never adds a `[fail]` or `[warn]`, and `update.py` changes a checkout by fast-forward only. The gh login and Playwright checks (`check_tools.py`) add `[pass]` or `[info]` lines only.
 - Changes to the ship skill run `python3 -m pytest -q claude/skills/ship/tests`. `ship.py` gets no way past a review or branch protection (no `--admin`); a test holds that.
 - Changes to the judge-loop skill run `python3 -m pytest -q claude/skills/judge-loop/tests`.
 - Changes to the garden skill run `python3 -m pytest -q claude/skills/garden/tests`. The scan runs nothing from the project it reads; a test holds that.
 - Never commit personal paths; `scripts/verify.sh` greps for leaks.
 
-Checks: `python3 -m pytest -q claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests claude/skills/judge-loop/tests claude/skills/garden/tests` `bash tests/test_install.sh` `bash tests/test_install_serena.sh` `bash tests/test_install_edges.sh` `bash claude/hooks/tests/test_git_hooks.sh`
+Checks: `python3 -m pytest -q claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests claude/skills/judge-loop/tests claude/skills/garden/tests` `bash tests/side-by-side.sh tests/test_install*.sh` `bash claude/hooks/tests/test_git_hooks.sh`
 
 ## Judging
 

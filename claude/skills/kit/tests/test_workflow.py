@@ -180,8 +180,7 @@ HERE = "o/r"
 SET = {"CI_RUNNER": "small", "CI_RUNNER_LARGE": "large", "CI_RUNNER_MACOS": "mac"}
 ON_GITHUB = {
     "lint": ["ubuntu-latest"],
-    "shell-tests": ["ubuntu-latest", "ubuntu-latest", "macos-latest"],
-    "python-tests": ["ubuntu-latest", "ubuntu-latest", "macos-latest"],
+    "tests": ["ubuntu-latest"] * 4 + ["macos-latest"] * 2,
     "install-smoke": ["ubuntu-latest"],
     "report": ["ubuntu-latest"],
 }
@@ -212,13 +211,33 @@ def test_the_variables_pick_the_runners_and_github_is_the_fallback(github):
     assert runners(github) == ON_GITHUB
     assert runners(github, **SET) == {
         "lint": ["small"],
-        "shell-tests": ["small", "small", "mac"],
-        "python-tests": ["large", "large", "mac"],
+        "tests": ["small", "small", "large", "large", "mac", "mac"],
         "install-smoke": ["small"],
         "report": ["small"],
     }
     one = runners(github, CI_RUNNER_LARGE="large")
-    assert one == {**ON_GITHUB, "python-tests": ["large", "large", "macos-latest"]}
+    tests = ON_GITHUB["tests"]
+    assert one == {**ON_GITHUB, "tests": [*tests[:2], "large", "large", *tests[4:]]}
+
+
+def test_each_suite_runs_once_on_linux_and_once_on_macos():
+    text = jobs()["tests"]
+    where = {}
+    for entry in re.split(r"^          - name: ", text, flags=re.M)[1:]:
+        system = "macos" if "'macos-latest'" in entry else "ubuntu"
+        for suite in re.findall(r"^            ([\w-]+): true$", entry, re.M):
+            where.setdefault(suite, []).append(system)
+    # Every suite of the matrix has a step, and every step a suite.
+    steps = re.findall(r"^        if: matrix\.([\w-]+) && !cancelled\(\)$", text, re.M)
+    assert sorted(steps) == sorted(where)
+    assert set(map(tuple, where.values())) == {("ubuntu", "macos")}
+
+
+def test_every_job_has_a_time_limit():
+    for job, text in jobs().items():
+        limits = re.findall(r"^    timeout-minutes: (\d+)$", text, re.M)
+        assert len(limits) == 1, f"{job}: a job that hangs would run for six hours"
+        assert int(limits[0]) <= 30, job
 
 
 @pytest.mark.parametrize("head", ["someone/r", ""], ids=["a fork", "a deleted fork"])
