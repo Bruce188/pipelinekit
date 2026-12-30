@@ -62,6 +62,7 @@ from garden_friction import (
     when,
 )
 from garden_prune import prune_findings, scan_pruning
+from garden_workflows import render_workflows, scan_workflows, workflow_findings
 
 SCHEMA = 1
 LAST = "last.json"
@@ -216,9 +217,16 @@ def scan(project):
     checks = scan_checks(project)
     stack_names = [s["stack"] for s in checks["stacks"]]
     pruning = scan_pruning(project, stack_names)
-    friction = {"ci": ci_runs(project), "timings": load_timings(project)}
+    friction = {
+        "ci": ci_runs(project),
+        "workflows": scan_workflows(project),
+        "timings": load_timings(project),
+    }
     findings = (
-        check_findings(checks) + prune_findings(pruning) + friction_findings(friction)
+        check_findings(checks)
+        + prune_findings(pruning)
+        + friction_findings(friction)
+        + workflow_findings(friction["workflows"])
     )
     guide = guide_file(project)
     findings += guidance_findings(guide)
@@ -318,6 +326,10 @@ def render_friction(friction):
             f"- CI runs on {ci['branch']}: last {ci['runs']} finished, {times}, "
             f"{ci['failed']} of {ci['runs']} failed ({share}%){skipped}"
         )
+    if friction["workflows"] is None:
+        out.append(f"- CI workflows: {UNAVAILABLE}")
+    else:
+        out += render_workflows(friction["workflows"])
     if friction["timings"] is None:
         out.append(
             f"- Local commands: {GARDEN_DIR}/{TIMINGS} could not be read; "

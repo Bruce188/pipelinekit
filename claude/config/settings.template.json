@@ -87,6 +87,9 @@
     "pr": "",
     "sessionUrl": false
   },
+  "env": {
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"
+  },
   "hooks": {
     "PreToolUse": [
       {

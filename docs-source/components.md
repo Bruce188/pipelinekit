@@ -61,7 +61,7 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
 
 ## CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 102 lines of English with no imported rule files. The installer fills in `${USER_NAME}`, `${USER_EMAIL}` and `${CLAUDE_HOME}` and writes the result to `~/.claude/CLAUDE.md`. It covers:
+`claude/CLAUDE.md.template` is 103 lines of English with no imported rule files. The installer fills in `${USER_NAME}`, `${USER_EMAIL}` and `${CLAUDE_HOME}` and writes the result to `~/.claude/CLAUDE.md`. It covers:
 
 - your identity;
 - git rules: commit only when asked, conventional commits, no AI attribution, no workflow jargon in commit text, the never-stage list, `.git/info/exclude` for Claude-specific ignores, and no direct pushes to `main`;
@@ -74,6 +74,7 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
 - plan, build, judge: a change that is more than a small fix is planned, built and judged with the `judge-loop` skill, to 10 out of 10 in at most four rounds each, stopping early once no real catch is left; several issues built, judged and merged as stacks of pull requests; the switch lines; and how the agents it starts read files and answer (a JSON form alone, else at most 15 lines);
 - GitHub habits with `gh`: issues with acceptance criteria before work, `<type>/<issue#>-<slug>` branches, draft PRs on a branch up to date with its base, finishing its own PRs with the `ship` skill, reading CI logs, releases when you ask;
 - archiving finished [side sessions](sessions.html);
+- fast tests and CI that check no less: setup built once and reused, tests in parallel, dependencies cached, every job with a time limit;
 - gardening: friction met during a task gets a small pull request or an issue, not a workaround; a pattern an agent introduced is fixed at its cause; `/garden` reports first and changes only the findings you pick;
 - the deploy CLIs.
 

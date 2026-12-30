@@ -684,8 +684,8 @@ for kind in ("deny", "ask"):
     perms[kind] = [r for r in theirs if r not in mine and r not in gone] + mine
 data["permissions"] = perms
 env = data.get("env") if isinstance(data.get("env"), dict) else {}
-env.update(tmpl.get("env", {}))
-env.pop("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", None)  # forces default permission mode
+env_new = [(k, env[k], v) for k, v in tmpl["env"].items() if k in env and env[k] != v]
+env.update(tmpl["env"])
 data["env"] = env
 # No AI attribution in commits or PRs (empty strings work on all CLI versions).
 data["attribution"] = tmpl["attribution"]
@@ -698,11 +698,13 @@ with open(tmp, "w", encoding="utf-8") as f:
 os.replace(tmp, path)
 print(f"[install] settings.json: {added} kit hooks, -{len(removed)} stale hook entries, "
       f"{len(tmpl['permissions']['deny'])} deny + {len(tmpl['permissions']['ask'])} ask rules, "
-      "attribution off")
+      "attribution off, " + ", ".join(f"{k}={v}" for k, v in tmpl["env"].items()))
 for c in removed:
     print(f"[install]   removed hook entry from settings.json: {c}")
 for r, new in replaced:
     print(f"[install]   replaced: {r} -> {new} (the kit's rules name this CLAUDE_HOME)")
+for k, old, new in env_new:
+    print(f"[install]   replaced: env {k} {old} -> {new} (the kit sets it)")
 for r in kept_old:
     print(f"[install]   kept: {r} (it names ~/.claude, not this CLAUDE_HOME, and no earlier "
           "install here wrote it: remove it if it is not yours)")

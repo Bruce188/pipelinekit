@@ -104,7 +104,7 @@ t = json.load(open(sys.argv[2]))
 assert d["model"] == "x", "unrelated key lost"
 assert d["attribution"] == {"commit": "", "pr": "", "sessionUrl": False}
 assert "includeCoAuthoredBy" not in d
-assert d["env"] == {"FOO": "1"}
+assert d["env"] == {"FOO": "1", **t["env"]}
 p = d["permissions"]
 assert p["allow"] == ["Bash(ls *)"], "user allow rules changed"
 assert p["deny"] == ["Read(secret.txt)"] + named(t["permissions"]["deny"], sys.argv[1]), "deny merge wrong"

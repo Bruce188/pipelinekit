@@ -77,11 +77,11 @@ Claude Code session.
 | `kit` | Self-check, run as `/kit`: reports missing or changed kit files, kit files over the file size limit, hooks that no longer block or allow what they should, kit entries missing from `settings.json`, environment conflicts, what the hooks blocked or failed on in the last days, and whether a newer kit is available. `/kit update` applies it after asking |
 | `ship` | Run as `/ship`: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again (a finding that comes from a pattern also gets its root cause fixed: the rule, hook, check or test that would have stopped it), then `ship.py` merges once every gate holds (own pull request, not a release, linked issues, no required review, a branch up to date with its base, a judged build, a passed test for exactly this commit, green CI). A project opts out with `Merges: ask first` in its `CLAUDE.md` |
 | `judge-loop` | Run as `/judge-loop`: plans and builds a change on Opus, and has fresh Opus judges score the plan and the build until each gets 10 out of 10, within a round budget; a Fable judge joins only on disagreement, medium or high risk, a high-risk path or a release PR. `loop.py` keeps the state under `docs/loops/` (local, on the never-stage list) and says what comes next |
-| `garden` | Run as `/garden`: audits the project in the current directory and reports ranked findings with their evidence: slow or failing CI and commands (Friction), missing lint, format, types, tests, CI, commit hooks or secret scan for Node, Python, .NET, Go and Rust (Checks), tests that assert nothing, skipped tests and missing dead-code tools (Pruning), and the project's `CLAUDE.md` and last run (Guidance). It changes only the findings you pick, each as its own issue and pull request through `ship`. `/garden report` stops after the report. `garden.py` keeps its record in `docs/garden/` (local, on the never-stage list) |
+| `garden` | Run as `/garden`: audits the project in the current directory and reports ranked findings with their evidence: slow or failing CI and commands, CI jobs without a time limit or a dependency cache (Friction), missing lint, format, types, tests, CI, commit hooks or secret scan for Node, Python, .NET, Go and Rust (Checks), tests that assert nothing, skipped tests and missing dead-code tools (Pruning), and the project's `CLAUDE.md` and last run (Guidance). It changes only the findings you pick, each as its own issue and pull request through `ship`. `/garden report` stops after the report. `garden.py` keeps its record in `docs/garden/` (local, on the never-stage list) |
 
 ### CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 102 lines long. It covers your identity,
+`claude/CLAUDE.md.template` is 103 lines long. It covers your identity,
 git rules (conventional commits, no AI attribution, never-stage list, no
 direct pushes to `main`), the `docs/` and `documentation/` split, base-branch
 detection, serena vs Grep, the file size limit, a new session from a handoff
@@ -91,8 +91,10 @@ design system and the host's rules for the output come first; skip it for
 small fixes inside an existing design), the plan, build,
 judge rule and how the agents it starts read files and answer, GitHub issue/PR
 habits with `gh` (a branch up to date with its base before the PR; Claude tests and merges the pull requests it opens; releases
-stay yours), archiving finished side sessions, gardening (friction gets a fix,
-a pattern is fixed at its cause, `/garden` reports first), and the deploy CLIs.
+stay yours), archiving finished side sessions, fast tests and CI that check no
+less (setup built once, tests in parallel, cached dependencies), gardening
+(friction gets a fix, a pattern is fixed at its cause, `/garden` reports first),
+and the deploy CLIs.
 The installer renders it to `~/.claude/CLAUDE.md`.
 
 ### Plan, build, judge
@@ -208,8 +210,9 @@ You can safely run the installer again to update. It:
 4. backs up `settings.json` to `settings.json.bak-<timestamp>`, then merges in
    `claude/config/settings.template.json`: the kit's hook wiring replaces its
    old entries, hook entries whose script no longer exists are removed, the
-   deny/ask rules are added after yours, and
-   commit/PR attribution is turned off. Other settings stay as they are;
+   deny/ask rules are added after yours, commit/PR attribution is turned off,
+   and `env` gets the Opus version the kit's agents run on. Your other
+   `env` entries and other settings stay as they are.
 5. asks whether to set the global `core.hooksPath` to `~/.claude/git-hooks`
    (never changes an existing value);
 6. installs serena 2 (or upgrades a serena 1.x) and registers it in
