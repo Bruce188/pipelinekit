@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import stat
+from collections.abc import Iterator
 
 CREDIT = re.compile(r"(?i)\b(?:built[\s-]+by|co-authored-by|generated\s+with)\b")
 # A model mentioned in a sentence is fine. Match a signature or an author
@@ -23,7 +25,12 @@ BYLINE = re.compile(
 )
 
 
+LINK = re.compile(r"\[([^\]\n]*)\]\([^)\n]*\)")
+
+
 def has_attribution(text: str) -> bool:
+    # A line break written as an escape, and a Markdown link around a name.
+    text = LINK.sub(r"\1", text.replace("\\n", "\n"))
     if CREDIT.search(text):
         return True
     for line in text.splitlines():
@@ -52,70 +59,190 @@ def body_file(path: str, cwd: str) -> str:
         return data.decode("utf-8")
 
 
-# Skip the values of unrelated flags even when a label looks like a flag.
-OTHER_FLAGS = re.compile(
-    r"--(?:(?:add-|remove-)?(?:assignee|label|project|reviewer)|"
-    r"base|head|milestone|recover|repo|template)|-[defw]*[aBHlmprRT]"
+# Per command: its short flags for literal text and for a text file, those that
+# take another value, and those that take none; then the same long flags. The
+# value of an unrelated flag is skipped, even when it looks like a flag.
+FORM = (
+    "tb",
+    "F",
+    "aBHlmprRT",
+    "defw",
+    ("title", "body"),
+    ("body-file",),
+    "assignee add-assignee remove-assignee label add-label remove-label "
+    "project add-project remove-project reviewer add-reviewer remove-reviewer "
+    "base head milestone recover repo template",
 )
-TEXT_FLAGS = {"--title", "-t", "--body", "-b", "--body-file", "-F"}
-SHORT = re.compile(r"-[defw]*([tbF])(.*)", re.S)
+NOTE = ("b", "F", "R", "acerw", ("body",), ("body-file",), "repo")
+RELEASE = (
+    "tn",
+    "F",
+    "R",
+    "dp",
+    ("title", "notes"),
+    ("notes-file",),
+    "repo target notes-start-tag discussion-category tag",
+)
+COMMANDS = {
+    ("pr", "create"): FORM,
+    ("pr", "new"): FORM,
+    ("pr", "edit"): FORM,
+    ("pr", "comment"): NOTE,
+    ("pr", "review"): NOTE,
+    ("issue", "create"): FORM,
+    ("issue", "new"): FORM,
+    ("issue", "edit"): FORM,
+    ("issue", "comment"): NOTE,
+    ("release", "create"): RELEASE,
+    ("release", "new"): RELEASE,
+    ("release", "edit"): RELEASE,
+}
 # A common way to pass literal Markdown. A quoted delimiter disables expansion.
 CAT_BODY = re.compile(
     r"""\$\(cat[ \t]+<<[ \t]*(['"])(\w+)\1[ \t]*\n(.*?)^\2\n\)""", re.M | re.S
 )
 
 
-def check(args: list[str], cwd: str, Block: type) -> None:  # noqa: N803
-    """Check only the gh commands that create issues or create or edit PRs."""
-    from mergeguard import command_words
+# What `gh api` writes text to: a pull request, an issue, a comment, a review or
+# a release, and the fields that hold it (`comments[][body]` too).
+API_TEXT = re.compile(
+    r"(?i)/(?:pulls|issues|comments|reviews|events|replies|releases)(?:/[^/]+)?/?$"
+)
+API_FIELD = re.compile(r"(?:^|\[)(?:title|body|name)\]?$")
+
+
+def literal(value: str, dynamic: bool) -> str:
+    """The text of a flag's value; ValueError if only the shell knows it."""
+    if not dynamic:
+        return value
+    if body := CAT_BODY.fullmatch(value):
+        return body[3]
+    raise ValueError
+
+
+def command_texts(args: list[str], form: tuple, cwd: str) -> Iterator[str]:
+    """The titles and bodies that a gh command's flags give."""
     from shellwords import runtime
 
-    words = command_words(args)
-    if [word for _, word in words] not in (
-        ["pr", "create"],
-        ["pr", "edit"],
-        ["issue", "create"],
-    ):
-        return
-    rest = iter(args[words[-1][0] + 1 :])
+    text, file, other, plain, long_text, long_file, long_other = form
+    short = re.compile(rf"-[{plain}]*([{text}{file}{other}])(.*)", re.S)
+    rest = iter(args)
     for arg in rest:
         if arg == "--":
-            break
-        if OTHER_FLAGS.fullmatch(arg):
-            next(rest, None)
-            continue
-        flag, eq, value = arg.partition("=")
+            return
         dynamic = runtime(arg) >= 0
-        if short := SHORT.fullmatch(arg):
-            flag = "-" + short[1]
-            eq = short[2]
-            value = eq.removeprefix("=")
-        if flag not in TEXT_FLAGS:
+        if m := short.fullmatch(arg):
+            is_text, is_file = m[1] in text, m[1] in file
+            given, value = bool(m[2]), m[2].removeprefix("=")
+        elif arg.startswith("--"):
+            name, eq, value = arg[2:].partition("=")
+            is_text, is_file, given = name in long_text, name in long_file, bool(eq)
+            if not (is_text or is_file or name in long_other.split()):
+                continue
+        else:
             continue
-        if not eq:
+        if not given:
             value = next(rest, "")
             dynamic = runtime(value) >= 0
-        try:
-            if flag in ("--body-file", "-F"):
+        if is_text:
+            yield literal(value, dynamic)
+        elif is_file:
+            if dynamic:
+                raise ValueError
+            yield body_file(value, cwd)
+
+
+def json_texts(data: object) -> Iterator[str]:
+    """Every title, body and name in the JSON sent to the API."""
+    if isinstance(data, list):
+        for value in data:
+            yield from json_texts(value)
+    elif isinstance(data, dict):
+        for key, value in data.items():
+            if isinstance(value, str) and API_FIELD.search(key):
+                yield value
+            else:
+                yield from json_texts(value)
+
+
+def api_texts(args: list[str], cwd: str) -> Iterator[str]:
+    """The titles and bodies that a `gh api` write sends."""
+    import ghguard
+    from shellwords import runtime
+
+    method, endpoint, fields, _ = ghguard.read_api(args)
+    if not method or method in ghguard.READS:
+        return
+    path = ghguard.path_of(endpoint)
+    if path.lower().rstrip("/") in ghguard.GRAPHQL:
+        yield from fields
+        return
+    if not API_TEXT.search("/" + path):
+        return
+    rest = iter(args)
+    for arg in rest:
+        if arg == "--":
+            return
+        name, value, given = arg, "", False
+        if arg.startswith("--"):
+            name, eq, value = arg.partition("=")
+            given = bool(eq)
+            if name not in ghguard.VALUE_LONG:
+                continue
+        elif m := re.fullmatch(r"-[^XfFHqtp]*([XfFHqtp])(.*)", arg, re.S):
+            name, given, value = "-" + m[1], bool(m[2]), m[2].removeprefix("=")
+        else:
+            continue
+        dynamic = runtime(arg) >= 0
+        if not given:
+            value = next(rest, "")
+            dynamic = runtime(value) >= 0
+        if name == "--input":
+            if dynamic:
+                raise ValueError
+            text = body_file(value, cwd)
+            try:
+                yield from json_texts(json.loads(text))
+            except RecursionError:
+                raise ValueError from None
+        elif name in ghguard.FIELDS:
+            key, eq, value = value.partition("=")
+            if not eq and dynamic:
+                raise ValueError
+            if not API_FIELD.search(key):
+                continue
+            if name in ("-F", "--field") and value.startswith("@"):
                 if dynamic:
                     raise ValueError
-                value = body_file(value, cwd)
-            elif dynamic:
-                body = CAT_BODY.fullmatch(value)
-                if not body:
-                    raise ValueError
-                value = body[3]
-        except (OSError, ValueError):
-            raise Block(
-                "the GitHub title or body cannot be checked for attribution",
-                "parse.unparsable",
-                step="write the text literally or use --body-file with a readable "
-                "UTF-8 file of at most 1 MiB.",
-            ) from None
-        if has_attribution(value):
-            raise Block(
-                "attribution is not allowed in pull requests or issues",
-                "gh.attribution",
-                step="remove the attribution from the title or body and run "
-                "the command again.",
-            )
+                yield body_file(value[1:], cwd)
+            else:
+                yield literal(value, dynamic)
+
+
+def check(args: list[str], cwd: str, Block: type) -> None:  # noqa: N803
+    """Check each gh command that writes a title, a body or release notes."""
+    from mergeguard import command_words
+
+    words = command_words(args)
+    if words and words[0][1] == "api":
+        texts = api_texts(args[words[0][0] + 1 :], cwd)
+    elif form := COMMANDS.get(tuple(word for _, word in words)):
+        texts = command_texts(args[words[-1][0] + 1 :], form, cwd)
+    else:
+        return
+    try:
+        found = any(has_attribution(text) for text in texts)
+    except (OSError, ValueError):
+        raise Block(
+            "the GitHub title or body cannot be checked for attribution",
+            "parse.unparsable",
+            step="write the text literally, or first save it in a UTF-8 file of at "
+            "most 1 MiB and pass that file (--body-file, or --input for gh api).",
+        ) from None
+    if found:
+        raise Block(
+            "attribution is not allowed in pull requests, issues, comments or releases",
+            "gh.attribution",
+            step="remove the attribution from the title or body and run "
+            "the command again.",
+        )
