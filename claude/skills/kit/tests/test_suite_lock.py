@@ -89,8 +89,11 @@ def start(tmp_path, *argsets, lock=None, **env_extra):
 def finish(procs, timeout=60):
     """(return code, output) of each run."""
     try:
-        outs = [p.communicate(timeout=timeout)[0] for p in procs]
-        return [(p.returncode, out) for p, out in zip(procs, outs, strict=True)]
+        results = []
+        for proc in procs:
+            out, _ = proc.communicate(timeout=timeout)
+            results.append((proc.returncode, out))
+        return results
     finally:
         for p in procs:
             p.kill()

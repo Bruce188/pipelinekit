@@ -95,6 +95,12 @@ def test_ci_pins_ruff_and_checks_and_formats_the_whole_repo():
         line = re.sub(r"\s+#.*", "", line).rstrip()
         if line.startswith("      - "):
             step = line.removeprefix("      - name: ")
+        elif step in ("Install ruff", "Run ruff") and line.startswith("        if:"):
+            assert line.strip() == "if: hashFiles('pyproject.toml') != ''"
+        elif step in ("Install ruff", "Run ruff") and line.startswith(
+            "        continue-on-error:"
+        ):
+            assert line.strip() == "continue-on-error: false"
         elif line.startswith("        run: "):
             runs[step] = line.removeprefix("        run: ")
     assert runs["Install ruff"] == f"pip install --user {pin.group()}"
@@ -142,3 +148,12 @@ def test_pull_requests_to_any_base_run_ci():
         "a branch filter under pull_request skips stacked pull requests (#453)"
     )
     assert any(re.match(r"\s*- main$", line) for line in trigger_block("push"))
+
+
+def test_ci_checks_richness_on_freshly_rendered_pages():
+    # A new Markdown page may have no committed HTML yet.
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert (
+        "          python3 claude/skills/docs-writer/render.py\n"
+        "          python3 claude/skills/docs-writer/richness_check.py --all\n"
+    ) in text

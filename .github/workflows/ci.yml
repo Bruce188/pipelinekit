@@ -104,6 +104,9 @@ jobs:
           python -m playwright install --with-deps chromium  # test_interactive.py; prints SKIP without it
           bash claude/skills/docs-writer/tests/test_render.sh
           bash claude/skills/docs-writer/tests/test_richness_threshold.sh
+          # Check committed pages and new or changed sources.
+          python3 claude/skills/docs-writer/richness_check.py --all
+          python3 claude/skills/docs-writer/render.py
           python3 claude/skills/docs-writer/richness_check.py --all
 
   hooks-python39:
