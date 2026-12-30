@@ -190,10 +190,10 @@ def runners(github, **variables):
 HERE = "o/r"
 SET = {"CI_RUNNER": "small", "CI_RUNNER_LARGE": "large", "CI_RUNNER_MACOS": "mac"}
 ON_GITHUB = {
-    "lint": ["ubuntu-latest"],
-    "tests": ["ubuntu-latest"] * 7 + ["macos-latest"],
+    "lint": ["ubuntu-24.04"],
+    "tests": ["ubuntu-24.04"] * 7 + ["macos-latest"],
     "hooks-python39": ["ubuntu-24.04"],  # no variable: it needs this image
-    "report": ["ubuntu-latest"],
+    "report": ["ubuntu-24.04"],
 }
 
 

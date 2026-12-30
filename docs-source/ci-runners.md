@@ -10,12 +10,12 @@ The workflow `.github/workflows/ci.yml` runs on GitHub's runners. Repository var
 
 | Job | Runner without a variable | Variable |
 |-----|---------------------------|----------|
-| `lint` (includes the install smoke test), `tests (installer, ubuntu)`, `tests (docs-writer, ubuntu)`, `report` | `ubuntu-latest` | `CI_RUNNER` |
-| `tests (ship and garden, ubuntu)`, `tests (self-check, ubuntu)`, `tests (judge loop, ubuntu)`, `tests (kit, ubuntu)`, `tests (hooks, ubuntu)` | `ubuntu-latest` | `CI_RUNNER_LARGE` |
+| `lint` (includes the install smoke test), `tests (installer, ubuntu)`, `tests (docs-writer, ubuntu)`, `report` | `ubuntu-24.04` | `CI_RUNNER` |
+| `tests (ship and garden, ubuntu)`, `tests (self-check, ubuntu)`, `tests (judge loop, ubuntu)`, `tests (kit, ubuntu)`, `tests (hooks, ubuntu)` | `ubuntu-24.04` | `CI_RUNNER_LARGE` |
 | `tests (all, macos)` | `macos-latest` | `CI_RUNNER_MACOS` |
 | `hooks-python39` | `ubuntu-24.04` | none: it needs an image that has Python 3.9 |
 
-Each variable changes its own jobs only. A pull request from a fork runs on GitHub's runners whatever the variables say.
+The Linux jobs share one default image. In [run 52739834655](https://github.com/bruce188-labs/pipelinekit/actions/runs/52739834655), the Python 3.9 job got Ubuntu 24.04 a full 3m31s before the first runner with the other Ubuntu image became available. Each variable changes its own jobs only. A pull request from a fork runs on GitHub's runners whatever the variables say.
 
 On Linux the Python tests start one worker per core of the runner they get, so an 8 vCPU label runs 8 workers. The shell tests of a job run at the same time (`tests/side-by-side.sh`), so a new shell test belongs in a file of its own once a file takes much longer than the others. The official setup-python and cache actions cache pip downloads and the Playwright browser. The Python suite uses `tests/requirements-core.txt`. Only docs-writer installs the full `tests/requirements.txt`, so repeated self-checks do not launch a browser probe.
 
