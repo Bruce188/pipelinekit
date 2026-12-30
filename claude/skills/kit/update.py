@@ -43,6 +43,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import PurePosixPath
 
 # The checker is imported from the install; no cache file may appear there.
 sys.dont_write_bytecode = True
@@ -175,6 +176,33 @@ def fetch(kit: dict) -> str:
     return remote
 
 
+def protect_ignored(checkout: str, remote: str) -> None:
+    """Check both directions of file/directory conflicts, naming the local file."""
+
+    def paths(*args: str) -> list[str]:
+        rc, out, _ = check.run(["git", "-C", checkout, *args], timeout=30)
+        if rc != 0:
+            raise Stop("cannot check ignored files in the checkout")
+        return out.rstrip("\0").split("\0") if out else []
+
+    ignored = paths("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+    if not ignored:
+        return
+    rc, ignore_case = git(checkout, "config", "--bool", "--get", "core.ignorecase")
+    if rc not in (0, 1):
+        raise Stop("cannot check the checkout's case sensitivity")
+
+    def key(name: str) -> PurePosixPath:
+        return PurePosixPath(name.casefold() if ignore_case == "true" else name)
+
+    files = {key(p) for p in paths("ls-tree", "-rz", "--name-only", remote)}
+    folders = {parent for path in files for parent in path.parents}
+    for local in ignored:
+        path = key(local)
+        if path in folders or path in files or files.intersection(path.parents):
+            raise Stop(f"the update would overwrite ignored file {plain(local)}")
+
+
 def ready(kit: dict, remote: str) -> str:
     """The checkout's commit, when a fast-forward to `remote` loses nothing."""
     checkout, branch, installed = kit["checkout"], kit["branch"], kit["commit"]
@@ -201,6 +229,8 @@ def ready(kit: dict, remote: str) -> str:
             f"this install was made from {installed[:7]}, which is not part of "
             f"origin/{branch}"
         )
+    if head != remote:
+        protect_ignored(checkout, remote)
     return head
 
 
@@ -274,6 +304,12 @@ def killed(rc: int | None) -> str:
         return f"killed by signal {-rc}"
 
 
+def install_env(home: str) -> dict:
+    # Both the installer and the final check verify files for future sessions.
+    # The current session may have started before its hook was installed.
+    return dict(os.environ, CLAUDE_HOME=home, CLAUDE_CODE_SESSION_ID="")
+
+
 def self_check(home: str) -> tuple[str, bool | None]:
     """What the self-check says about the install, and whether no check
     failed; None when it did not run."""
@@ -284,6 +320,7 @@ def self_check(home: str) -> tuple[str, bool | None]:
             "--json",
             "--no-remote",
         ],
+        env=install_env(home),
         timeout=120,
     )
     try:
@@ -326,7 +363,7 @@ def run_installer(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            env=dict(os.environ, CLAUDE_HOME=home),
+            env=install_env(home),
             cwd=cwd,
             start_new_session=True,
         )
@@ -417,7 +454,9 @@ def apply(home: str, target: str) -> int:
         return 0
     checkout = kit["checkout"]
     if head != remote:
-        rc, _ = git(checkout, "merge", "--ff-only", "--quiet", remote)
+        rc, _ = git(
+            checkout, "merge", "--ff-only", "--no-overwrite-ignore", "--quiet", remote
+        )
         if rc != 0:
             raise Stop("the checkout could not be fast-forwarded")
     script = os.path.join(checkout, "scripts", "install.sh")

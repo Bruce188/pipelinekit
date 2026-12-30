@@ -55,6 +55,10 @@ try:  # what a cloud session needs; read with --cloud only
     import check_cloud
 except ImportError:
     check_cloud = None
+try:  # which parts are active; in a cloud session only
+    import check_parts
+except ImportError:
+    check_parts = None
 try:  # the Bash sandbox and gh's login file
     import check_sandbox
 except ImportError:
@@ -581,7 +585,8 @@ def render_text(c: Check, verbose: bool) -> str:
         if not items:
             continue
         lines.append(f"{title} ({c.window})" if key == "activity" else title)
-        shown = [i for i in items if verbose or i["level"] != "pass" or key == "update"]
+        whole = verbose or key in ("update", "parts")
+        shown = [i for i in items if whole or i["level"] != "pass"]
         for i in shown:
             lines.append(f"  [{i['level']}] {i['msg']}")
             if "fix" in i:
@@ -627,6 +632,7 @@ def run_checks(
     remote: bool = True,
     refresh: bool = False,
     cloud: bool = False,
+    from_skill: bool = False,
 ) -> Check:
     c = Check(home, quick, days, session)
     c.remote, c.refresh = remote, refresh
@@ -637,6 +643,8 @@ def run_checks(
     if not quick:
         probe(c)
     check_environment(c)
+    if check_parts:
+        check_parts.check_parts(c, from_skill)
     if cloud and check_cloud:
         check_cloud.check_cloud(c)
     elif cloud:
@@ -693,6 +701,8 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="ask the remote for updates now, also when it answered earlier",
     )
+    # Only the /kit skill passes it: its report then shows that skills load.
+    ap.add_argument("--from-skill", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--write-manifest", metavar="REPO_ROOT", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     if not 1 <= args.days <= 365:
@@ -713,6 +723,7 @@ def main(argv: list[str] | None = None) -> int:
         not args.no_remote,
         args.refresh,
         args.cloud,
+        args.from_skill,
     )
     print(render_json(c) if args.json else render_text(c, args.verbose))
     return 0 if args.exit_zero or c.count("fail") == 0 else 1

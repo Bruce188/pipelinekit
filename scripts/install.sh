@@ -705,6 +705,10 @@ for r in kept_old:
     print(f"[install]   kept: {r} (it names ~/.claude, not this CLAUDE_HOME, and no earlier "
           "install here wrote it: remove it if it is not yours)")
 PY
+# A run that changed nothing leaves no copy behind.
+if [[ -f "$SETTINGS.bak-$TS" ]] && cmp -s "$SETTINGS" "$SETTINGS.bak-$TS"; then
+  rm -f "$SETTINGS.bak-$TS"
+fi
 
 # ---------- serena MCP ----------
 if [[ "${CLAUDE_INSTALL_SKIP_SERENA:-0}" == "1" ]]; then

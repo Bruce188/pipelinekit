@@ -25,6 +25,7 @@ Up to 0.0.1, pipelinekit was a multi-agent pipeline kit with its own orchestrato
 | [Self-check](self-check.html) | You want to know what `/kit` checks and how `/kit update` works |
 | [Shipping a pull request](shipping.html) | You want to know how Claude tests and merges its own pull requests |
 | [Review in the cloud](cloud.html) | You want a cloud session to judge, test and merge a change, or your computer only to merge it |
+| [Move a repository to Claude Projects](projects.html) | You want the kit in cloud sessions by default, or its rules in a Claude project, and need to know what moves along and what loads there |
 | [Sessions](sessions.html) | You use side sessions in Claude Code Desktop and want to know when the kit archives them |
 | [File size limit](file-size.html) | A commit or merge was refused over a file's size, or you want to exempt files from the limit |
 | [Upgrading from 0.0.1](upgrading.html) | You installed the old pipeline kit and want to move to 0.1.0 |

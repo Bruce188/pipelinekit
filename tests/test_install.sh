@@ -19,6 +19,7 @@ export PIPELINEKIT_GIT_HOOKS=1
 # The hooks' event log stays inside $T as well.
 export PIPELINEKIT_STATE_DIR="$T/state"
 unset PIPELINEKIT_LOG
+unset CLAUDE_CODE_REMOTE CLAUDE_CODE_SESSION_ID # the same report when run in a cloud session
 mkdir -p "$CLAUDE_HOME"/{hooks,agents,skills/ios,skills/commit-conventions,skills/expo} "$CLAUDE_HOME/projects/keep"
 echo keep > "$CLAUDE_HOME/projects/keep/f"
 

@@ -10,17 +10,22 @@ A cloud session of Claude Code can take a change all the way: build it, run the 
 
 ## Install the kit in a cloud session
 
-A cloud session starts without your `~/.claude`. In its checkout, before anything is judged:
+A cloud session starts without your `~/.claude`. Put the kit's [setup script](projects.html#set-up-the-environment) into its cloud environment, and the kit is on disk before a session starts. In a session without it, install the kit before anything is judged:
 
 ```bash
 git clone https://github.com/Bruce188/pipelinekit ~/pipelinekit   # add --branch NAME for another version
 bash ~/pipelinekit/scripts/install.sh --no-serena --git-hooks
+```
+
+Either way, check it in the checkout you work on:
+
+```bash
 python3 ~/.claude/skills/kit/check.py --cloud
 ```
 
-The last command is the check. Besides the usual [self-check](self-check.html) it tests that the checkout has a remote and its whole history (a shallow clone cannot be compared with its base), that `gh api` answers about the repository with write access, and that `ship.py` and `loop.py` start. It exits 1 and names what to do when one of these is missing.
+Besides the usual [self-check](self-check.html) it tests that the checkout has a remote and its whole history (a shallow clone cannot be compared with its base), that `gh api` answers about the repository with write access, and that `ship.py` and `loop.py` start. It exits 1 and names what to do when one of these is missing.
 
-Agents and skills load when a session starts. In a session that installed the kit itself, start the judge loop with `--agents fallback` and read the skills' `SKILL.md` files by path. To have them from the start, put the first two commands into the setup script of the cloud environment.
+Agents and skills load when a session starts. In a session that installed the kit itself, start the judge loop with `--agents fallback` and read the skills' `SKILL.md` files by path. What loads of a kit that the setup script installed is in [What loads in a cloud session](projects.html#what-loads-in-a-cloud-session); `/kit` says it for the session it runs in.
 
 `gh pr` and `gh issue` need GitHub's GraphQL API, which cloud sessions are refused. The helpers notice that and use `gh api` for the same facts and the same changes. Where `gh pr` works, nothing changes.
 

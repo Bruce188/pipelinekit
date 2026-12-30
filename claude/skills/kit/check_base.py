@@ -78,6 +78,7 @@ SECTIONS = (
     ("drift", "Changes since install"),
     ("probe", "Live probe"),
     ("environment", "Environment"),
+    ("parts", "Parts of the kit in this cloud session"),
     ("cloud", "Cloud session"),
     ("project", "Standard checks of this repository"),
     ("update", "Updates"),

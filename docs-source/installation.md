@@ -35,7 +35,7 @@ Start a new session after the install: Claude Code loads agents when a session s
    The installer makes all of these backups before it copies any kit file. If one fails (a read-only folder, say), it stops with one line that names what it could not keep, which is left where it was. Backups it made before that stay in `~/.claude/pipelinekit/backup/`, and a link named `skills/frontend-design` stays removed; no hook, skill, agent or setting of the kit has been copied or changed, so fix the cause and run it again.
 2. Removes skills, hooks and the `docs-writer` agent that earlier 0.1.0 builds installed (`commit-conventions`, `security-conventions`, `expo`, `ios`, the old guard hooks), but only if each is still byte-identical to a committed kit version. Edited copies are kept, with a warning.
 3. Renders `~/.claude/CLAUDE.md` from `claude/CLAUDE.md.template`. If the result differs from your existing file, the old one is saved as `CLAUDE.md.bak-<timestamp>`. Lines of your own that neither this template nor the one it replaces has, such as `Merges: ask first`, a `Judge rounds:` or a `Stacks:` line, are kept under a `## Local` heading at the end of the new file, and a warning names up to five of the lines it moved there, counts the rest and names the backup. Lines you write under `## Local` stay as they are on every install. A line of the kit's that you edited counts as your own: the new file has the kit's line in its section and yours under `## Local`, and the warning says to delete the one you do not want. Installed from a copy without git history, the installer cannot tell a rule of an older kit release from yours: it keeps the line, and the warning says so.
-4. Backs up `settings.json` to `settings.json.bak-<timestamp>`, then merges in `claude/config/settings.template.json`:
+4. Backs up `settings.json` to `settings.json.bak-<timestamp>` (removed again when nothing changed), then merges in `claude/config/settings.template.json`:
    - the kit's hook entries replace its older ones, also one you edited to start the script through an interpreter (`python3 ~/.claude/hooks/session-check.py`), and hook entries whose script is no longer in `~/.claude/hooks/` are removed; your own hooks stay;
    - the kit's `permissions.deny` and `permissions.ask` rules are added after yours; `allow` and other permission keys are untouched;
    - `attribution` is set to empty strings, so commits and PRs get no co-author trailer or footer.
@@ -126,7 +126,7 @@ context7 is not installed by default. To use it in a project, copy its entry fro
 ## Devcontainer and cloud VMs
 
 - The devcontainer in `.devcontainer/` runs the installer non-interactively when the container is created.
-- `scripts/cloud/` has bootstrap scripts and cloud-init files for Oracle Cloud and Hetzner VMs.
+- `scripts/cloud/` has bootstrap scripts and cloud-init files for Oracle Cloud and Hetzner VMs, and `setup.sh`, the [setup script](projects.html#set-up-the-environment) of a Claude Code cloud environment.
 
 ## Claude Code Desktop
 
@@ -138,7 +138,7 @@ The desktop app runs the same Claude Code as the CLI. The kit is active when the
 | WSL, on Windows | yes | Install inside the distro, then pick it under **WSL** in the environment selector |
 | Local, on Windows | no | Use the WSL environment instead |
 | SSH | on the remote | Run the installer on the remote host; the session uses that host's `~/.claude` |
-| Cloud | no | The VM starts without your `~/.claude` |
+| Cloud | with the setup script | The VM starts without your `~/.claude`: put the kit there with the [setup script](projects.html#set-up-the-environment) |
 
 To check a session, type `/kit` in it. The check then runs with that session's PATH and home directory.
 

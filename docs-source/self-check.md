@@ -83,6 +83,20 @@ python3 ~/.claude/skills/kit/update.py apply --to COMMIT # the full commit id th
 
 ## In a cloud session
 
+A kit that a [setup script](projects.html#set-up-the-environment) wrote to `~/.claude` is not always loaded as a whole. So in a cloud session (`CLAUDE_CODE_REMOTE=true`) the report has one more section, "Parts of the kit in this cloud session":
+
+| Part | How the check knows | What holds the rule when it is not active |
+|------|---------------------|-------------------------------------------|
+| Settings hooks | `session-check.py` leaves an empty file named after the session when it starts, in `cloud-sessions/` next to the event log. It shows that the session-start hook ran | The git hooks for commits and pushes, CI and branch protection for the rest |
+| Permission rules | Missing deny and ask rules are reported. The session-start hook cannot confirm whether the session enforces configured rules | Git hooks, CI and branch protection |
+| Git hooks | git's `core.hooksPath`, as it counts in the current folder | CI and branch protection |
+| Skills | `/kit` itself is one | The project's `CLAUDE.md` and its instructions |
+| Agents, `CLAUDE.md` | The program cannot see them; Claude looks at what its session was given | `--agents fallback` for the judge loop; the project's `CLAUDE.md` and its instructions |
+| CI | Workflow files in the checkout | |
+| Branch protection | GitHub's answer about the default branch; left out with `--quick` | |
+
+A part without a sign is a `[warn]`, one the check cannot see is an `[info]`; neither counts as a problem. Outside a cloud session the section is not there.
+
 `check.py --cloud` adds a Cloud session section: whether the checkout has a remote and its whole history, whether `gh api` answers about the repository with write access, and whether `ship.py` and `loop.py` start. Run it right after installing the kit there, before anything is judged; see [Review in the cloud](cloud.html).
 
 ## Sandbox and limits
