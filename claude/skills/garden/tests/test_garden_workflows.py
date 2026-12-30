@@ -799,3 +799,8 @@ def test_script_comments_are_not_commands(sb, scope):
     else:
         text += "        shell: " + ("pwsh" if scope == "pwsh" else "node {0}") + "\n"
     assert not found(sb, text)
+
+
+def test_go_parallel_example_supplies_a_worker_count():
+    page = PAGE.read_text(encoding="utf-8")
+    assert "`go test -parallel 4 ./...`" in page
