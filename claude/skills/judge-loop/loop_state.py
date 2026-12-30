@@ -613,8 +613,10 @@ def held_texts_ok(item):
             )
             and is_type(text.get("text_round"), int)
             and item["first"] <= text["text_round"] <= item["last"]
-            and is_type(text.get("refused"), int)
-            and text["refused"] > 0
+            and (
+                (not primary and "refused" not in text)
+                or (is_type(text.get("refused"), int) and text["refused"] > 0)
+            )
             and text.get("judge") in ALL_ROLES + COMBINED
             and is_type(text.get("pr", 0), int)
         )

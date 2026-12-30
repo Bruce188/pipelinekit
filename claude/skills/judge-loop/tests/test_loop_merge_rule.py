@@ -95,10 +95,13 @@ class Model:
                 ):
                     sources.append(src)
             extra = set()
+            counted = set()
             for k in sources:
                 row = rows[k]
                 if part or k not in self.shown:
                     extra.update(row.reported)
+                if part and row.open:
+                    counted.update(row.texts())
                 extra.update(self.held.get(k, ()))
                 target.reports.update(row.reports)
                 if target.settled is None:
@@ -107,7 +110,7 @@ class Model:
                     del rows[k]
             target.main = text
             target.reported = extra
-            target.extras = extra - {text}
+            target.extras = (extra | counted) - {text}
             target.open = True
             target.refused = False
             if target.settled == 0:
