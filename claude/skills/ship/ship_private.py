@@ -28,6 +28,7 @@ from itertools import accumulate, product
 
 from ship_edits import place, rewrite
 from ship_records import Refused
+from ship_source import safe_regex
 from ship_withheld import field_name, fields, withheld
 
 
@@ -125,7 +126,6 @@ SOURCE_URL = re.compile(r"\bfile:(?!//(?:[\s\"'`]|\Z))(?://)?(?=[\\/])", re.I)
 BARE_URL = re.compile(r"\bfile:(?=//)", re.I)
 # What `restore` may keep: the forms of source text.
 SOURCE = re.compile(r"(?i:\bfile://)(?=[\s\"'`]|\Z)|\\band\\b|\\n@pytest\.mark\.skip")
-HOME_LEFT = re.compile(r"[\\/](?:home|users)[\\/]+[^\\/\s]", re.I)
 # A mark of a diff, a comment or a script right before a path that starts a line.
 MARKED = re.compile(
     rf"^(?=\S){LEAD}(?:(?<=[+\-<>#*|!])(?<!\*\*)(?=[\\/])|(?=[A-Za-z]:[\\/]))", re.M
@@ -930,7 +930,7 @@ class Hider:
                 safe = (
                     i not in omitted
                     and r"\band\b" in line
-                    and not HOME_LEFT.search(line)
+                    and safe_regex(line, seen_line(line, LINE_LEAD), self.scan)
                 )
             else:
                 plain = FILE_URL.sub("", line)
