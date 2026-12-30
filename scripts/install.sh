@@ -686,7 +686,9 @@ data["permissions"] = perms
 env = data.get("env") if isinstance(data.get("env"), dict) else {}
 env_new = [(k, env[k], v) for k, v in tmpl["env"].items() if k in env and env[k] != v]
 env.update(tmpl["env"])
-env.pop("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", None)  # forces default permission mode
+SCRUB = "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"  # forces default permission mode
+scrubbed = SCRUB in env
+env.pop(SCRUB, None)
 data["env"] = env
 # No AI attribution in commits or PRs (empty strings work on all CLI versions).
 data["attribution"] = tmpl["attribution"]
@@ -706,6 +708,8 @@ for r, new in replaced:
     print(f"[install]   replaced: {r} -> {new} (the kit's rules name this CLAUDE_HOME)")
 for k, old, new in env_new:
     print(f"[install]   replaced: env {k} {old} -> {new} (the kit sets it)")
+if scrubbed:
+    print(f"[install]   removed: env {SCRUB} (it forces the default permission mode)")
 for r in kept_old:
     print(f"[install]   kept: {r} (it names ~/.claude, not this CLAUDE_HOME, and no earlier "
           "install here wrote it: remove it if it is not yours)")
