@@ -17,6 +17,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 VERSION="$(cat "$REPO_ROOT/VERSION" 2>/dev/null || echo unknown)"
+: "${HOME:?HOME must be set and nonempty}"
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 TS="$(date +%Y%m%d-%H%M%S)"
 # serena 2.1.0. Keep in sync with .mcp.json / .mcp.json.template.
@@ -576,7 +577,7 @@ SETTINGS="$CLAUDE_HOME/settings.json"
 [[ -f "$SETTINGS" ]] && cp -p "$SETTINGS" "$SETTINGS.bak-$TS"
 CLAUDE_HOME="$CLAUDE_HOME" python3 -I - "$SETTINGS" "$REPO_ROOT/claude/config/settings.template.json" \
   "$REPO_ROOT/claude/skills/kit" <<'PY'
-import json, os, re, shlex, sys
+import json, os, re, shlex, sys, tempfile
 
 sys.dont_write_bytecode = True  # no __pycache__ left in the checkout
 sys.path.insert(0, sys.argv[3])
@@ -691,8 +692,8 @@ data["env"] = env
 data["attribution"] = tmpl["attribution"]
 data.pop("includeCoAuthoredBy", None)  # deprecated; attribution covers it
 
-tmp = path + ".tmp"
-with open(tmp, "w", encoding="utf-8") as f:
+with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path), encoding="utf-8", delete=False) as f:
+    tmp = f.name
     json.dump(data, f, indent=2)
     f.write("\n")
 os.replace(tmp, path)
@@ -786,7 +787,7 @@ else
     CJ="$HOME/.claude.json"
     [[ -f "$CJ" ]] && cp -p "$CJ" "$CJ.bak-$TS"
     python3 -I - "$CJ" "${SERENA_ARGS[@]}" <<'PY'
-import json, os, sys
+import json, os, sys, tempfile
 p = sys.argv[1]
 try:
     data = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
@@ -799,8 +800,8 @@ data["mcpServers"]["serena"] = {
     "command": "serena",
     "args": sys.argv[2:],
 }
-tmp = p + ".tmp"
-with open(tmp, "w", encoding="utf-8") as f:
+with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(p), encoding="utf-8", delete=False) as f:
+    tmp = f.name
     json.dump(data, f, indent=2)
     f.write("\n")
 os.replace(tmp, p)

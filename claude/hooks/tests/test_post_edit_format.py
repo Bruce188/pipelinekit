@@ -231,6 +231,38 @@ def test_a_folder_anyone_can_write_to_runs_nothing(
     assert f"anyone can write to {folder};" in refusal(tmp_path)
 
 
+@pytest.mark.parametrize("place", ["file", "target", "intermediate"])
+def test_unsafe_prettier(tmp_path, root, monkeypatch, place):
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
+    prettier = fake_prettier(root)
+    target = root / "node_modules/prettier/bin/run"
+    target.parent.mkdir(parents=True)
+    prettier.rename(target)
+    link = root / "tools"
+    link.mkdir()
+    (link / "run").symlink_to(target)
+    prettier.symlink_to(link / "run")
+    unsafe = {"file": target, "target": target.parent.parent, "intermediate": link}[
+        place
+    ]
+    unsafe.chmod(0o777)
+    assert run_hook(tmp_path, edit(source(root)))[:3] == ([], "", "")
+    assert f"anyone can write to {unsafe};" in refusal(tmp_path)
+
+
+def test_prettier_link_outside_project(tmp_path, root, monkeypatch):
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
+    prettier = fake_prettier(root)
+    target = tmp_path / "prettier"
+    prettier.rename(target)
+    prettier.symlink_to(target)
+    src = source(root)
+    assert run_hook(tmp_path, edit(src))[0] == [f"--write -- {src}"]
+    tmp_path.chmod(0o777)
+    assert len(run_hook(tmp_path, edit(src))[0]) == 1
+    assert f"anyone can write to {tmp_path};" in refusal(tmp_path)
+
+
 @pytest.mark.parametrize("place", ["project", "prettier"])
 def test_a_prettier_of_another_user_is_not_run(
     tmp_path, root, monkeypatch, capfd, place

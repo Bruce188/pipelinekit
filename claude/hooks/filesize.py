@@ -122,8 +122,9 @@ REGULAR = ("100644", "100755")
 # kitlog.py's set, less the surrogates: a byte that is not UTF-8 comes in as
 # one and is printed as an escape.
 CONTROL = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\xad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f"
-    r"\ufeff\U000e0000-\U000e007f]"
+    r"[\x00-\x1f\x7f-\x9f\xad\u061c\u115f\u1160\u034f\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e"
+    r"\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb"
+    r"\U0001d173-\U0001d17a\U000e0100-\U000e01ef\U000e0000-\U000e007f]"
 )
 # Kept for the temporary repository that reads the staged .gitattributes;
 # every other GIT_* variable belongs to the commit in progress.

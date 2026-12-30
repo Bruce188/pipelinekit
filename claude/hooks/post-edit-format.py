@@ -54,17 +54,39 @@ def edited_file(event: object) -> bytes | None:
 
 
 def untrusted(prettier: bytes) -> str:
-    """Why another user than this one and root could have put `prettier` there,
-    or "": who owns it, .bin, node_modules and the project folder, and whether
-    anyone can write to one of those folders."""
-    path = prettier
-    for _ in range(4):
-        st = os.stat(path)
+    """Check every component from the project down, including link targets."""
+    project, *parts = prettier.rsplit(b"/", 3)
+    path = project or b"/"
+    parts.insert(0, b".")
+    links = 0
+    while parts:
+        name = parts.pop(0)
+        if name == b"..":
+            path = os.path.dirname(path)
+        elif name not in (b"", b"."):
+            path = os.path.join(path, name)
+        st = os.stat(path, follow_symlinks=False)
         if st.st_uid not in (0, os.geteuid()):
             return f"another user owns {os.fsdecode(path)}"
-        if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IWOTH:
+        if stat.S_ISLNK(st.st_mode):
+            # Check the whole chain, including folders a final realpath hides.
+            links += 1
+            if links > 40:
+                return f"too many symbolic links at {os.fsdecode(path)}"
+            target = os.readlink(path)
+            path = os.path.dirname(path)
+            if os.path.isabs(target):
+                # Inside the project its ancestors need no further checks.
+                # Outside it, include the shared parent in the walk.
+                path = os.path.commonpath((project or b"/", target))
+                if path != project:
+                    path = os.path.dirname(path)
+                if not target.startswith(path + b"/"):
+                    path = b"/"
+                target = target[len(path) :]
+            parts = target.split(b"/") + parts
+        elif st.st_mode & stat.S_IWOTH:
             return f"anyone can write to {os.fsdecode(path)}"
-        path = os.path.dirname(path)
     return ""
 
 
@@ -74,10 +96,12 @@ def prettier_for(path: bytes) -> bytes | None:
     while True:
         if os.path.isfile(os.path.join(folder, b"package.json")):
             prettier = os.path.join(folder, b"node_modules", b".bin", b"prettier")
-            if os.path.lexists(prettier):
-                if os.path.isfile(prettier) and os.access(prettier, os.X_OK):
-                    return prettier
-                return None
+            try:
+                os.lstat(prettier)
+            except FileNotFoundError:
+                pass
+            else:
+                return prettier
         parent = os.path.dirname(folder)
         if parent == folder or os.path.basename(folder) in SKIPPED:
             return None
@@ -119,12 +143,18 @@ def warn(rule: str, reason: str, event: dict) -> None:
 def main() -> None:
     event = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
     path = edited_file(event)
-    prettier = path and prettier_for(path)
-    if not prettier:
+    try:
+        prettier = path and prettier_for(path)
+        if not prettier:
+            return
+        why = untrusted(prettier)
+    except OSError as exc:
+        warn("format.untrusted", f"could not check prettier: {exc}", event)
         return
-    why = untrusted(prettier)
     if why:
         warn("format.untrusted", f"prettier was not run: {why}", event)
+        return
+    if not os.path.isfile(prettier) or not os.access(prettier, os.X_OK):
         return
     # Its own process group, so a prettier behind a wrapper that does not
     # exec is stopped with all its children: at the limit, and when Claude

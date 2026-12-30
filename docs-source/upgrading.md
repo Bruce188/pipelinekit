@@ -261,7 +261,18 @@ A `Release files:` value now reads the way `.gitignore` reads a pattern: `*`
 no longer crosses `/`, so `deploy/*.yml` covers `deploy/app.yml` but not
 `deploy/eu/app.yml`. Write `deploy/**/*.yml` for every level.
 
+## Formatting after an edit
+
+If prettier stops running, look for `format.untrusted` in the event log.
+It names the file or folder that another user owns or everyone can write to.
+See [When prettier is not trusted](hooks.html#when-prettier-is-not-trusted).
+
 ## Stricter command checks
+
+A plain `git push` now has the same remote check as an explicit push.
+The guard follows git's configuration, including a sole remote, and refuses
+a remote other than `origin`. A local push to `.` is allowed.
+Check the destination before naming `origin` explicitly.
 
 `bash-guard.py` now refuses some commands it used to let through, because it
 cannot see what git would run or which config git would read:

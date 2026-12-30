@@ -62,3 +62,16 @@ def test_the_rendered_pages_match_their_sources(tmp_path):
     for name in names:
         want, have = (plain(d / name) for d in (new, PAGES))
         assert want == have, f"documentation/{name} is out of date: run render.py"
+
+
+def test_table_code(tmp_path):
+    pytest.importorskip("markdown")
+    source = tmp_path / "pipes.md"
+    source.write_text(
+        "# Test\n\nDemo.\n\n| `a\\|b` | x |\n|---|---|\n| `c\\|d` | y |\n\n`e\\|f`\n"
+    )
+    target = tmp_path / "pipes.html"
+    subprocess.run([sys.executable, str(RENDER), source, target], check=True)
+    page = target.read_text()
+    for code in ("a|b", "c|d", r"e\|f"):
+        assert f"<code>{code}</code>" in page

@@ -1,4 +1,4 @@
-"""The report, install and drift checks, live probes and event log of check.py."""
+"""The report, install and drift checks, and live probes of check.py."""
 
 # ruff: noqa: F403, F405
 from __future__ import annotations
@@ -44,6 +44,7 @@ class Check:
         self.window = f"last {plural(days, 'day')}" + (
             f", session {session}" if session else ""
         )
+        self.hooks_path_changed = False
         self.remote = True  # False: use a cached answer, do not ask the remote
         self.refresh = False  # True: ask the remote, also with an answer stored
         self.asking: tuple | None = None  # (thread, answer) of start_update
@@ -192,12 +193,13 @@ def check_hooks_path(c: Check) -> None:
     if same_path(cur, want):
         c.add("install", "pass", "git: global core.hooksPath set")
     elif same_path(was, want):
+        c.hooks_path_changed = True
         c.add(
             "install",
             "fail",
             "git: the global git hooks folder was the kit's when it was installed "
             f"and is now {hooks_path_shown(cur)}, so the kit's git hooks do not run",
-            fix=f"git config --global core.hooksPath {want}",
+            fix=f"git config --global core.hooksPath {shlex.quote(want)}",
         )
     else:
         c.add(

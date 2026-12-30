@@ -661,17 +661,17 @@ footer {
 <tr>
 <td><code>bash-guard.py</code></td>
 <td>PreToolUse <code>Bash</code>, one entry for every command</td>
-<td>Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (<code>--no-verify</code> or a prefix git takes of it, <code>core.hooksPath</code>, a git alias, include or config value that hides one, <code>HOME</code> or <code>GIT_CONFIG_*</code> changed for git), commits made without <code>git commit</code>, staging <code>config/never-stage.txt</code> paths or bulk staging, sensitive docker mounts, <code>curl \| sh</code>, and <code>gh api</code> writes to branch refs, rulesets and branch protection (checked by <code>ghguard.py</code>, which <code>mergeguard.py</code> loads as well), and a pull request merged other than through <code>ship.py merge</code>: <code>gh pr merge</code> in any form, or the merge API through <code>gh api</code>, curl or wget (checked by <code>mergeguard.py</code>). Asks before a force push to any branch, <code>docker --privileged</code> and DROP/TRUNCATE. Warns on waiting loops</td>
+<td>Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (<code>--no-verify</code> or a prefix git takes of it, <code>core.hooksPath</code>, a git alias, include or config value that hides one, <code>HOME</code> or <code>GIT_CONFIG_*</code> changed for git), commits made without <code>git commit</code>, staging <code>config/never-stage.txt</code> paths or bulk staging, sensitive docker mounts, <code>curl | sh</code>, and <code>gh api</code> writes to branch refs, rulesets and branch protection (checked by <code>ghguard.py</code>, which <code>mergeguard.py</code> loads as well), and a pull request merged other than through <code>ship.py merge</code>: <code>gh pr merge</code> in any form, or the merge API through <code>gh api</code>, curl or wget (checked by <code>mergeguard.py</code>). Asks before a force push to any branch, <code>docker --privileged</code> and DROP/TRUNCATE. Warns on waiting loops</td>
 </tr>
 <tr>
 <td><code>block-bare-repo-markers.py</code></td>
-<td>PreToolUse <code>Edit\|Write</code></td>
+<td>PreToolUse <code>Edit|Write</code></td>
 <td>Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down. Checks judge loop stop reports for missing follow-up issues</td>
 </tr>
 <tr>
 <td><code>post-edit-format.py</code></td>
-<td>PostToolUse <code>Edit\|Write</code></td>
-<td>Runs the project's own prettier on ts/tsx/js/jsx/json/yaml/yml: <code>node_modules/.bin/prettier</code> in the nearest package that provides it, including a workspace root. Prettier runs there and follows file links to their targets. Below the nearest package, files under <code>node_modules</code>, <code>.git</code>, <code>dist</code> and <code>build</code> are left alone. Without a local prettier, or after 5 s, the file stays as written and nothing is printed; the 5 s limit is in the event log (<code>format.timeout</code>). Prettier is not run when another user owns it, the project folder, <code>node_modules</code> or <code>.bin</code>, or when one of those folders can be written by anyone; that is in the event log too (<a href="#when-prettier-is-not-trusted"><code>format.untrusted</code></a>)</td>
+<td>PostToolUse <code>Edit|Write</code></td>
+<td>Runs the project's own prettier on ts/tsx/js/jsx/json/yaml/yml: <code>node_modules/.bin/prettier</code> in the nearest package that provides it, including a workspace root. Prettier runs there and follows file links to their targets. Below the nearest package, files under <code>node_modules</code>, <code>.git</code>, <code>dist</code> and <code>build</code> are left alone. Without a local prettier, or after 5 s, the file stays as written and nothing is printed; the 5 s limit is in the event log (<code>format.timeout</code>). Prettier is not run when another user owns it, the project folder, <code>node_modules</code> or <code>.bin</code>, or when anyone can write to the program or a folder on its path, including a link target; that is in the event log too (<a href="#when-prettier-is-not-trusted"><code>format.untrusted</code></a>)</td>
 </tr>
 <tr>
 <td><code>session-check.py</code></td>
@@ -694,7 +694,7 @@ footer {
 </ul>
 </details>
 <h3 id="when-prettier-is-not-trusted">When prettier is not trusted</h3>
-<p><code>post-edit-format.py</code> runs prettier only when you or root own <code>node_modules/.bin/prettier</code>, <code>.bin</code>, <code>node_modules</code> and the project folder, and not everyone can write to those folders. Otherwise someone else could have put the program there. The <code>format.untrusted</code> event names the path that failed and why. Two ordinary set-ups run into it:</p>
+<p><code>post-edit-format.py</code> runs prettier only when you or root own <code>node_modules/.bin/prettier</code>, <code>.bin</code>, <code>node_modules</code> and the project folder, and none of them is world-writable. The same checks apply to the program and folders reached through symbolic links. Otherwise someone else could have put the program there. The <code>format.untrusted</code> event names the path that failed and why. Two ordinary set-ups run into it:</p>
 <ul>
 <li>A container that runs as root over a checkout owned by another user, such as uid 1000: run the container as that user (<code>docker run --user 1000</code>, or <code>remoteUser</code> in a dev container).</li>
 <li>A checkout on a Windows drive under WSL, where every folder shows mode 0777: keep the checkout in the Linux file system, or put <code>options = "metadata,umask=022"</code> under <code>[automount]</code> in <code>/etc/wsl.conf</code> and run <code>wsl --shutdown</code>.</li>
@@ -734,7 +734,7 @@ footer {
 <td><code>git commit -m "$1"</code></td>
 </tr>
 <tr>
-<td><code>git ls-files -o \| xargs git add</code></td>
+<td><code>git ls-files -o | xargs git add</code></td>
 <td><code>git add src/app.ts</code></td>
 </tr>
 <tr>
@@ -1066,7 +1066,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>format.untrusted</code></td>
 <td><code>post-edit-format</code></td>
 <td>warn</td>
-<td>The project has a prettier that <a href="#when-prettier-is-not-trusted">was not run</a>, because another user owns it or a folder above it, or anyone can write to such a folder. The reason names the path. The hook prints nothing</td>
+<td>The project has a prettier that <a href="#when-prettier-is-not-trusted">was not run</a>, because another user owns it or a folder above it, or anyone can write to the program or one of those folders. The reason names the path. The hook prints nothing</td>
 </tr>
 <tr>
 <td><code>commit-msg.format</code></td>
@@ -1208,7 +1208,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 </tr>
 </tbody>
 </table>
-<p>With <code>ask</code>, Claude Code prompts you instead of refusing. <code>warning, not logged</code> means the hook prints a warning and lets the commit or merge go on. <code>override</code> means a human-only variable let something through. <code>error</code> means the hook could not do its job: a guard hook then refuses the command or commit, while the session-start check, the file size check and the open pull request check of <code>pre-push</code> step aside and let it through.</p>
+<p>With <code>ask</code>, Claude Code prompts you instead of refusing. <code>warning, not logged</code> means the hook prints a warning and lets the commit or merge go on. <code>override</code> means a human-only variable let something through. <code>error</code> means the hook could not do its job: a guard hook then refuses the command or commit, while the session-start check, the never-stage and file size checks of <code>pre-commit</code> and <code>pre-merge-commit</code>, and the open pull request check of <code>pre-push</code> step aside and let it through.</p>
     </div>
 
     <div class="no-results" id="no-results">

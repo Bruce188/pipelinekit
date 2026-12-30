@@ -114,8 +114,16 @@ done
 # (b) A serena 1.x on PATH: upgraded to the pin, with a note that the project
 # files move one way, and registered with the tools interface.
 home b "1.5.4.dev0" ok
+mkdir -p "$H/.claude"
+echo '{}' >"$H/.claude/settings.json"
 echo '{"keep": 1}' >"$H/.claude.json"
-run_install
+chmod 600 "$H/.claude.json" "$H/.claude/settings.json"
+(umask 022; run_install)
+python3 - "$H/.claude.json" "$H/.claude/settings.json" <<'PYTHON'
+import os, stat, sys
+for path in sys.argv[1:]:
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600, path
+PYTHON
 expect "uv call (b)" "tool install --force --quiet git+https://github.com/oraios/serena@$REF" "$(cat "$H/uv.log")"
 grep -qxF "[install] serena 1.5.4.dev0 has no --agent-interface option; upgrading to serena 2.1.0 ($REF)" "$H/out" ||
   { echo "test_install_serena: no line about the upgrade" >&2; cat "$H/out" >&2; exit 1; }

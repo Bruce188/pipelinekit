@@ -637,19 +637,23 @@ def test_a_never_stage_refusal_of_commit_all_names_a_step_that_gets_out(repo):
     )
 
 
-def test_missing_shared_hook(repo, tmp_path):
-    repo.side()
+@pytest.mark.parametrize("hook", ["pre-merge-commit", "commit-msg"])
+def test_missing_shared_hook(repo, tmp_path, hook):
+    if hook == "commit-msg":
+        repo.write("file", "content")
+    else:
+        repo.side()
     hooks = tmp_path / "git-hooks"
     hooks.mkdir()
-    shutil.copy(GIT_HOOKS / "pre-merge-commit", hooks)
+    shutil.copy(GIT_HOOKS / hook, hooks)
     (tmp_path / "hooks").symlink_to(HOOKS)
     assert repo.git("config", "core.hooksPath", str(hooks)).returncode == 0
-    p = repo.merge()
+    p = repo.commit() if hook == "commit-msg" else repo.merge()
     assert p.returncode and "missing or unreadable" in p.stderr
     ends_with_next(p.stderr, "pre-commit.missing", "run the kit's installer again.")
     event = json.loads((tmp_path / "state/events.jsonl").read_text())
     assert (event["hook"], event["kind"], event["rule"]) == (
-        "pre-merge-commit",
+        hook,
         "error",
         "pre-commit.missing",
     )

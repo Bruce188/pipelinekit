@@ -435,6 +435,8 @@ def test_remote_secrets_in_log_and_manifest(state):
             ("https://u:SEC x RET@host/r", "https://host/r"),
             ("https://u:SEC/RE/@T@host/r", "https://host/r"),
             ("u:12/3 SECRET@host", "host"),
+            ("https://h/r'k;SECRET", "https://h/r'k"),
+            ('https://h/r"k;SECRET', 'https://h/r"k'),
             ("r.git;tok=SECRET", "r.git"),
             ("r.git;tok=SEC'RET", "r.git"),
             ("https://h/r%25253Ftok=SECRET", "https://h/r"),

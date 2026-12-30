@@ -308,8 +308,8 @@ def test_missing_size_helper(kit):
     assert rc == 1
     assert (
         "[fail] hook helper missing: filesize.py "
-        "(pre-commit and pre-merge-commit let commits and merges through "
-        "without the file size limit)"
+        "(the file size limit is skipped and merges that need mergecheck.py "
+        "are refused)"
     ) in out
     assert "[pass] pre-commit: 2 probes as expected" in out
     assert "[pass] pre-merge-commit: 2 probes as expected" in out
@@ -868,12 +868,29 @@ def test_missing_settings_json(kit):
 # ---------------------------------------------------------------- git
 
 
+@pytest.mark.parametrize(("minor", "level"), [(8, "warn"), (9, "info")])
+def test_python_support(tmp_path, monkeypatch, minor, level):
+    from collections import namedtuple
+
+    version = namedtuple("Version", "major minor micro")
+    c = check_py.Check(str(tmp_path), quick=True)
+    monkeypatch.setattr(sys, "version_info", version(3, minor, 0))
+    check_py.check_environment(c)
+    assert c.items[0]["level"] == level
+    if minor == 8:
+        assert "3.9" in c.items[0]["msg"]
+
+
 def test_hooks_path_changed_since_install(kit):
     git_config(kit, "--global", "core.hooksPath", "/elsewhere")
     rc, out = check(kit, "--quick")
     assert rc == 1
     assert "was the kit's when it was installed and is now /elsewhere" in out
     assert f"fix: git config --global core.hooksPath {kit['home']}/git-hooks" in out
+    assert out.rstrip().endswith(
+        "Next: review the core.hooksPath fix above, then run /kit again."
+    )
+    assert "Repair:" not in out
 
 
 def test_hooks_path_never_enabled_is_not_a_problem(kit):

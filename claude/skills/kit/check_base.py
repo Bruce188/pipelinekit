@@ -55,8 +55,7 @@ HELPER_LOSS = {
         "failed ship rounds that wait"
     ),
     "filesize.py": (
-        "pre-commit and pre-merge-commit let commits and merges through "
-        "without the file size limit"
+        "the file size limit is skipped and merges that need mergecheck.py are refused"
     ),
     "mergecheck.py": (
         "a merge into a repository with gitleaks rules of its own is refused, and "

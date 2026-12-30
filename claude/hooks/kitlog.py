@@ -58,7 +58,7 @@ USER = re.compile(r"://?|//|" + LOGIN + r"(?!/)")
 # after an unquoted value in the reason.
 VALUE = r"""(?:=(?:'[^']*'|"[^"]*")?|[^\s'"=]|['"](?=\S))+"""
 URL_QUERY = re.compile(r"""(?<=[^\s'"])(?:[?#&]|%(?:25)*(?:3[BbFf]|23|26))""" + VALUE)
-URL_PARAMS = re.compile(r"""([/:][^/:\s'";]*|(?<=\S)(?=;[^\s;=]+=));""" + VALUE)
+URL_PARAMS = re.compile(r"""([/:][^/:\s;]*|(?<=\S)(?=;[^\s;=]+=));""" + VALUE)
 ENCODED_AT = re.compile(r"%(?:25)*40", re.I)
 # Files used by the state writers.
 OWN_FILES = {
