@@ -469,6 +469,8 @@ class Reader:
         out = []
         while self.peek() == (indent, True):
             n, _, body = self.lines[self.i]
+            if "\t" in body:
+                raise Unclear
             rest = body[1:].lstrip(" ")
             if KEY.fullmatch(rest):
                 # `- key: value`: a mapping whose first key stands after the dash.
@@ -486,6 +488,8 @@ class Reader:
         out = Table()
         while self.peek() == (indent, False):
             n, _, body = self.lines[self.i]
+            if "\t" in body:
+                raise Unclear
             m = KEY.fullmatch(body)
             key = m and m.group(1).strip("\"'")
             if not key or key in out:
@@ -555,6 +559,8 @@ class Reader:
                 return self.items(indent, depth + 1)
             return None
         if rest[0] in "&*!%@`" or rest.startswith(("- ", "\t")):
+            raise Unclear
+        if rest[0] in "[{" and re.search(r"(?:[\s\[{:,])[&*][\w-]+", rest):
             raise Unclear
         if BLOCK_TEXT.fullmatch(rest):
             return self.block_text(rest, indent)
@@ -776,9 +782,13 @@ def read_workflow(text, node_caches):
     """Jobs counted and the lines found in one workflow; Unclear when in doubt."""
     top = Reader(text).read()
     jobs = mapping(top.get("jobs"))
+    if not jobs:
+        raise Unclear
     own = {}
     for name, job in jobs.items():
         job = mapping(job)
+        if not job:
+            raise Unclear
         if "uses" not in job:  # a reusable workflow sets its own terms
             steps = job.get("steps") or []
             if not isinstance(steps, list):

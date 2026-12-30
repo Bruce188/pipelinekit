@@ -752,3 +752,17 @@ def test_inline_events_use_only_the_pull_request_filter(sb, trigger, keys):
 )
 def test_block_commands_keep_yaml_whitespace(sb, script, keys):
     assert set(found(sb, job(NODE.replace("npm ci", script)))) == keys
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "on: push\nname: CI\n",
+        "on: push\njobs:\n  test:\n",
+        "name:\tCI\non: pull_request\n" + JOBS,
+        "env: {A: &val x, B: *val}\non: pull_request\n" + JOBS,
+    ],
+)
+def test_unsupported_workflow_counts_as_unread(sb, text):
+    assert not found(sb, text)
+    assert sb.scan_json()["friction"]["workflows"]["unread"] == 1
