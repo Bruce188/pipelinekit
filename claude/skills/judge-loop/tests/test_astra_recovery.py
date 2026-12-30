@@ -38,3 +38,27 @@ def test_hook_snapshot_does_not_read_scratch_through_link(tmp_path, monkeypatch)
     monkeypatch.setattr(astra_git, "file_hash", lambda name: pytest.fail(name))
     state = astra.snapshot([str(tmp_path / ".git")])
     assert astra_git.unsure(state[str(hook)])
+
+
+def test_hook_removed_between_snapshot_and_disarm(tmp_path, monkeypatch):
+    import astra_git
+
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    hook = hooks / "pre-commit"
+    hook.touch(mode=0o755)
+    roots = [str(tmp_path / ".git"), str(hooks)]
+    snapshot = astra_git.snapshot
+    calls = 0
+
+    def disappearing(roots):
+        nonlocal calls
+        state = snapshot(roots)
+        calls += 1
+        if calls == 2:
+            hook.unlink()
+        return state
+
+    monkeypatch.setattr(astra_git, "snapshot", disappearing)
+    changed, acted, _ = astra_git.disarm({}, roots, None)
+    assert str(hook) in changed and not acted

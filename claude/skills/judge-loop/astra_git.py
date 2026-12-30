@@ -439,6 +439,15 @@ def disarm(
             step(path, lambda path=path: os.unlink(path))
             if links is not None and path not in why:
                 links[path] = new[1]
+
+    def disable(path: str, state: tuple) -> None:
+        if path not in before and os.lstat(path).st_nlink > 1:
+            # A hard link: the mode is also that of a file of yours.
+            os.unlink(path)
+        else:
+            mode = stat.S_IMODE(state[3] if state[0] == "link" else state[0])
+            os.chmod(path, mode & ~0o111)
+
     after, now = differ()
     for path in now:
         state = after.get(path)
@@ -446,12 +455,7 @@ def disarm(
             continue
         if any(under(path, q) for q in laid):
             continue
-        if path not in before and os.lstat(path).st_nlink > 1:
-            # A hard link: the mode is also that of a file of yours.
-            step(path, lambda path=path: os.unlink(path))
-        else:
-            mode = stat.S_IMODE(state[3] if state[0] == "link" else state[0])
-            step(path, lambda path=path, mode=mode: os.chmod(path, mode & ~0o111))
+        step(path, lambda path=path, state=state: disable(path, state))
     return changed, acted, why
 
 
