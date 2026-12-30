@@ -460,9 +460,7 @@ def check_config_value(key: str, value: str, cwd: str, ctx: dict) -> None:
     if key.startswith("alias."):
         # A forced push asks on use. A protected push is refused even here.
         with contextlib.suppress(Ask):
-            check_alias_def(
-                value, cwd, ctx, deeper, check_setting, read_commit, check_git, Block
-            )
+            check_alias_def(value, cwd, ctx, deeper, check_setting, check_git, Block)
     elif CONFIG_COMMAND.fullmatch(key):
         check_value(value, cwd, ctx, deeper, walk)
 
