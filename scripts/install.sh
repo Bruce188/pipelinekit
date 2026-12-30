@@ -283,7 +283,13 @@ mkdir -p "$CLAUDE_HOME"/{hooks,git-hooks,skills,agents,config}
 find "$REPO_ROOT/claude/hooks" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.py' \) \
   ! -name bash-guard.py \
   -exec sh -c 'd=$1; shift; for f; do cp -p "$f" "$d" || exit 1; done' sh "$CLAUDE_HOME/hooks/" {} +
-cp -p "$REPO_ROOT/claude/hooks/bash-guard.py" "$CLAUDE_HOME/hooks/"
+# Every Bash command needs a working guard, even during an update.
+guard_tmp="$(mktemp "$CLAUDE_HOME/hooks/.bash-guard.XXXXXX")"
+trap 'rm -f "$guard_tmp"' EXIT
+cp -p "$REPO_ROOT/claude/hooks/bash-guard.py" "$guard_tmp"
+chmod +x "$guard_tmp"
+mv -f "$guard_tmp" "$CLAUDE_HOME/hooks/bash-guard.py"
+trap - EXIT
 chmod +x "$CLAUDE_HOME"/hooks/*.py
 cp -p "$REPO_ROOT"/claude/git-hooks/* "$CLAUDE_HOME/git-hooks/"
 chmod +x "$CLAUDE_HOME"/git-hooks/*

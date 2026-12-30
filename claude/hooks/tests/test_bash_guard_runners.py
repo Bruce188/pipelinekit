@@ -518,7 +518,7 @@ def test_override_in_shown_text(env, line, want):
         ("remote.team.one.PUSH", "+HEAD:refs/heads/master", PROTECTED),
         ("remote.origin.push", ":main", PROTECTED),
         ("remote.origin.push", "refs/heads/*:refs/heads/*", "git.push-all"),
-        ("remote.origin.push", "HEAD:feat", "allow"),
+        ("remote.origin.push", "HEAD:feat", "git.push-remote"),
         ("remote.origin.mirror", "false", "allow"),
         ("push.default", "simple", "allow"),
         ("remote.origin.url", "elsewhere", "git.push-remote"),
