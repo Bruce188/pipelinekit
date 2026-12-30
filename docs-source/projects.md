@@ -18,7 +18,7 @@ A [cloud environment](https://code.claude.com/docs/en/cloud-environments) has a 
 
 ```bash
 PIPELINEKIT_REF=main # the version: a branch, a tag or a full commit id
-( file=$(mktemp) && trap 'rm -f -- "$file"' EXIT && curl -fsSL "https://raw.githubusercontent.com/Bruce188/pipelinekit/$PIPELINEKIT_REF/scripts/cloud/setup.sh" -o "$file" &&
+( file=$(mktemp) && trap 'rm -f -- "$file"' EXIT && curl -fsL --max-time 10 "https://raw.githubusercontent.com/Bruce188/pipelinekit/$PIPELINEKIT_REF/scripts/cloud/setup.sh" -o "$file" &&
   bash "$file" "$PIPELINEKIT_REF" ) ||
   echo 'pipelinekit setup: step "download the setup script" failed: check the temporary folder and network. The session still starts. Run /kit to check any existing install.'
 ```
@@ -39,7 +39,7 @@ If a download or checkout stops halfway, run setup again. It can replace an empt
 
 The script runs as root and so does the kit's installer, so name only a version you trust.
 
-**When it runs.** The first session of an environment runs it, and later ones start from a saved copy of the disk. By Anthropic's page it runs again when you change the script or the allowed hosts, and after about two days. On 2026-12-29 a run on an empty home folder in a cloud container took 4 seconds and a second run 3. A script over about five minutes would not be saved; this one stops its download after 120 seconds and its installer after 150.
+**When it runs.** The first session of an environment runs it, and later ones start from a saved copy of the disk. By Anthropic's page it runs again when you change the script or the allowed hosts, and after about two days. On 2026-12-29 a run on an empty home folder in a cloud container took 4 seconds and a second run 3. A script over about five minutes would not be saved; the setup field gives curl 10 seconds, then the script gives Git 120 seconds for the download and the installer 150 seconds.
 
 **When a step fails** the script prints one line and ends with exit code 0, so the session starts anyway:
 

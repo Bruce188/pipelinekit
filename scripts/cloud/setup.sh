@@ -70,10 +70,7 @@ finish() {
 limited() {
   local seconds=$1
   shift
-  if command -v timeout >/dev/null 2>&1; then
-    set -- timeout -k 5 "${seconds}" "$@"
-  fi
-  capture "$@"
+  capture timeout -k 5 "${seconds}" "$@"
 }
 
 # Drain the pipe even when tee cannot write. Keep the most useful line
@@ -576,7 +573,7 @@ main() {
   [[ "${REF}" =~ ^[A-Za-z0-9][A-Za-z0-9._/+-]*$ ]] || fail "${REF} is not a version name"
 
   STEP="check the tools"
-  for tool in git python3 flock tee; do
+  for tool in git python3 flock tee timeout; do
     command -v "${tool}" >/dev/null 2>&1 || fail "${tool} is not installed"
   done
 

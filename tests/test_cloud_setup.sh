@@ -469,6 +469,9 @@ done
 fresh
 PATH="$T/bin" run main
 failed "check the tools" 'python3'
+for p in python3 flock tee; do ln -s "$(command -v "$p")" "$T/bin/$p"; done
+PATH="$T/bin" run main
+failed "check the tools" timeout
 
 # ---------- a fresh machine ----------
 fresh
@@ -540,6 +543,7 @@ mkdir "$T/fake"
 cat >"$T/fake/curl" <<'SH'
 #!/usr/bin/env bash
 [ -z "${NO_NET:-}" ] || { echo 'curl: (22) 404' >&2; exit 22; }
+[[ " $* " == *" --max-time 10 "* ]] || exit 28
 while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; https://*) url=$1 ;; esac; shift; done
 [[ "$out" == "$TMPDIR/"* && -f "$out" && ! -L "$out" ]] || exit 23
 case "$url" in https://raw.githubusercontent.com/Bruce188/pipelinekit/main/scripts/cloud/setup.sh) cp "$SETUP" "$out" ;; *) exit 22 ;; esac
