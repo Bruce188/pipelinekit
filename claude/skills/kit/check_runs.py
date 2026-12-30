@@ -102,6 +102,8 @@ def commands(line: str) -> list[tuple[list[str], bool, str]]:
     words: list[str] = []
     moved = target = False
     for kind, text in [*(tokens(line) or []), ("op", "")]:
+        if target and kind != "word":
+            return []  # missing redirection target
         if kind == "word":
             if not target:
                 words.append(text)
@@ -148,6 +150,10 @@ def of_line(line: str, depth: int, shell: str = "sh") -> Started | None:
     if len(parts) == 2 and parts[0] == ([], False, "(") and parts[1][2] == ")":
         words, moved, _ = parts[1]
         parts = [(words, moved, "")]
+    if any(op in ("(", ")") for _, _, op in parts):
+        return None
+    if parts and parts[-1][2] in ("&&", "||", "|"):
+        return None  # incomplete command
     if group:
         # Require literal reserved words and a real terminating semicolon.
         if len(parts) != 2 or parts[-1] != (["}"], False, "") or parts[0][2] != ";":
@@ -163,8 +169,11 @@ def of_line(line: str, depth: int, shell: str = "sh") -> Started | None:
             and os.path.isabs(words[1])
             and UNKNOWN not in words[1]
         ):
-            blocked |= after == "&&" and not accessible(words[1])
-            folder = words[1]
+            if accessible(words[1]):
+                folder = words[1]
+            elif after == "&&":
+                blocked = True
+                folder = words[1]
             continue
         if words[:1] == ["time"] and (
             shell == "bash" or supports(["sh", "-c", "command -v time"])
@@ -307,6 +316,9 @@ def through(name: str, rest: list[str], depth: int) -> Started | None:
             return of_line(rest[1], depth + 1, name)
         return None  # a kit hook is a Python file
     while rest and rest[0].startswith("-"):
+        if rest[0] == "--":
+            rest = rest[1:]
+            break
         if rest[0] in ("-W", "-X"):
             rest = rest[2:]
         elif PYTHON_FLAGS.fullmatch(rest[0]):
@@ -320,7 +332,12 @@ def of_env(rest: list[str], depth: int) -> Started | None:
     """What `env` with these arguments starts."""
     folder = ""
     bindings = []
-    while rest and (rest[0].startswith("-") or ASSIGN.fullmatch(rest[0])):
+    options = True
+    while rest and ((options and rest[0].startswith("-")) or ASSIGN.fullmatch(rest[0])):
+        if rest[0] == "--":
+            options = False
+            rest = rest[1:]
+            continue
         if rest[0] == "-C" and len(rest) > 1:
             if folder or not os.path.isabs(rest[1]) or UNKNOWN in rest[1]:
                 return None

@@ -76,6 +76,8 @@ def spawned(command, *args):
         shell("$KIT_TEST_DIR/hooks/x.py git 'git'"),
         shell("/usr/bin/env python3 @ git git"),
         shell('/usr/bin/env python3 "@" git git'),
+        shell("python3 -- @ git git"),
+        shell("env -- python3 @ git git"),
         shell("env -u FOO A=1 python3 -u -W ignore @ git git"),
         shell("env -S 'python3 -u @' git git"),
         shell("PYTHONUTF8=1 python3 @ git git"),
@@ -122,6 +124,10 @@ def test_an_entry_with_more_around_the_script(hook, command):
 @pytest.mark.parametrize(
     "entry",
     [
+        shell("python3 @ &&"),
+        shell("python3 @ >"),
+        shell("python3 @)"),
+        shell("cd ~/.claude/missing; python3 ../hooks/x.py"),
         shell("echo @"),
         shell("echo python3 @"),
         shell("echo 'python3 @'"),

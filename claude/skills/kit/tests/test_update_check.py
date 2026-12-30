@@ -405,6 +405,8 @@ def test_origin_is_asked_while_the_other_checks_run(tracked, monkeypatch, tmp_pa
     monkeypatch.setenv("PIPELINEKIT_UPDATE_CHECK", "1")
     monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("HOME", str(tracked["kit"]["user"]))
+    # Keep a real GitHub protection lookup out of the timed interval.
+    monkeypatch.chdir(tracked["work"])
     monkeypatch.setattr(check_py, "ask_remote", slow_remote)
     monkeypatch.setattr(check_py, "probe", lambda c: time.sleep(2))
     monkeypatch.setattr(check_py, "check_environment", lambda c: None)

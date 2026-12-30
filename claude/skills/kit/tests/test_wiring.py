@@ -92,7 +92,8 @@ def test_the_kit_values_are_the_template_entry():
 def test_entry_problems(entry, problems):
     found = wiring.entry_problems(entry)
     assert len(found) == len(problems), found
-    for line, want in zip(found, problems, strict=True):
+    for i, want in enumerate(problems):
+        line = found[i]
         assert want in line, line
 
 
@@ -359,8 +360,8 @@ def test_repair_replaces_a_missing_wrapper(
     data["hooks"]["Custom"] = [{"hooks": own}]
     raw = [json.dumps(h, separators=(", ", " : ")) for h in own]
     text = json.dumps(data)
-    for h, line in zip(own, raw, strict=True):
-        text = text.replace(json.dumps(h), line)
+    for i, h in enumerate(own):
+        text = text.replace(json.dumps(h), raw[i])
     path.write_text(text)
 
     rc, out = check(kit, "--quick")
@@ -412,6 +413,9 @@ def test_seeded_repair(kit, tmp_path):
     data = json.loads(path.read_text())
     original = json.loads(path.read_text())["hooks"]
     entries = [g["hooks"] for groups in data["hooks"].values() for g in groups]
+    # Four installed entries no longer cover the whole wrapper table.
+    guards = guard_group(data)
+    guards.extend([guards[0]] * (len(forms) - sum(map(len, entries))))
     rng.shuffle(forms)
     for hooks in entries:
         for i, h in enumerate(hooks):
@@ -421,6 +425,7 @@ def test_seeded_repair(kit, tmp_path):
                 if forms
                 else rng.choice(["timeout 5 {}", "nice {}", "env python3 {}"]),
             )
+    assert not forms, forms
     script = str(kit["home"] / "hooks/bash-guard.py")
     own = [
         {"type": "command", "command": prefix + script}
@@ -434,8 +439,8 @@ def test_seeded_repair(kit, tmp_path):
     data["hooks"]["Custom"] = [{"hooks": own}]
     raw = [json.dumps(h, separators=(", ", " : ")) for h in own]
     text = json.dumps(data)
-    for h, line in zip(own, raw, strict=True):
-        text = text.replace(json.dumps(h), line)
+    for i, h in enumerate(own):
+        text = text.replace(json.dumps(h), raw[i])
     path.write_text(text)
     rc, out = check(kit, "--quick")
     assert rc == 0 and "[fail]" not in out, out
@@ -608,3 +613,30 @@ def test_broken_guard_prefix(kit, tmp_path, prefix):
     edit_json(kit, "settings.json", edit)
     rc, out = check(kit, "--quick", env={"PATH": path_with(tmp_path / "bin", "nice")})
     assert rc == 1 and "no longer wired" in out, out
+
+
+def test_guard_repair_replaces_edited_single_entry(kit):
+    path = kit["home"] / "settings.json"
+    data = json.loads(path.read_text())
+    hooks = guard_group(data)
+    (guard,) = hooks
+    assert guard["args"] == [] and "if" not in guard
+    hooks[0] = wrapped(guard, "env -- python3 -- {}")
+    path.write_text(json.dumps(data))
+    rc, out = check(kit, "--quick")
+    assert rc == 0 and "edited and still runs" in out, out
+    reinstall(kit)
+    groups = json.loads(path.read_text())["hooks"]["PreToolUse"]
+    assert [h for g in groups for h in g["hooks"] if "bash-guard" in h["command"]] == [
+        guard
+    ]
+
+
+def test_changed_command_does_not_repeat_its_arguments(kit):
+    def edit(data):
+        (guard,) = guard_group(data)
+        guard["command"] = "echo PLANTED"
+
+    edit_json(kit, "settings.json", edit)
+    rc, out = check(kit, "--quick")
+    assert rc == 1 and "no longer wired" in out and "PLANTED" not in out, out
