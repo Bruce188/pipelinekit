@@ -44,8 +44,10 @@ def checked_out(cwd, branches):
             if not os.path.isdir(path):
                 raise Stop(
                     f"{name(branch)} is checked out in missing folder {path}. "
-                    "If temporarily unavailable, restore the folder or remount the drive. "
-                    f"If deleted for good, run git worktree remove {shlex.quote(path)}. "
+                    "If temporarily unavailable, restore the folder "
+                    "or remount the drive. "
+                    "If deleted for good, run git worktree remove "
+                    f"{shlex.quote(path)}. "
                     "Then run the update again."
                 )
             trees[branch] = path
