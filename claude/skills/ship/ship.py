@@ -594,6 +594,9 @@ def cmd_merge(args, repo):
             return exc.code
     if verdict(before_ci) == 0 and not args.dry_run:
         ci, seen = wait_for_ci(repo, args.timeout, args.grace, args.allow_no_checks)
+        if rest_only() and seen and seen.get("title") != pr.get("title"):
+            print("STOP: title changed since the release check. Ask the user.")
+            return EXIT_STOP
         pr = seen or pr
         if ci.get("coming"):
             # Only skipped checks on a draft: go on to mark it ready, which

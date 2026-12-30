@@ -7,17 +7,31 @@ from ship_fixtures import last_line
 
 
 @pytest.mark.parametrize(
-    ("change", "reason"),
+    ("when", "change", "reason"),
     [
         (
+            "POST git/commits",
             's["reviews"] = [{"state":"CHANGES_REQUESTED","user":{"login":"you"}}]',
             "requested changes",
         ),
-        ('s["pulls"]["7"]["labels"] = [{"name":"needs-owner"}]', "needs-owner"),
-        ('s["pulls"]["7"]["title"] = "chore: release v2.0.0"', "title changed"),
+        (
+            "POST git/commits",
+            's["pulls"]["7"]["labels"] = [{"name":"needs-owner"}]',
+            "needs-owner",
+        ),
+        (
+            "POST git/commits",
+            's["pulls"]["7"]["title"] = "chore: release v2.0.0"',
+            "title changed",
+        ),
+        (
+            "GET pulls",
+            's["pulls"]["7"]["title"] = "chore: release v2.0.0"',
+            "title changed",
+        ),
     ],
 )
-def test_review_hold_during_lock_stops_merge(cloud, change, reason):
+def test_review_hold_stops_merge(cloud, when, change, reason):
     cloud.ready()
     script = (
         "import json, sys\np = sys.argv[1]\ns = json.load(open(p))\n"
@@ -25,7 +39,9 @@ def test_review_hold_during_lock_stops_merge(cloud, change, reason):
         "json.dump(s, open(p, 'w'))"
     )
     run = [sys.executable, "-c", script, str(cloud.fake / "state.json")]
-    cloud.add(hooks=[{"at": "POST git/commits", "run": run}])
+    cloud.add(
+        seen={}, hooks=[{"at": when, "n": 2 if when == "GET pulls" else 1, "run": run}]
+    )
     done = cloud.merge(code=3)
     assert reason in last_line(done)
     assert cloud.merges() == []
