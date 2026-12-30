@@ -33,7 +33,13 @@ BLOCKED = [
     ("GH_CONFIG_DIR=/tmp/x gh m 5", UNPARSABLE),
     ("XDG_CONFIG_HOME=/tmp/x gh m 5", UNPARSABLE),
     ("curl $OPTS https://api.github.com/repos/o/r/releases", UNPARSABLE),
-    ('curl -X PUT "$URL"', UNPARSABLE),
+    ('U=https://api.github.com/repos/o/r/pulls/5/merge; curl -X PUT "$U"', FETCH),
+    ('curl -X PUT "$BASE/repos/o/r/pulls/5/merge"', FETCH),
+    ('curl -X PUT -H "Authorization: bearer $(gh auth token)" "$URL"', UNPARSABLE),
+    ('wget --method=PUT --header="Authorization: token ghp_abc" "$URL"', UNPARSABLE),
+    ('curl -X PUT "https://github.com/$PATH"', UNPARSABLE),
+    ('curl -X PUT -H "Authorization: bearer $GITHUB_PAT" "$URL"', UNPARSABLE),
+    ('BASE=https://api.github.com; curl -X PUT "$BASE/$ENDPOINT"', UNPARSABLE),
     *[
         (f"{var}='gh pr merge 1' git status", MERGE)
         for var in (
@@ -246,6 +252,17 @@ BLOCKED += [
 ]
 
 ALLOWED = [
+    'curl -X PUT "$URL"',
+    'curl -X POST "$BASE_URL/api/login" -d \'{"u":"x"}\'',
+    "curl -X POST \"$SLACK_WEBHOOK_URL\" -d '{}'",
+    'curl -X GET "$BASE_URL/health"',
+    'wget -T 30 "$URL"',
+    'curl -X POST http://localhost:3000/x -w "$FMT"',
+    "curl -X POST \"$BASE_URL/login\" -d '{}'",
+    'curl -d @m.json "$WEBHOOK_URL"',
+    'BASE=http://localhost:3000; curl -X POST "$BASE/x"',
+    'BASE=http://localhost:3000; curl "$BASE/graphql" -d @q.json',
+    'curl -X GET -H "Authorization: token $GH_TOKEN" "$URL"',
     "git commit -m 'gh pr merge 1'; echo ok > check; bash check",
     "gh pr create --body 'gh pr merge 1'; echo ok > check; bash check",
     "cat >note <<'EOF'\ngh pr merge 1\nEOF\necho ok > check; bash check",
@@ -345,6 +362,64 @@ def verdict(cmd: str, groups: list[str], cwd: Path) -> str:
         return "block " + lines[0][lines[0].rindex("[") + 1 : -1]
     assert p.returncode == 0 and not p.stdout, (p.stdout, p.stderr)
     return "allow"
+
+
+CONTENTS = "repos/o/r/contents/F"
+URL = f"https://api.github.com/{CONTENTS}"
+REFS = "block gh.refs-write"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"gh api -X PUT {CONTENTS} --input body.json",
+        f"gh api -X PUT {CONTENTS} --input - <<< '{{body}}'",
+        f"gh api -X PUT {CONTENTS} --input - <<'EOF'\n{{body}}\nEOF",
+        f"curl -X PUT {URL} -d '{{body}}'",
+        f"curl -X PUT {URL} --data-binary @body.json",
+        f"wget --method=PUT {URL} --body-data='{{body}}'",
+        f"wget --method=PUT {URL} --body-file=body.json",
+    ],
+)
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        ('{"message":"x"}', REFS),
+        ('{"branch":"main"}', REFS),
+        ('{"branch":"master"}', REFS),
+        ('{"branch":"$BRANCH"}', REFS),
+        ('{"branch":null}', REFS),
+        ("invalid", REFS),
+        ('{"message":"x","branch":"feat"}', "allow"),
+    ],
+)
+def test_contents_body(command, body, expected, tmp_path, guard_verdict):
+    (tmp_path / "body.json").write_text(body)
+    assert guard_verdict(command.format(body=body), tmp_path) == expected
+
+
+@pytest.mark.parametrize(
+    "command,expected",
+    [
+        (f"gh api -X PUT {CONTENTS} -f message=x -f content=eA==", REFS),
+        (
+            f"gh api -X PUT {CONTENTS} -f message=x -f content=eA== -f branch=feat",
+            "allow",
+        ),
+        (f'gh api -X PUT {CONTENTS} -f branch="$BRANCH"', REFS),
+        (f"gh api -X PUT {CONTENTS} -F branch=@file", REFS),
+        (f"gh api -X PUT {CONTENTS} -F branch=null", REFS),
+        (f"gh api -X PUT {CONTENTS} -f branch=", REFS),
+        (f"gh api -X PUT {CONTENTS} -f branch=feat -f branch=main", REFS),
+        (f"gh api -X PUT {CONTENTS} --input missing -f branch=feat", REFS),
+        (f"gh api -X GET {CONTENTS}", "allow"),
+        (f"curl -X GET {URL}", "allow"),
+        (f"wget -T 30 {URL}", "allow"),
+        (f"curl -X PUT {URL}", REFS),
+    ],
+)
+def test_contents_branch(command, expected, tmp_path, guard_verdict):
+    assert guard_verdict(command, tmp_path) == expected
 
 
 @pytest.mark.parametrize("cmd,expected", BLOCKED, ids=[c for c, _ in BLOCKED])
