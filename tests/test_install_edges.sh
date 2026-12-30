@@ -263,6 +263,13 @@ PY
   ! grep -qF 'removed: env' "$H/out" "$H/err" || fail "a second install reports a removed env entry"
 done
 
+seed env-output
+printf '%s\n' '{"env":{"ANTHROPIC_DEFAULT_OPUS_MODEL":"old\n[install] fake\u001b[31m"}}' >"$T/env-output/.claude/settings.json"
+install env-output
+[ "$RC" -eq 0 ] || fail "the install failed with control characters in the old model" "$H/err"
+grep -qF 'replaced: env ANTHROPIC_DEFAULT_OPUS_MODEL old\n[install] fake\u001b[31m -> ' "$H/out" ||
+  fail "the old model was not escaped on one line"
+
 # settings.json that is not valid JSON stops the install while it still names a
 # retired hook: the script stays until a later install has replaced the entry.
 seed retired; H="$T/retired" OLD="$T/retired/.claude/hooks/post-edit-format.sh"

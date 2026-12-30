@@ -704,6 +704,7 @@ for c in removed:
 for r, new in replaced:
     print(f"[install]   replaced: {r} -> {new} (the kit's rules name this CLAUDE_HOME)")
 for k, old, new in env_new:
+    old = json.dumps(old)[1:-1] if isinstance(old, str) else json.dumps(old)
     print(f"[install]   replaced: env {k} {old} -> {new} (the kit sets it)")
 for r in kept_old:
     print(f"[install]   kept: {r} (it names ~/.claude, not this CLAUDE_HOME, and no earlier "
