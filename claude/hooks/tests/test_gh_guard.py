@@ -392,3 +392,19 @@ def test_installed_merge_step(tmp_path, folder):
     )
     assert p.returncode == 2
     assert f"python3 ~/{folder}/skills/ship/ship.py merge <pr>" in p.stderr
+
+
+def test_saved_shell_alias_checks_pr_text(tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "config.yml").write_text(
+        "aliases:\n    publish: '!gh pr create --body \"$1\"'\n"
+    )
+    assert (
+        verdict("gh publish 'Built by a bot'", [], tmp_path) == "block gh.attribution"
+    )
+    assert verdict("gh publish 'Release notes'", [], tmp_path) == "allow"
+
+
+def test_defining_a_shell_alias_does_not_read_a_future_body_file(tmp_path):
+    cmd = """gh alias set publish '!gh pr create --body-file "$1"'"""
+    assert verdict(cmd, [], tmp_path) == "allow"

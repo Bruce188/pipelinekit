@@ -700,7 +700,7 @@ def check(  # noqa: N803
             raise Block(REASON, "gh.pr-merge", step=STEP)
         if shell:
             if gh:
-                check_shell_alias(fill(expansion, rest), Block)
+                check_shell_alias(fill(expansion, rest), Block, cwd)
         else:
             check(
                 name,
@@ -712,10 +712,8 @@ def check(  # noqa: N803
                 cwd=cwd,
             )
         return
-    if gh and names in (["pr", "create"], ["pr", "edit"], ["issue", "create"]):
-        import prattribution
-
-        prattribution.check(args[words[1][0] + 1 :], cwd, Block)
+    if gh:
+        check_attribution(args, words, cwd, Block)
     api = check_gh(argv, Block, wrappers, STEP, protect=gh, cwd=cwd)
     if api:
         path, write, queries = api
@@ -769,10 +767,25 @@ def check(  # noqa: N803
                 check_gh(["gh", *split(given[1])], Block)
 
 
-def check_shell_alias(text: str, Block: type) -> None:  # noqa: N803
+def check_shell_alias(  # noqa: N803
+    text: str, Block: type, cwd: str | None = None
+) -> None:
     for part in re.split(r"[;&|\n]", text.lstrip("!")):
         words = split(part)
         for i, w in enumerate(words):
             if os.path.basename(w) == "gh":
+                if cwd is not None:  # invocation, not an alias definition
+                    args = words[i + 1 :]
+                    check_attribution(args, command_words(args), cwd, Block)
                 check_gh(words[i:], Block)
                 break
+
+
+def check_attribution(  # noqa: N803
+    args: list[str], words: list[tuple[int, str]], cwd: str, Block: type
+) -> None:
+    names = [word.lower() for _, word in words]
+    if names in (["pr", "create"], ["pr", "edit"], ["issue", "create"]):
+        import prattribution
+
+        prattribution.check(args[words[1][0] + 1 :], cwd, Block)
