@@ -227,7 +227,31 @@ def python_print(name: str, code: str) -> bool:
     )
 
 
-def check_fed(argvs: list[list[str]], fed: list[int], Block: type) -> None:  # noqa: N803
+def reads_merge(argv: list[str], targets: set[str], descriptors: set[str]) -> bool:
+    """Does a reader take code from a file or descriptor written on this line?"""
+    paths = [r[1:] for r in argv.reads if not r.startswith("<&")]
+    if os.path.basename(argv[0]) == "cat":
+        paths.extend(argv[1:])
+    if any(os.path.normpath(p) in targets for p in paths):
+        return True
+    if descriptors:
+        if any(r.startswith("<&") and r[2:] in descriptors for r in argv.reads):
+            return True
+        return any(
+            m and m[1] in descriptors
+            for p in [*paths, *argv[1:]]
+            if (m := re.fullmatch(r"/(?:dev|proc/self)/fd/(\d+)", p))
+        )
+    return False
+
+
+def check_fed(  # noqa: N803
+    argvs: list[list[str]],
+    fed: list[int],
+    Block: type,
+    targets: set[str],
+    descriptors: set[str],
+) -> None:
     """Inspect only the input attached to each interpreter by the parser."""
     for words in argvs:
         if not words:
@@ -263,9 +287,21 @@ def check_fed(argvs: list[list[str]], fed: list[int], Block: type) -> None:  # n
     for i in fed:
         reader = argvs[i]
         inputs = [getattr(reader, "fed", ""), *getattr(reader, "inputs", ())]
-        # A here-document or here-string on stdin replaces the pipe.
-        sources = [] if reader.inputs and not reader.other_fd else argvs[:i]
-        for source in sources:
+        # Follow the pipe backwards only as far as the last stdin redirect.
+        # A numbered here-string leaves the pipe connected.
+        if reads_merge(reader, targets, descriptors):
+            raise Block(REASON, "gh.pr-merge", step=STEP)
+        for j in range(i - 1, -1, -1):
+            downstream = argvs[j + 1]
+            if len(downstream.inputs) > len(downstream.numbered):
+                break
+            source = argvs[j]
+            if (
+                source
+                and os.path.basename(source[0]) == "cat"
+                and reads_merge(source, targets, descriptors)
+            ):
+                raise Block(REASON, "gh.pr-merge", step=STEP)
             inputs.extend(getattr(source, "inputs", ()))
             if says_merge(" ".join(source)):
                 raise Block(REASON, "gh.pr-merge", step=STEP)
@@ -350,7 +386,9 @@ def check_config_write(seg: list[str], argv: list[str], cwd: str, Block: type) -
             )
 
 
-def check_text(segments: list[list[str]], Block: type) -> None:  # noqa: N803
+def check_text(  # noqa: N803
+    segments: list[list[str]], Block: type
+) -> tuple[set[str], set[str]]:
     """Refuse a merge in text a command runs: git's command settings, a shell
     alias, awk or sed code that runs commands, gh after a wrapper the guard
     does not know, an editor setting, a file this command writes and then
@@ -361,8 +399,8 @@ def check_text(segments: list[list[str]], Block: type) -> None:  # noqa: N803
     descriptors = set()
     for seg in segments:
         argv = Command(seg).argv
-        if "exec" in seg and any(says_merge(t) for t in argv.inputs):
-            descriptors.add("<&")
+        if seg[:1] == ["exec"]:
+            descriptors.update(fd for fd, text in seg.numbered if says_merge(text))
         paths = list(getattr(seg, "outputs", ()))
         if argv and os.path.basename(argv[0]) == "tee":
             paths.extend(argv[1:])
@@ -398,16 +436,6 @@ def check_text(segments: list[list[str]], Block: type) -> None:  # noqa: N803
             bool(RUNS_FILE.match(name))
             and any(os.path.normpath(w) in targets for w in words[1:])
         )
-        if targets or descriptors:
-            from shellrun import fed_code
-
-            if fed_code(words) or name == "cat":
-                runs |= any(
-                    os.path.normpath(r[1:]) in targets or r[:2] in descriptors
-                    for r in seg.reads
-                )
-                if name == "cat":
-                    runs |= any(os.path.normpath(w) in targets for w in words[1:])
         if any(says_merge(c) for c in code) or runs:
             raise Block(REASON, "gh.pr-merge", step=STEP)
         if name not in TEXT_COMMANDS:
@@ -415,6 +443,8 @@ def check_text(segments: list[list[str]], Block: type) -> None:  # noqa: N803
                 if os.path.basename(words[i]) in ("gh", "gh.exe"):
                     check("gh", words[i:], Block, ["unknown"])
                     break
+
+    return targets, descriptors
 
 
 METHOD = re.compile(r"^(?:-[a-zA-Z]*X|--(?:request|method)(?:=|$))(.*)")

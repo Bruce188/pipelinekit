@@ -519,6 +519,8 @@ def test_an_alias_set_earlier_that_merges_is_refused(
 # A shell or interpreter that reads its code from stdin or <(...): the
 # guard cannot split that code, so it reads the command's text.
 FED = [
+    "echo 'gh pr merge 7' > f; cat < ./f | sh",
+    "exec 3<<< 'gh pr merge 7'; bash /dev/fd/3",
     "echo 'gh pr merge 7' > f && . ./f",
     "echo 'gh pr merge 7' >> run.sh; ./run.sh",
     "printf 'gh pr %s 7' merge > f; chmod +x f; ./f",
@@ -563,6 +565,11 @@ FED_MADE_BESIDE = [
     ("GIT_EDITOR='base64 -d x | sh' git commit", UNPARSABLE),
 ]
 FED_FINE = [
+    "echo 'gh pr merge 7' > notes; cat notes",
+    "echo 'gh pr merge 7' > notes; cat notes | grep merge",
+    "echo 'gh pr merge 7' > notes; cat notes | sh <<< 'echo ok'",
+    "exec 3<<< 'gh pr merge 7'; exec 4<<< 'echo ok'; sh <&4",
+    "echo 'gh pr merge 7' | cat <<< 'echo ok' | sh",
     "echo 'gh pr merge 7' > notes; ./build.sh",
     "echo 'gh pr merge 7' > notes; sh < build.sh",
     "bash <<'EOF'\ngh pr view 7\nEOF",

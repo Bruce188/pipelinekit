@@ -117,7 +117,8 @@ class Seg(list):
     sets: tuple[str, ...] = ()
     inputs: tuple[str, ...] = ()
     reads: tuple[str, ...] = ()
-    other_fd = False
+    here_fd = ""
+    numbered: tuple[tuple[str, str], ...] = ()
     outputs: tuple[str, ...] = ()
 
 
@@ -254,7 +255,7 @@ def drop_descriptor(out: list[str], here: bool) -> None:
     m = DESCRIPTOR.fullmatch("".join(out[k:]))
     if m:
         keep = m[1] or (here and m[0].strip("0"))
-        out[k:] = [f" {FD_VAR}{m[1] or ''} " if keep else " "]
+        out[k:] = [f" {FD_VAR}{m[1] or m[0].lstrip('0')} " if keep else " "]
 
 
 def arithmetic(cmd: str, i: int) -> int:
@@ -549,21 +550,26 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
                     seg.fed = fill(docs.pop(0), repl) if docs else ""
                     if out or pipe or not CAT.match(cmd):
                         seg.inputs += (seg.fed,)
+                    if seg.here_fd:
+                        seg.numbered += ((seg.here_fd, seg.fed),)
+                    seg.here_fd = ""
             elif t[:1] == FD_VAR:
-                seg.other_fd = True
-                if t[1:]:
+                seg.here_fd = t[1:]
+                if not seg.here_fd.isdigit():
                     seg.sets += (t[1:],)
             elif redirect:
                 if redirect == "<<<":
                     seg.fed = fill(word_of(t), repl)
                     seg.inputs += (seg.fed,)
+                    if seg.here_fd:
+                        seg.numbered += ((seg.here_fd, seg.fed),)
                 elif redirect in (">", ">>", ">|", "&>", "&>>", ">&"):
                     seg.outputs += (t.translate(UNMASK),)
                 elif redirect == "<" and t.startswith(DYN + MASK["<"]):
                     seg.fed = shown_by(t.translate(UNMASK)[2:-1])
                 elif redirect in ("<", "<&"):
                     seg.reads += (redirect + t.translate(UNMASK),)
-                redirect = ""
+                seg.here_fd = redirect = ""
             else:
                 for w in braces(t, budget):
                     if w:  # an unquoted word a brace list leaves empty is dropped
@@ -761,7 +767,8 @@ class Command:
             else:
                 break
         self.argv = Seg(as_git(words[i:]) or ["sh"] * self.shell)
-        self.argv.other_fd = getattr(seg, "other_fd", False)
+        self.argv.numbered = getattr(seg, "numbered", ())
+        self.argv.reads = getattr(seg, "reads", ())
         self.argv.inputs = getattr(seg, "inputs", ())
         self.argv.fed = getattr(seg, "fed", "")
 

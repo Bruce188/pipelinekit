@@ -886,10 +886,13 @@ def walk(
     text_check = groups & MERGES and (
         "<(" in raw or MERGE_TEXT.search(re.sub(r"['\"\\]", "", raw))
     )
+    targets, descriptors = set(), set()
     if text_check:
         from mergeguard import check_config_write, check_text
 
-        check_text([seg for pipe in pipes for seg in pipe], Block)
+        targets, descriptors = check_text(
+            [seg for pipe in pipes for seg in pipe], Block
+        )
     for pipe in pipes:
         if "fetch" in groups:
             check_fetch(pipe, raw if fetched and pipe is pipes[0] else "")
@@ -911,7 +914,7 @@ def walk(
                 from mergeguard import check_fed
 
                 try:
-                    check_fed(argvs, fed, Block)
+                    check_fed(argvs, fed, Block, targets, descriptors)
                 except Block as exc:
                     if exc.rule != "parse.unparsable":
                         raise
