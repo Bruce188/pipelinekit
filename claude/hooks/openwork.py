@@ -80,6 +80,10 @@ class OutOfTime(Exception):
     """The deadline passed or MAX_TOTAL bytes were read."""
 
 
+class SlowAnswer(OutOfTime):
+    """The next answer could take longer than the remaining budget."""
+
+
 class Budget:
     end = float("inf")
     left = MAX_TOTAL
@@ -557,7 +561,7 @@ def waiting_items(folder, st):
         elif a := A_LINE.fullmatch(line) or (forms and EMPTY_ANSWER.fullmatch(line)):
             value = " ".join(COMMENT.sub("", a[1]).split())
             if time.monotonic() + answer_time(value) > Budget.end:
-                raise OutOfTime("no time to read an answer")
+                raise SlowAnswer("no time to read an answer")
             # The last A: line counts.
             open_questions[-1][2] = question_answer(value, forms)[1]
     found = len(owners)
@@ -691,8 +695,13 @@ def summary(start, deadline=None):
     try:
         loops(root, tally, named)
         tally["failed"] = failed_ships(root)
-    except OutOfTime:
-        Budget.late = True  # report what was counted rather than nothing
+    except OutOfTime as exc:
+        Budget.late = True
+        if isinstance(exc, SlowAnswer) and not any(tally.values()):
+            return (
+                "pipelinekit: the count stopped early, so more may wait.",
+                "Tell the user the open work count stopped before it could finish.",
+            )
     waiting, held, answers, failed = (
         tally[k] for k in ("waiting", "held", "answers", "failed")
     )
