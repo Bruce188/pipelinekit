@@ -265,6 +265,9 @@ def snapshot(roots: list[str]) -> dict:
     def link(path: str, root: str) -> None:
         text, real = os.readlink(path), os.path.realpath(path)
         inside = under(real, real_wt)  # Codex can write nowhere else
+        if any(under(real, t) for t in scratch):
+            seen[path] = ("link", text, real, "unreadable")
+            return
         try:
             st = os.stat(path)
         except OSError as e:

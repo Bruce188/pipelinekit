@@ -1,0 +1,40 @@
+"""Regression cases for post-run scans and recovery."""
+
+import os
+
+import pytest
+from os_limits import need_non_utf8_names
+from test_astra import astra, box, build, git  # noqa: F401
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="requires ordinary permissions")
+def test_scratch_errors_together(box):  # noqa: F811
+    wt = box["wt"]
+    need_non_utf8_names(wt)
+    script = r"""
+write(".astra/tmp/CLAUDE.md", "x", 0)
+write(os.fsdecode(b".astra/tmp/bad-\xff"), "x")
+os.mkdir(wt + "/.astra/tmp/closed", 0)
+"""
+    try:
+        code, out = build(box, FAKE_SCRIPT=script)
+        assert code == 0 and ".astra/tmp" not in out, out
+        assert git(wt, "show", "HEAD:hello.txt") == "hello"
+        assert not list((wt / ".astra").glob("held-*.patch"))
+    finally:
+        (wt / ".astra/tmp/closed").chmod(0o700)
+
+
+def test_hook_snapshot_does_not_read_scratch_through_link(tmp_path, monkeypatch):
+    import astra_git
+
+    hooks = tmp_path / ".githooks"
+    hooks.mkdir()
+    target = tmp_path / ".astra/tmp/item"
+    target.parent.mkdir(parents=True)
+    target.write_text("test data")
+    hook = hooks / "pre-commit"
+    hook.symlink_to(target)
+    monkeypatch.setattr(astra_git, "file_hash", lambda name: pytest.fail(name))
+    state = astra.snapshot([str(tmp_path / ".git")])
+    assert astra_git.unsure(state[str(hook)])
