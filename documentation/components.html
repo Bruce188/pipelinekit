@@ -663,14 +663,14 @@ footer {
              {"label": "permissions.ask", "tip": "Prompt before editing Claude config or destructive git"},
              {"label": "attribution off", "tip": "No co-author trailer or PR footer"}]},
   {"name": "Claude Code hooks", "color": "#f59e0b", "count": "4 scripts",
-   "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch and SQL rules"},
+   "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch, SQL, gh and pull request merge rules"},
              {"label": "block-bare-repo-markers.py", "tip": "PreToolUse Edit/Write"},
              {"label": "post-edit-format.py", "tip": "PostToolUse Edit/Write: prettier"},
              {"label": "session-check.py", "tip": "Startup self-check and open-work count, resume side session note"}]},
   {"name": "Git hooks", "color": "#3b82f6", "count": "global core.hooksPath",
    "chips": [{"label": "commit-msg", "tip": "Conventional commits, no attribution or emoji"},
-             {"label": "pre-commit", "tip": "never-stage paths, gitleaks on staged changes, file size limit"},
-             {"label": "pre-merge-commit", "tip": "Never-stage list, secret scan and file size limit on merges made without conflicts"},
+             {"label": "pre-commit", "tip": "never-stage paths, gitleaks on staged changes and local merge history, file size limit"},
+             {"label": "pre-merge-commit", "tip": "Never-stage list, secret scan of changes and local history, and file size limit on clean merges"},
              {"label": "pre-push", "tip": "No pushes to main or master, none that close an open PR as merged"}]},
   {"name": "Skills", "color": "#10b981", "count": "10 skills",
    "chips": [{"label": "dotnet-conventions"}, {"label": "deploy"}, {"label": "exchange-api-keys"},
@@ -902,6 +902,7 @@ footer {
 </tbody>
 </table>
 <p>During an update, a self-check that could not finish can report an exit code (<code>exit N</code>) or say it was killed by a signal.</p>
+<p>Every refusal and question of the hooks carries a rule id, such as <code>git.force-push</code> or <code>git.config-indirect</code>; <a href="hooks.html#rule-ids-and-the-event-log">the rule id list</a> names them all.</p>
 <h2 id="claude-md-template">CLAUDE.md template</h2>
 <p><code>claude/CLAUDE.md.template</code> is 102 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>
 <ul>

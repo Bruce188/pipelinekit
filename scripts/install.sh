@@ -318,9 +318,19 @@ done
 
 # ---------- files ----------
 mkdir -p "$CLAUDE_HOME"/{hooks,git-hooks,skills,agents,config}
-# Hooks: copy runtime files only (tests stay in the repo).
+# Hooks: copy runtime files only (tests stay in the repo). bash-guard.py goes
+# last: a session that runs it meanwhile finds the helpers it imports. A copy that
+# fails stops the installer before that (with \; find would hide it).
 find "$REPO_ROOT/claude/hooks" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.py' \) \
-  -exec cp -p {} "$CLAUDE_HOME/hooks/" \;
+  ! -name bash-guard.py \
+  -exec sh -c 'd=$1; shift; for f; do cp -p "$f" "$d" || exit 1; done' sh "$CLAUDE_HOME/hooks/" {} +
+# Every Bash command needs a working guard, even during an update.
+guard_tmp="$(mktemp "$CLAUDE_HOME/hooks/.bash-guard.XXXXXX")"
+trap 'rm -f "$guard_tmp"' EXIT
+cp -p "$REPO_ROOT/claude/hooks/bash-guard.py" "$guard_tmp"
+chmod +x "$guard_tmp"
+mv -f "$guard_tmp" "$CLAUDE_HOME/hooks/bash-guard.py"
+trap - EXIT
 chmod +x "$CLAUDE_HOME"/hooks/*.py
 cp -p "$REPO_ROOT"/claude/git-hooks/* "$CLAUDE_HOME/git-hooks/"
 chmod +x "$CLAUDE_HOME"/git-hooks/*
@@ -383,10 +393,6 @@ retire() { # retire <installed file> <repo path> <rm args...>
 for s in "${RETIRED_SKILLS[@]}"; do
   [[ -e "$CLAUDE_HOME/skills/$s" ]] || continue
   retire "$CLAUDE_HOME/skills/$s/SKILL.md" "claude/skills/$s/SKILL.md" -rf "${CLAUDE_HOME:?}/skills/$s"
-done
-for h in "${RETIRED_HOOKS[@]}"; do
-  [[ -e "$CLAUDE_HOME/hooks/$h" ]] || continue
-  retire "$CLAUDE_HOME/hooks/$h" "claude/hooks/$h" -f "$CLAUDE_HOME/hooks/$h"
 done
 rm -rf "${CLAUDE_HOME:?}/hooks/__pycache__"
 for a in "${RETIRED_AGENTS[@]}"; do
@@ -732,6 +738,18 @@ for event, groups in tmpl["hooks"].items():
         for h in g["hooks"]:
             expected.setdefault((event, script(h)), []).append(h)
 
+# Before the single Bash guard, each command had its own entry. Recognize
+# those defaults on upgrade, including shell commands without a condition.
+guards = expected["PreToolUse", "bash-guard.py"]
+for kind, commands in (
+    ("git", "git"), ("docker", "docker podman"), ("fetch", "curl wget"),
+    ("sql", "psql mysql mariadb sqlite3"), ("gh", "gh"),
+    ("wait", "sleep while until for"),
+):
+    for command in commands.split():
+        guards.append({"args": [kind, command], "if": f"Bash({command} *)"})
+guards.append({"args": ["merge"]})
+
 sessions = 0
 edited = []
 hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
@@ -831,6 +849,12 @@ for r in kept_old:
     print(f"[install]   kept: {r} (it names ~/.claude, not this CLAUDE_HOME, and no earlier "
           "install here wrote it: remove it if it is not yours)")
 PY
+
+# Only now: until settings.json is rewritten it can still name a retired hook.
+for h in "${RETIRED_HOOKS[@]}"; do
+  [[ -e "$CLAUDE_HOME/hooks/$h" ]] || continue
+  retire "$CLAUDE_HOME/hooks/$h" "claude/hooks/$h" -f "$CLAUDE_HOME/hooks/$h"
+done
 
 # ---------- serena MCP ----------
 if [[ "${CLAUDE_INSTALL_SKIP_SERENA:-0}" == "1" ]]; then
@@ -941,7 +965,7 @@ elif [[ -n "$CUR" ]]; then
 else
   ans="${PIPELINEKIT_GIT_HOOKS:-}"
   if [[ -z "$ans" && -t 0 ]]; then
-    read -r -p "[install] Set global git core.hooksPath to $GH (commit-msg, pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size, pre-push main guard)? [y/N] " ans
+    read -r -p "[install] Set global git core.hooksPath to $GH (commit-msg checks the message, pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size, pre-push guards main)? [y/N] " ans
   fi
   if [[ "$ans" =~ ^(1|y|Y|yes)$ ]]; then
     git config --global core.hooksPath "$GH" && log "git: core.hooksPath -> $GH"

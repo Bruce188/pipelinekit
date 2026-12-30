@@ -12,15 +12,15 @@ import pytest
 HOOKS = Path(__file__).resolve().parents[1]
 GUARD = HOOKS / "bash-guard.py"
 REPO = HOOKS.parents[1]
-TEMPLATE = HOOKS.parent / "config" / "settings.template.json"
-# The keyword of each `if` entry of the wait group, in the template's order.
+# The keywords of the wait group: `bash-guard.py wait <keyword>` warns only about
+# a loop with that one.
 ENTRIES = ("sleep", "while", "until", "for")
 DEFINITION = (
     "a `while`/`until` loop that sleeps, spins idle on a command or breaks out "
     "of `while true`/`until false`, or a `for` loop that sleeps and breaks"
 )
 
-# (command, the entry that owns its waiting loop)
+# (command, the keyword of its waiting loop)
 WARN = [
     ("while true; do sleep 5; done", "while"),
     ("while true; do x; sleep 5; done", "while"),
@@ -142,7 +142,7 @@ def test_a_line_break_does_not_change_the_owner():
     assert POLLS(one) == POLLS(one.replace("then ", "then\n")) == "while"
 
 
-# End to end: a few lines through the hook itself, one run per entry.
+# End to end: a few lines through the hook itself, one run per keyword.
 @pytest.mark.parametrize(
     "cmd, owner",
     [WARN[0], WARN[2], WARN[7], ("bash -c 'while true; do sleep 1; done'", "sleep")],
@@ -152,7 +152,7 @@ def test_a_waiting_loop_gets_one_note_and_still_runs(cmd, owner, tmp_path):
         if entry != owner:
             p = guard(cmd, tmp_path, ("wait", entry))
             assert (p.returncode, p.stdout, p.stderr) == (0, "", ""), entry
-    assert not (tmp_path / "s").exists()  # the silent entries log nothing
+    assert not (tmp_path / "s").exists()  # the silent runs log nothing
     p = guard(cmd, tmp_path, ("wait", owner))
     assert p.returncode == 0 and p.stderr == "", p.stderr
     out = json.loads(p.stdout)
@@ -199,17 +199,6 @@ def test_within_one_run_a_refusal_or_a_question_wins_over_the_warning(tmp_path):
     p = guard(loop + 'psql -c "DROP TABLE t"', tmp_path, ())
     hook = json.loads(p.stdout)["hookSpecificOutput"]
     assert hook["permissionDecision"] == "ask" and "additionalContext" not in hook
-
-
-def test_the_installer_wires_the_wait_group():
-    hooks = json.loads(TEMPLATE.read_text())["hooks"]["PreToolUse"]
-    wait = [
-        (h["args"][1], h["if"])
-        for group in hooks
-        for h in group["hooks"]
-        if h.get("args", [])[:1] == ["wait"]
-    ]
-    assert wait == [(w, f"Bash({w} *)") for w in ENTRIES]
 
 
 def test_the_docs_and_the_hook_define_a_waiting_loop_alike():
