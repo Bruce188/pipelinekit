@@ -16,7 +16,7 @@ MODEL = (
     rf"(?:claude(?:[ -]{VERSION})?(?:[ -](?:code|opus|sonnet|haiku|fable))?|"
     rf"opus|sonnet|haiku|fable|gpt(?:[ -]?{VERSION}[a-z]?)?(?:[ -](?:astra|codex))?|"
     r"astra|chatgpt|(?:openai )?codex|(?:github )?copilot|gemini|cursor)"
-    rf"(?:[ -]{VERSION})?(?: (?:through|via) (?:codex|claude code))?(?: \([^(\)]*\))?"
+    rf"(?:[ -]{VERSION})?(?: (?:through|via) (?:codex|claude code))?(?: \([^)]*\)+)?"
 )
 BYLINE = re.compile(
     r"(?i)(?:(?:author(?:s)?|model|by|signed-off-by|"
