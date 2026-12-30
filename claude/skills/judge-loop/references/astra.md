@@ -1,6 +1,6 @@
 ## Builder model
 
-Run plans, builds and fixes on GPT-6.3 Astra through Codex (high effort by default). The judges stay on Claude. The planner and builder names in the prompts, including fixes after a sweep or failed checks, describe the roles. Use the Claude agents below only for fallback. The Codex exit rules here take precedence over Claude agent resumption. Before each pass run `python3 ~/.claude/skills/judge-loop/astra.py status`. For a non-default base, pass the loop's `--base <branch>` to both `status` and `run`.
+Run plans, builds and fixes on GPT-6.3 Astra through Codex (high effort by default). The judges stay on Claude. The planner and builder names in the prompts, including fixes after a sweep or failed checks, describe the roles. Use Claude planners and builders only for fallback. The Codex exit rules here take precedence over Claude agent resumption. Before each pass run `python3 ~/.claude/skills/judge-loop/astra.py status`. For a non-default base, pass the loop's `--base <branch>` to both `status` and `run`.
 
 At the Codex usage limit the default is `Codex at limit: opus`: the work goes on with Opus and the runner says so. To wait for the Codex reset instead (exit 6) and resume on Astra, put `Codex at limit: wait` on its own line in the project's `CLAUDE.md` or `.claude/CLAUDE.md` on the base branch. Report an unknown value; the runner uses `opus`. Missing or signed-out Codex still selects Opus with either setting.
 
@@ -12,12 +12,3 @@ At the Codex usage limit the default is `Codex at limit: opus`: the work goes on
 - Exit 4 (no change, no plan, timed out, Codex failed, a path needs a git filter, a run still going in that worktree, HEAD or the index changed while Codex ran): run it once more or report it; never switch a stuck task to Opus. No later run commits what a stopped one left: an `astra: left uncommitted for review` line names those files, which stay read-only to Codex; review them, then commit or discard them before the next run. Exit 5 (from `run` or `status`): a changed path is on the never-stage list, an added line says `gitleaks:allow`, Codex changed a git hook, it changed its own config in `~/.codex` (put back), or a path to hold back for review could not be taken off the disk `[astra.hold-back]` (remove it, then run `status` again); nothing was committed; tell the user, and start no agent in that worktree before they answer.
 
 The kit's Model roles page (`documentation/model-roles.html`) has the details: the sandbox, what is held back or left for review, and why a project stays on Opus.
-
-## Agents and the fallback
-
-`start` checks that the five agent files and the role files are installed, else exits 2 (`Next: run /kit.`).
-
-- `--agents kit` (the default): start `kit-planner`, `kit-builder`, `kit-judge`, `kit-strong-judge` (for a T3 read on Fable; a fix-only re-check of the strongest judge starts `kit-judge`) and `kit-sweeper` by name. An agent file in the project wins over the user's of the same name, so `start` and every `brief` stop (exit 3) when a file under the project's `.claude/agents/` has a kit agent's name, or cannot be checked (a link, over 64 kB, or a file or folder that cannot be read).
-- `--agents fallback`: for a session whose agent list does not show the `kit-*` agents. The strongest judge (T3): the general agent with model `fable`, or model `opus` for a fix-only re-check when no round since its last read shows a T3 case. The other judges, the builder and the planner: with model `opus`; the sweep: on the builder's model. Each prompt starts with the line that names the installed agent file; `brief` writes it into the judges' and the sweep's prompts itself. A project agent named `general-purpose` (by file name or `name:` in its front matter) would take the fallback's place, so `start` and `brief` stop (exit 3) and ask the user to rename it. A project agent file or folder that cannot be read is passed over with a note naming its path.
-
-Agents load at session start: after an install, start a new session.

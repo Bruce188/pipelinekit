@@ -176,6 +176,13 @@ The table is read twice: by the expected change when the work starts, and by the
 - A change within the exempt size that touches a sensitive path is never exempt, documentation files included: `skip` exits 3; ask the user once (its row in "Asking the user").
 - The panel per round, for a full-panel loop (a stack too): round 1 runs the six roles; every round after it runs three combined judges at high effort, each for two roles: `correctness+tests`, `security+operations`, `user-experience+scope`. `brief` prints `Panel of round <N>: full (...)` or `combined (...)`, with `, final round` after the kind in a final round, and `save` takes the combined judge's name (`loop.py save correctness+tests`). `start --full-final` or a `Final round: full` line adds a final round of the six roles; `start` names each round's panel on its `Panel by round:` line. That round, and when a loop stalls: `references/stopping.md`.
 
+## Agents and the fallback
+
+`start` requires all five agent files and the role files (exit 2, run `/kit`). Restart the session after installing.
+
+- `--agents kit` starts the named Claude agents. Use the planner and builder only on Opus fallback. A project agent overrides a user agent, so `start` and `brief` stop (exit 3) on a kit name in `.claude/agents/` or an unchecked entry (link, over 64 kB or unreadable).
+- `--agents fallback` uses general-purpose agents when kit agents are absent from the session list. T3 uses model `fable`, or model `opus` for a fix-only re-check with no T3 case since its last read. Other Claude agents use Opus. Begin each prompt with the installed agent file instruction. `brief` supplies it for judges and sweeps. A project agent named `general-purpose` by filename or front matter stops `start` and `brief` (exit 3). Ask the user to rename it. Unreadable entries are skipped with a note.
+
 ## What a judge reads
 
 - Each build `brief` writes `<loop>/hunks.patch` anew: the diff against the judged base with five lines of context, without the lines that only moved (removed in one hunk and added unchanged in another, indentation aside, in blocks of 20+ letters or digits), and without generated files: pages rendered from `docs-source/`, files the base's `.gitattributes` marks `linguist-generated` (never a sensitive path or a lockfile). A changed line inside a moved block stays. Its first line names the full diff, `<loop>/judge/r<N>.diff`. Past 240 kB outside the final round, test hunks go only to the judges of tests: `hunks-tests.patch` for `tests`, `hunks-with-tests.patch` (code first) for `general` and a combined judge of `tests`; the other judges read `hunks.patch` without them. Every file, delta and `stack/pr<N>.patch` is cut at 240 kB.
