@@ -1074,9 +1074,13 @@ def refused_lines(st):
         f"Refused answers: {len(listed)}, each a judge run in the cost so far "
         "(references/refused-answers.md)"
     ]
-    for entry in listed:
-        used = f"{entry['tokens']} tokens" if "tokens" in entry else "tokens estimated"
-        held = "".join(f", holds [{x['role']} {x['id']}]" for x in entry["items"])
+    for entry in refused_data(st):
+        used = (
+            f"{entry['tokens']} tokens"
+            if entry["tokens"] is not None
+            else "tokens estimated"
+        )
+        held = "".join(f", holds {item_tag(key)}" for key in entry["items"])
         lines.append(
             f"  r{entry['round']} {entry['judge']}, answer {entry['answer']}: "
             f"{clean(entry['reason'])}; {used}{held}"
