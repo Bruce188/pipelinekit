@@ -6,7 +6,8 @@ with a gh call of its own. That call runs as a subprocess of ship.py, so this
 hook never sees it. A merge typed into the Bash tool skips the gates, so it is
 refused:
 
-- `gh pr merge` in any form, `--auto` and `--admin` included;
+- `gh pr merge` in any form, `--auto` and `--admin` included; only
+  `gh pr merge --help` and `gh pr merge -h`, with nothing else, pass;
 - any `gh api` call to `pulls/<n>/merge`, a write to `merges` (one branch
   merged straight into another), and a GraphQL call that names `mergePullRequest`,
   `enablePullRequestAutoMerge`, `enqueuePullRequest` or `mergeBranch`;
@@ -88,8 +89,6 @@ PR_COMMANDS = {
     *("list", "lock", "ready", "reopen", "review", "revert", "status"),
     *("unlock", "update-branch", "view"),
 }
-# bash-guard.py's quick look: a merge needs one of these words, or text the
-# shell fills in at run time.
 INTERP = re.compile(r"^(python3?(\.\d+)?|perl|ruby|node)$")
 CODE_FLAG = re.compile(r"^(-[A-Za-z]*[ceE]|-p|--eval|--print)$")
 # A shell or interpreter in command position (after a wrapper or two) that
@@ -119,8 +118,17 @@ ENV_CODE = re.compile(
 )
 GH_CONFIG = re.compile(
     r"(?i)(>|\btee\b|\b(cp|mv|install|ln|sed|perl|dd|truncate|rsync)\b)"
-    r"[^;&|\n]*gh/config\.yml"
+    r"[^;&|\n]*gh/+(\./+)*config\.yml"
 )
+# The commands above that also read it. Only a call written out in full, with
+# plain words, counts as a read: see reads_config().
+REDIRECT = re.compile(r"\d?>>?\s*([\w./~+-]+)(?=\s|$)")
+HOME_DIR = re.compile(r"\$HOME(?=/)|\$\{HOME\}(?=/)")
+NOT_PLAIN = re.compile(r"[$`\\(){}*?\[\]<>#!]")
+SED_PLACE = r"(\d+|\$|/[^/\\]*/)"
+SED_READ = re.compile(rf"({SED_PLACE}(,{SED_PLACE})?)?[pdq=]|s/[^/\\]*/[^/\\]*/[gp\d]*")
+PERL_READ = re.compile(r"print( (if|unless) /[^/\\{@$]*/)?|s/[^/\\{@$]*/[^/\\{@$]*/g?")
+OWN_CONFIG = "~/.config/gh/config.yml"
 RUN_TARGET = re.compile(
     r">>?\s*(['\"]?)([^\s'\";&|<>()]+)\1|\btee\s+(?:-a\s+)?(['\"]?)([^\s'\";&|<>()]+)\3"
 )
@@ -129,9 +137,16 @@ RUNS_FILE = re.compile(
 )
 # A curl or wget call to GitHub's API, and a body it reads from a file.
 GITHUB = re.compile(
-    r"(?i)api\.github\.com|/api/v3/|/graphql\b|gh auth token"
+    r"(?i)api\.github\.com|/api/v3/|gh auth token"
     r"|\$\{?(GH|GITHUB)_(ENTERPRISE_)?TOKEN"
 )
+# A URL written out in full, the hosts of GitHub's cloud, and the start of a
+# GitHub token or of the name of a variable that holds one.
+PLAIN_URL = re.compile(
+    r"(?ai)(?:--url=)?(?:https?://)?([a-z0-9.-]+)(?::\d+)?/[\w./~%?#=&:,+-]*"
+)
+GITHUB_HOST = re.compile(r"(?i)(^|\.)(github\.com|ghe\.com)\.?$")
+GITHUB_TOKEN = re.compile(r"(?i)(?<![a-z])(gh[a-z]?|github)_\w")
 FILE_BODY = re.compile(
     r"(?:^|\s)(?:-d|--data(?:-binary|-raw|-urlencode|-ascii)?|--json|-F|--form)"
     r"(?:=|\s*)@|--(?:post|body)-file|--upload-file|(?:^|\s)-[TK](?:\s|$)|--config"
@@ -165,6 +180,93 @@ def merges(text: str) -> bool:
 def says_merge(text: str) -> bool:
     plain = re.sub(r"['\"\\]", "", text)
     return bool(GH_PR_MERGE.search(plain) or merges(plain))
+
+
+def github_call(args: list[str]) -> bool:
+    """Does a curl or wget command line go to GitHub's API? Every server can
+    have a /graphql: one counts on GitHub's hosts, as /api/graphql, beside a
+    GitHub token, and when its URL is not written out in full."""
+    text = " ".join(args)
+    if GITHUB.search(text):
+        return True
+    for a in args:
+        plain = a
+        while (once := unquote(plain)) != plain:
+            plain = once
+        if not re.search(r"(?i)/graphql\b", plain):
+            continue
+        url = PLAIN_URL.fullmatch(a)
+        if (
+            not url
+            or GITHUB_HOST.search(url.group(1))
+            or re.search(r"(?i)(^|/)api/graphql$", ghguard.path_of(a))
+            or GITHUB_TOKEN.search(text)
+        ):
+            return True
+    return False
+
+
+def reads_config(part: str) -> bool:
+    """Is `part`, one command of a line, a sed, perl, cp, mv, install or rsync
+    that only reads gh's config.yml? In doubt it is not. The first two must
+    run a simple script without -i; the others must copy gh's own file, and
+    nothing else, to a place outside a gh folder."""
+    if any(">" in q for q in re.findall(r"'[^']*'|\"[^\"]*\"", part)):
+        return False
+    places = [m.group(1) for m in REDIRECT.finditer(part)]
+    if any(os.path.basename(p).lower() == "config.yml" for p in places):
+        return False
+    part = HOME_DIR.sub("~", REDIRECT.sub(" ", part))
+    if NOT_PLAIN.search(re.sub(r"'[^']*'", "", part)):
+        return False
+    try:
+        name, *words = shlex.split(part)
+    except ValueError:  # an open quote, or no word at all
+        return False
+    if name in ("sed", "perl"):
+        if name == "sed":
+            flag, script, ends = r"-[nErsuz]+", SED_READ, r"-[nErsuz]*e"
+        else:
+            flag, script, ends = r"-[nlp]+", PERL_READ, r"-[nlp]*e"
+        code, files, i = [], [], 0
+        while i < len(words):
+            if re.fullmatch(ends, words[i]):
+                i += 1
+                code += words[i : i + 1]
+            elif not re.fullmatch(flag, words[i]):
+                files.append(words[i])
+            i += 1
+        if name == "sed" and not code:
+            code, files = files[:1], files[1:]
+        if not code or not all(script.fullmatch(c.strip()) for c in code):
+            return False
+    elif name in ("cp", "mv", "install", "rsync"):
+        flags = r"-[abdinpruvxzhHPLR]+|--(archive|verbose|force|no-clobber)|-f"
+        flags = flags.replace("|-f", "") if name == "rsync" else flags
+        files = [w for w in words if not re.fullmatch(flags, w)]
+        if name == "install" and files[:1] == ["-m"]:
+            files = files[2:]
+        own = {OWN_CONFIG, os.path.expanduser(OWN_CONFIG)}
+        if len(files) != 2 or files[0] not in own:
+            return False
+        places.append(files[1])
+    else:
+        return False
+    return not any(f.startswith("-") for f in files) and not any(
+        "gh" in p.lower().split("/") or re.fullmatch(r"[./]*", p) for p in places
+    )
+
+
+def writes_config(raw: str) -> bool:
+    """Does the line `raw` write to gh's config.yml? Quotes, a doubled slash
+    and upper case change nothing."""
+    parts = re.split(r"[;&|\n]", re.sub(r"2>&1(?=\s|$)", "", raw))
+    # An alias or a function can make sed something else.
+    renamed = re.search(r"\balias\b|\bfunction\b|\(\s*\)", raw)
+    return any(
+        GH_CONFIG.search(re.sub(r"['\"\\]", "", p)) and (renamed or not reads_config(p))
+        for p in parts
+    )
 
 
 def literal(argv: list[str]) -> bool:
@@ -283,11 +385,11 @@ def check_text(raw: str, argvs: list[list[str]], Block: type) -> None:  # noqa: 
         if name not in TEXT_COMMANDS:
             for i in range(1, len(words)):
                 if os.path.basename(words[i]) in ("gh", "gh.exe"):
-                    check("gh", words[i:], Block, [])
+                    check("gh", words[i:], Block, ["unknown"])
                     break
     if any(says_merge(m.group(2)) for m in ENV_CODE.finditer(raw)):
         raise Block(REASON, "gh.pr-merge", step=STEP)
-    if GH_CONFIG.search(raw):
+    if writes_config(raw):
         raise Block(
             "a write to gh's config.yml can add an alias the guard has not seen",
             "parse.unparsable",
@@ -470,7 +572,7 @@ def check(  # noqa: N803
         text = " ".join(args)
         if merges(text):
             raise Block(REASON, "fetch.pr-merge", step=STEP)
-        if GITHUB.search(text) and (
+        if github_call(args) and (
             FILE_BODY.search(text) or any(re.search(r"[$`]", a) for a in unheaded(args))
         ):
             raise Block(
@@ -486,6 +588,11 @@ def check(  # noqa: N803
     # An api endpoint may hold {owner}; only the command words must be known.
     known = names[:1] if first == "api" else names
     if names[:2] == ["pr", "merge"]:
+        # Its help merges nothing. Under a wrapper, -h may be replaced.
+        if args in (["pr", "merge", "--help"], ["pr", "merge", "-h"]) and not (
+            wrappers or any(runtime(a) >= 0 for a in argv)
+        ):
+            return
         raise Block(REASON, "gh.pr-merge", step=STEP)
     xargs = "xargs" in wrappers
     if any(RUNTIME.search(w) for w in known) or (
