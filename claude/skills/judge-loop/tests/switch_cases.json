@@ -1,5 +1,7 @@
 {
   "cases": [
+    {"name": "wait for Codex", "text": "Codex at limit: WAIT\n", "switches": {"Codex at limit": "wait"}},
+    {"name": "unknown Codex policy", "text": "Codex at limit: typo\n", "switches": {"Codex at limit": "opus"}},
     {"name": "plain line", "text": "Judge loop: off\n", "switches": {"Judge loop": "off"}},
     {"name": "dash item", "text": "- Judge rounds: 3\n", "switches": {"Judge rounds": 3}},
     {"name": "star item", "text": "* Judge rounds: 3\n", "switches": {"Judge rounds": 3}},

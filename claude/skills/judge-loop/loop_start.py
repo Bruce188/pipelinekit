@@ -27,7 +27,7 @@ SWITCH = re.compile(
     re.I | re.A,
 )
 KEYS = {
-    AT_LIMIT.lower(): AT_LIMIT,
+    "codex at limit": "Codex at limit",
     "judge loop": "Judge loop",
     "judge rounds": "Judge rounds",
     "judge budget": "Judge budget",

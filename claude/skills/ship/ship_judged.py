@@ -90,12 +90,16 @@ def show_branch(name):
 
 # ---------------------------------------------------------------- switch lines
 
+AT_LIMIT = "Codex at limit"
+AT_LIMIT_DEFAULT = "opus"  # project-only: `wait` holds the work for the reset
 SWITCH = re.compile(
     r"(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges"
-    r"|high risk|second family|stacks|owner decides|final round):[ \t]*(.*?)[ \t]*",
+    r"|high risk|second family|stacks|owner decides|final round"
+    r"|codex at limit):[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
+    "codex at limit": "Codex at limit",
     "judge loop": "Judge loop",
     "judge rounds": "Judge rounds",
     "judge budget": "Judge budget",
@@ -149,6 +153,10 @@ def budget_tokens(text):
 
 def switch_value(key, value):
     """The value of a switch line and the names it dropped; None: not valid."""
+    if key == AT_LIMIT:
+        if value.lower() in ("wait", "opus"):
+            return value.lower(), []
+        return AT_LIMIT_DEFAULT, [value]
     if key in ("Judge loop", "Stacks"):
         return ("off" if value.lower() == "off" else None), []
     if key == "Judge budget":
