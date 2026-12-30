@@ -12,8 +12,7 @@
   issue) files.
 - `bash-guard.py` warns, without blocking, on waiting loops (sleep and
   polling loops) and names the foreground alternative: rule
-  `wait.poll-loop`, four new `if` entries (`sleep`, `while`, `until`, `for`)
-  in `settings.json`, logged as a `warn` that `/kit` counts under Activity.
+  `wait.poll-loop`, logged as a `warn` that `/kit` counts under Activity.
 - A run of the kit's whole test suite takes a lock, so a second full run
   waits for the first (`PIPELINEKIT_TEST_LOCK`, `PIPELINEKIT_TEST_LOCK_WAIT`).
 - The builder agent runs long commands in the foreground with a timeout of at
@@ -62,6 +61,8 @@
 
 ### Changed
 
+- `bash-guard.py` has one entry in `settings.json`, without an `if`, for every
+  Bash command; the installer puts it in place of the old entries.
 - The round budget of a judge loop is four by default for a plan, a build or
   a stack, on a high-risk path too (it was three, or five with
   `start --high-risk`). `start` still takes `--high-risk` but says that it no
@@ -183,7 +184,8 @@
   (`[git.config-environment]`), `git commit-tree` and `fast-import`
   (`[git.hookless-commit]`) and a NUL in a command. A command name, or an
   argument of `commit`, `push`, `merge` and the like, known only at run time is
-  refused: write the branch name out. Shell reading is in
+  refused: write the branch name out. A command name the line itself shows
+  passes ([Hooks](docs-source/hooks.md)). Shell reading is in
   `shellwords.py`, the wait check in `waitloop.py`.
 - Event log: a log or state folder with a wider mode is made private, a `~`
   in `PIPELINEKIT_STATE_DIR` or `XDG_STATE_HOME` is expanded, and a log that

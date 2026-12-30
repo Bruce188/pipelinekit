@@ -653,7 +653,7 @@ footer {
 </tr>
 <tr>
 <td>Live probe</td>
-<td>Each hook gets input it must block and input it must allow: <code>git commit --no-verify</code>, a <code>docker</code> mount of <code>/etc</code>, <code>curl</code> piped into <code>sh</code>, <code>DROP TABLE</code> through <code>psql</code>, a <code>gh api</code> write to a branch ref, a <code>HEAD</code> file next to <code>refs/</code>, a non-conventional commit message, a commit that adds <code>.env</code>, which is on the never-stage list, and one that adds a file over the file size limit (each to <code>pre-commit</code> and to <code>pre-merge-commit</code>), a push to <code>main</code>. The session-start check must report an install with nothing in it and say nothing about this one; it gets 6 seconds, and a check that hangs is reported as timed out. Each refusal must also arrive in an event log, which the probe keeps in a temporary directory</td>
+<td>Each hook gets input it must block and input it must allow: <code>git commit --no-verify</code>, a force push inside <code>bash -c</code> (which it must ask about), a <code>docker</code> mount of <code>/etc</code>, <code>curl</code> piped into <code>sh</code>, <code>DROP TABLE</code> through <code>psql</code>, a <code>gh api</code> write to a branch ref, a sleep loop (which it must warn about), a <code>HEAD</code> file next to <code>refs/</code>, a non-conventional commit message, a commit that adds <code>.env</code>, which is on the never-stage list, and one that adds a file over the file size limit (each to <code>pre-commit</code> and to <code>pre-merge-commit</code>), a push to <code>main</code>. The session-start check must report an install with nothing in it and say nothing about this one; it gets 6 seconds, and a check that hangs is reported as timed out. Each refusal must also arrive in an event log, which the probe keeps in a temporary directory</td>
 </tr>
 <tr>
 <td>Environment</td>
@@ -691,7 +691,7 @@ python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </s
 python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </span>--json<span class="w">     </span><span class="c1"># for scripts</span>
 python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </span>--days<span class="w"> </span><span class="m">30</span><span class="w">  </span><span class="c1"># activity of the last 30 days (1 to 365)</span>
 python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </span>--session<span class="w"> </span>ID<span class="w">  </span><span class="c1"># activity of one session</span>
-python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </span>--no-remote<span class="w">   </span><span class="c1"># do not ask the remote for updates</span>
+python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </span>--no-remote<span class="w">   </span><span class="c1"># do not ask the remote for updates, and do not ask GitHub about the default branch</span>
 python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </span>--refresh<span class="w">     </span><span class="c1"># ask the remote now, also when it answered earlier</span>
 </code></pre></div>
 

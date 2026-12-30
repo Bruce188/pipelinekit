@@ -20,7 +20,7 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
              {"label": "permissions.ask", "tip": "Prompt before editing Claude config or destructive git"},
              {"label": "attribution off", "tip": "No co-author trailer or PR footer"}]},
   {"name": "Claude Code hooks", "color": "#f59e0b", "count": "4 scripts",
-   "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch and SQL rules"},
+   "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch, SQL, gh and pull request merge rules"},
              {"label": "block-bare-repo-markers.py", "tip": "PreToolUse Edit/Write"},
              {"label": "post-edit-format.py", "tip": "PostToolUse Edit/Write: prettier"},
              {"label": "session-check.py", "tip": "Startup self-check and open-work count, resume side session note"}]},

@@ -932,8 +932,10 @@ cannot see what git would run or which config git would read:</p>
 </tbody>
 </table>
 <p>The first one holds for every command name, and for every argument of <code>commit</code>,
-<code>push</code>, <code>merge</code> and the like, that is known only at run time. The message
-after <code>-m</code> may still come from a variable.
+<code>push</code>, <code>merge</code> and the like, that is known only at run time. A command name
+passes when the line itself shows what it is, such as <code>$HOME/bin/tool</code> or a
+variable set once on the line. The message after <code>-m</code> may still come from a
+variable.
 <a href="hooks.html#what-bash-guard-py-checks">Hooks and rule ids</a> has more examples.</p>
 <h2 id="never-stage-list-in-pre-commit">Never-stage list in pre-commit</h2>
 <p>The global <code>pre-commit</code> hook now refuses a commit that adds or changes a path

@@ -274,8 +274,10 @@ cannot see what git would run or which config git would read:
 | `git config alias.up '!git fetch && git status'` | `git.config-indirect` | `git fetch && git status` |
 
 The first one holds for every command name, and for every argument of `commit`,
-`push`, `merge` and the like, that is known only at run time. The message
-after `-m` may still come from a variable.
+`push`, `merge` and the like, that is known only at run time. A command name
+passes when the line itself shows what it is, such as `$HOME/bin/tool` or a
+variable set once on the line. The message after `-m` may still come from a
+variable.
 [Hooks and rule ids](hooks.html#what-bash-guard-py-checks) has more examples.
 
 ## Never-stage list in pre-commit
