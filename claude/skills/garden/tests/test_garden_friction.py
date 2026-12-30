@@ -422,6 +422,9 @@ def test_an_empty_timings_object_means_not_measured(sb):
         "{",
         "[]",
         "x" * 10,
+        pytest.param('{"t": {"seconds": 1e999}}', id="infinite"),
+        pytest.param('{"t": {"seconds": NaN}}', id="nan"),
+        pytest.param(json.dumps({"t": {"seconds": 10**400}}), id="overflow"),
         pytest.param('{"a": {"a": 1}}', id="no-usable-timings"),
         pytest.param(DEEP_JSON, id="deeply-nested"),
     ],
@@ -456,3 +459,11 @@ def test_record_and_time_work_where_git_is_missing(tmp_path, git):
     assert sb.garden("record").returncode == 0
     assert "- t: " in section(sb.scan(), "## Friction")
     assert (sb.root / "docs" / "garden" / "last.json").is_file()
+
+
+def test_timings_pipe_is_unreadable_without_waiting_for_a_writer(sb):
+    path = sb.root / "docs/garden/timings.json"
+    path.parent.mkdir(parents=True)
+    os.mkfifo(path)
+    p = sb.garden("scan", timeout=3)
+    assert "timings.json could not be read" in p.stdout

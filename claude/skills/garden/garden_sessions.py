@@ -39,8 +39,9 @@ TOOLS = {
 }
 # Bound the lookahead for --watch even on very long, repetitive command lines.
 WAIT = re.compile(
-    r"(?:^|[;&|\n]|\bdo\b)[ \t]*(?:sleep|wait|watch|gh\s+run\s+watch|"
-    r"gh\s+pr\s+checks\b[^\n;&|]{0,512}--watch)\b"
+    r"(?:^|[;&|\n(])[ \t]*(?:do[ \t]+)?"
+    r"(?:(?:/usr)?/bin/)?(?:sleep|wait|watch|gh\s+run\s+watch|"
+    r"gh\s+pr\s+checks\b[^\n;&|]{0,512}--watch)(?=$|[\s;&|)<>])"
 )
 
 
@@ -51,6 +52,19 @@ def waiting(name, args):
     return (
         name == "Bash" and isinstance(command, str) and WAIT.search(command) is not None
     )
+
+
+def has_result(content):
+    if isinstance(content, str):
+        return bool(content.strip())
+    if isinstance(content, list):
+        return any(
+            has_result(part.get("text"))
+            if isinstance(part, dict) and part.get("type") == "text"
+            else bool(part)
+            for part in content
+        )
+    return bool(content)
 
 
 def error_text(content):
@@ -180,7 +194,7 @@ class History:
 
     def event(self, row, pending):
         """Process a message and say whether it belongs to this project and window."""
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or not isinstance(row.get("type"), str):
             raise ValueError
         if row.get("type") not in ("assistant", "user"):
             return False
@@ -199,24 +213,38 @@ class History:
             if cwd not in self.roots and not cwd.startswith(self.prefixes):
                 return False
         content = message.get("content")
-        if not isinstance(content, list):
+        if isinstance(content, str):
             return True
+        if not isinstance(content, list):
+            raise ValueError
+        # Several malformed blocks can belong to the same JSONL line.
+        broken = self.broken + 1
         for block in content:
             self.check_time()
-            if not isinstance(block, dict):
+            if not isinstance(block, dict) or not isinstance(block.get("type"), str):
+                self.broken = broken
                 continue
             if block.get("type") == "tool_use" and row["type"] == "assistant":
                 key, name = block.get("id"), block.get("name")
-                if isinstance(key, str) and key and isinstance(name, str):
-                    pending[key] = (
-                        name,
-                        at,
-                        waiting(name, block.get("input")),
-                        self.oversized + self.broken,
-                    )
+                if (
+                    not isinstance(key, str)
+                    or not key
+                    or not isinstance(name, str)
+                    or not name
+                ):
+                    self.broken = broken
+                    continue
+                pending[key] = (
+                    name,
+                    at,
+                    waiting(name, block.get("input")),
+                    self.oversized + self.broken,
+                )
             elif block.get("type") == "tool_result" and row["type"] == "user":
                 key = block.get("tool_use_id")
-                if isinstance(key, str) and key in pending:
+                if not isinstance(key, str) or not key:
+                    self.broken = broken
+                elif key in pending:
                     self.result(pending.pop(key), at, block, row.get("toolUseResult"))
         return True
 
@@ -249,7 +277,7 @@ class History:
             if (
                 label == "agent"
                 and status != "async_launched"
-                and not detail.get("content", content)
+                and not has_result(detail.get("content", content))
             ):
                 self.stats["missing_results"] += 1
             return

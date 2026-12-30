@@ -15,6 +15,7 @@ import signal
 import stat
 import statistics
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 
@@ -201,7 +202,7 @@ def load_timings(project):
     except OSError:
         return None
     try:
-        if stat.S_ISLNK(st.st_mode) or st.st_size > MAX_TIMINGS:
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_TIMINGS:
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
@@ -215,7 +216,11 @@ def load_timings(project):
         ):
             continue
         secs, code = t.get("seconds"), t.get("exit")
-        if not isinstance(secs, (int, float)) or isinstance(secs, bool) or secs < 0:
+        if (
+            not isinstance(secs, (int, float))
+            or isinstance(secs, bool)
+            or not 0 <= secs <= sys.float_info.max
+        ):
             continue
         if code is not None and (not isinstance(code, int) or isinstance(code, bool)):
             continue
