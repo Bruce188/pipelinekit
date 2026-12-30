@@ -19,3 +19,13 @@ def test_no_parts_without_both_sizes(tmp_path):
 def test_date_without_time_cannot_establish_a_half_hour_gap(home, tmp_path):
     rows = [boundary(at="2026-01-05"), call(40_000)] * 2
     assert run(home, transcript(tmp_path, *rows)) is None
+
+
+def test_sdk_entrypoint_before_tail(home, tmp_path):
+    path = transcript(
+        tmp_path,
+        boundary(),
+        call(150_000, entrypoint="sdk-cli"),
+        {"type": "progress", "data": "x" * 4_300_000},
+    )
+    assert run(home, path) is None

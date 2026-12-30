@@ -262,6 +262,21 @@ def backwards(fh, size, tail, end):
             raise OSError("transcript shortened")
 
 
+def earlier_entrypoint(path, size, tail, end):
+    """Recover the launch mode when the suffix has no complete source row."""
+    with open(path, "rb") as fh:
+        for rows in backwards(fh, size, tail, end):
+            for raw in reversed(rows):
+                if b'"entrypoint"' not in raw or len(raw) >= transcript.LINE_CAP:
+                    continue
+                transcript.in_time(end)
+                entry = parse(raw)
+                source = entry and entry.get("entrypoint")
+                if isinstance(source, str) and source:
+                    return source
+    return ""
+
+
 class Session:
     """Index possible task events during history(), then resolve only live jobs."""
 
@@ -719,6 +734,10 @@ def main():
                     remember(state, **seen)
             return
         full = no_room(restarts, warned)
+        if prefix and not entrypoint and (full or suggest):
+            if earlier_entrypoint(path, length, tail, end).startswith("sdk"):
+                return
+            transcript.in_time(end)
     except (transcript.DamagedBoundary, TimeoutError):
         return
     if full:
