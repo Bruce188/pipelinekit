@@ -259,12 +259,13 @@ def test_the_helper_runs_without_a_prompt_from_any_home(name, home):
 def test_the_update_itself_still_asks(home):
     skill_dir = f"{home}/skills/kit"
     assert "`update.py apply --to`" in skill_text("kit")
+    assert "protect.py apply OWNER/NAME" in skill_text("kit")
     for call in (
         f'python3 "{skill_dir}/update.py" apply --to {"0" * 40}',
         f'python3 "{skill_dir}/update.py" plan --to abc',
         f'python3 "{skill_dir}/update.py" planx',
         f'python3 "{skill_dir}/update.py"',
-        f'python3 "{skill_dir}/protect.py" apply',
+        f'python3 "{skill_dir}/protect.py" apply o/r',
         f'python3 "{skill_dir}/protect.py" plan; gh api -X DELETE x',
         f'python3 "{skill_dir}/protect.py"',
     ):
