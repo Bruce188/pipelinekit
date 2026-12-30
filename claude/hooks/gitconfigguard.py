@@ -404,7 +404,7 @@ def check_push_args(
             check_push_risk(
                 "push.default", config.get("push.default", ""), protected, Block
             )
-    refspecs = positional or (saved + ([branch] if branch else []))
+    refspecs = positional or saved or ([branch] if branch else [])
     for spec in refspecs:
         dst = spec.split(":", 1)[1] if ":" in spec else spec
         if ":" not in spec and not delete:

@@ -1103,14 +1103,25 @@ def names_set(argv: list[str]) -> list[str]:
 
 def skips_hooks(args: list[str], sub: str) -> bool:
     """Whether the options hold --no-verify, or a prefix of it git takes."""
-    if sub == "commit" and args[:1] in (["-m"], ["--message"]):
-        args = args[2:]
-    for a in args:
+    words = iter(args)
+    for a in words:
         if a == "--":
             return False
         key = a.partition("=")[0]
         if len(key) > 5 and "--no-verify".startswith(key):
             return True
+        if sub == "commit" and a.startswith("-"):
+            if a.startswith("--"):
+                if "=" not in a and pick(key, COMMIT_LONG) in COMMIT_VALUE:
+                    next(words, None)
+            else:
+                for i, ch in enumerate(a[1:], 2):
+                    if ch in "Su":
+                        break
+                    if ch in COMMIT_WITH_ARG:
+                        if i == len(a):
+                            next(words, None)
+                        break
     return False
 
 

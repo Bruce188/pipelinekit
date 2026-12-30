@@ -82,3 +82,21 @@ def test_github_rules_document_the_clients_and_limits():
         assert "curl" in row and "wget" in row
     for rule in ("gh.pr-merge", "fetch.pr-merge"):
         assert "parse.unparsable" in docs.split(f"| `{rule}` |")[1].splitlines()[0]
+
+
+@pytest.mark.parametrize("flags", ["--amend -m", "-m title --message", "-qm"])
+def test_message_after_other_options(flags, tmp_path, guard_verdict):
+    command = f"git commit {flags} --no-verify"
+    assert guard_verdict(command, tmp_path) == "allow"
+    assert guard_verdict(command + " --no-verify", tmp_path) == "block git.no-verify"
+
+
+def test_saved_refspec_replaces_default_branch(tmp_path, guard_verdict):
+    git = ["git", "-C", tmp_path]
+    subprocess.run([*git, "init", "-b", "main"], check=True)
+    subprocess.run([*git, "config", "remote.origin.push", "HEAD:topic"], check=True)
+    assert guard_verdict("git push", tmp_path) == "allow"
+    subprocess.run(
+        [*git, "config", "--add", "remote.origin.push", "HEAD:main"], check=True
+    )
+    assert guard_verdict("git push", tmp_path) == "block git.push-all"
