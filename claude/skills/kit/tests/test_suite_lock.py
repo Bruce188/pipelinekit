@@ -236,7 +236,9 @@ def test_the_suite_is_the_folders_ci_runs():
         for ln in ci.splitlines()
         if "-m pytest -q" in ln
     ]
-    assert runs == [SUITE]
+    assert runs.count(SUITE) == 1
+    # Any other run is a part of the suite, such as the hooks on Python 3.9.
+    assert all(set(run) < set(SUITE) for run in runs if run != SUITE)
 
 
 @pytest.mark.skipif(not os.path.isdir("/tmp"), reason="no /tmp")
