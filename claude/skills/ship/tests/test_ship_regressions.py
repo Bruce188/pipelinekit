@@ -1,6 +1,7 @@
 """Acceptance and merge checks for partial work."""
 
-from ship_fixtures import ref
+import pytest
+from ship_fixtures import ref, ship
 from test_ship_accept import acceptance_gate, record_pass
 
 
@@ -16,3 +17,22 @@ def test_follow_up_on_closed_issue_beside_partial_issue(sb):
     result = acceptance_gate(sb)
     assert result["state"] == "pass", result
     assert "1 left for later" in result["detail"]
+
+
+def test_interrupted_watch_restores_draft(sb, monkeypatch):
+    sb.passed()
+    monkeypatch.chdir(sb.work)
+    for key in ("PATH", "FAKE_GH", "HOME", "SHIP_POLL_SECONDS"):
+        monkeypatch.setenv(key, sb.env[key])
+
+    def interrupt(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ship, "watch", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        ship.main(["merge", "--stay"])
+    assert sb.calls("pr ready") == [
+        ["pr", "ready", "7"],
+        ["pr", "ready", "7", "--undo"],
+    ]
+    assert not sb.calls("pr merge")

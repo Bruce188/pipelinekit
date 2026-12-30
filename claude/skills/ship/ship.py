@@ -515,10 +515,10 @@ def finish(args, repo, pr):
             why = said(err or out, rc).rstrip(".")
             print(f"Not merged: gh pr ready failed: {why}.")
             return EXIT_TOOL
-    # Marking the draft ready starts a run only where a workflow runs on pull
-    # requests: only there must a check have run by the end of the watch.
-    expected = repo.runs_on_prs(base) and not args.allow_no_checks
     try:
+        # Marking the draft ready starts a run only where a workflow runs on pull
+        # requests: only there must a check have run by the end of the watch.
+        expected = repo.runs_on_prs(base) and not args.allow_no_checks
         latest, problem = watch(repo, number, args.timeout, settle, draft, expected)
         if problem:
             if draft:
@@ -533,7 +533,7 @@ def finish(args, repo, pr):
             return refuse_merge(args, repo, latest, gates)
         # Last remote read before the head-pinned merge.
         pr = repo.pr()
-    except ToolError:
+    except BaseException:  # Restore the draft even on Ctrl-C, then propagate.
         if draft:
             restore_draft(repo, number, None)
         raise
