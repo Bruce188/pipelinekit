@@ -152,7 +152,7 @@ class TooMuchOutput(Exception):
     """The checker printed more than MAX_OUTPUT bytes."""
 
 
-class Stopped(Exception):
+class Stopped(BaseException):
     """The hook got a signal that ends it, for example at Claude Code's limit."""
 
     def __init__(self, name):
@@ -306,8 +306,8 @@ class Out:
 def open_work(out, data, deadline):
     """Add openwork.summary() for the folder the session starts in, by deadline.
 
-    A failure adds nothing and goes to the event log as an error. A count cut
-    short gets a warning only when there is a partial result to report.
+    A failure adds nothing and goes to the event log as an error. A folder or
+    record limit alone is quiet when there is no work to report.
     """
     if os.environ.get("PIPELINEKIT_OPEN_WORK") == "0":
         return
@@ -318,11 +318,9 @@ def open_work(out, data, deadline):
         cwd = data.get("cwd")
         start = cwd if isinstance(cwd, str) and cwd else os.getcwd()
         work = openwork.summary(start, deadline)
-        if work and openwork.Budget.late:
+        if openwork.Budget.interrupted or (work and openwork.Budget.late):
             reason = "open work: cut short, more may wait"
             record("session-check.late", reason, data, kind="warn")
-    except Stopped:
-        raise
     except Exception as exc:
         name = type(exc).__name__
         if name == "OutOfTime":  # the install check used up the time
@@ -352,8 +350,6 @@ def project_root(start):
         import openwork
 
         return openwork.checkout_root(start) or os.path.abspath(start)
-    except Stopped:
-        raise
     except Exception:
         return os.path.abspath(start)
 
@@ -525,13 +521,13 @@ def main():
     if os.environ.get("PIPELINEKIT_SESSION_CHECK") == "0":
         return
     utf8_io()
-    for sig in STOP_SIGNALS:
-        signal.signal(sig, on_stop_signal)
-    deadline = work_deadline()
     data = {}
     out = Out()
     stalled = False
     try:
+        for sig in STOP_SIGNALS:
+            signal.signal(sig, on_stop_signal)
+        deadline = work_deadline()
         data = hook_input()
         source = data.get("source")
         if source == "resume":
@@ -572,12 +568,8 @@ def main():
 
 def garden(out, data):
     """The reminder never gets in the way, and never says why it is quiet."""
-    try:
+    with contextlib.suppress(Exception):
         garden_reminder(out, data)
-    except Stopped:
-        raise
-    except Exception:
-        pass
 
 
 def kit_check(out, data):

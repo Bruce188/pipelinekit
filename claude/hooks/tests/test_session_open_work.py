@@ -681,6 +681,8 @@ PARITY_QUESTIONS = (
     "Q: answered?\nA: yes\n",
     "- Q1: still open?\n- A1: pending <!-- asked in the next batch -->\n",
     "Q: filed?\nIssue: #12\n",
+    "Q: filed?\nIssue: #12abc\n",
+    "Q: filed?\nIssue: #1234567890\n",
     "Q: deferred?\nLater: next release\nA: pending\n",
     "Q: one?\nA: TBD\nQ: two?\nA: todo list first\nQ: three?\n",
     "Q: changed?\nA: yes\nA: not yet asked\n",
@@ -915,3 +917,22 @@ def test_switched_off_on_its_own(home, repo):
     message, context = said(run(home, repo, PIPELINEKIT_OPEN_WORK="0"))
     assert message.startswith("pipelinekit: the quick check found 1 problem")
     assert "judge loop" not in message + context
+
+
+def test_deadline_between_single_judge_rounds(monkeypatch):
+    module = openwork()
+    monkeypatch.setattr(module.Budget, "end", time.monotonic() - 1)
+    rounds = [{"n": 0, "scores": {}}]
+    rounds += [{"n": 1, "scores": {"tests": 8}}] * module.CHECK_EVERY
+    with pytest.raises(module.OutOfTime):
+        module.last_seen({"rounds": rounds})
+
+
+def test_empty_interrupted_count_is_logged(home, repo):
+    path = home / "hooks" / "openwork.py"
+    path.write_text(
+        path.read_text().replace("MAX_TOTAL = 32 * 1024 * 1024", "MAX_TOTAL = 1")
+    )
+    loop(repo, "1-live", "build", "blocked")
+    assert run(home, repo) == ""
+    assert [event["rule"] for event in logged(home)] == ["session-check.late"]
