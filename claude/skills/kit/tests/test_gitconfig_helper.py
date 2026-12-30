@@ -13,6 +13,6 @@ def test_gitconfig_helper(kit):
     assert rc == 1, out
     assert (
         "[fail] hook helper missing: gitconfigguard.py "
-        "(bash-guard.py refuses git config, git commands with global options "
-        "and commands that may be git aliases)"
+        "(bash-guard.py cannot start, so the commands it checks are refused, "
+        "and commits and merges are not checked against the never-stage list)"
     ) in out
