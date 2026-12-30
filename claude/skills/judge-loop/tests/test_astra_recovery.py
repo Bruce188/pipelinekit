@@ -62,3 +62,23 @@ def test_hook_removed_between_snapshot_and_disarm(tmp_path, monkeypatch):
     monkeypatch.setattr(astra_git, "snapshot", disappearing)
     changed, acted, _ = astra_git.disarm({}, roots, None)
     assert str(hook) in changed and not acted
+
+
+def test_removed_hook_links_keep_a_complete_record(box):  # noqa: F811
+    wt = box["wt"]
+    git(wt, "config", "core.hooksPath", "custom")
+    script = """
+write("tool", "payload", 0o755)
+os.mkdir("custom")
+os.link("tool", "custom/pre-commit")
+for i in range(4):
+    os.symlink("target" * 36, f"custom/link{i}")
+"""
+    code, out = build(box, FAKE_SCRIPT=script)
+    assert code == 5 and not list((wt / "custom").iterdir()), out
+    assert os.access(wt / "tool", os.X_OK)
+    (record,) = (wt / ".astra").glob("hook-links-*.txt")
+    assert record.name in out and "and 2 more" in out
+    entries = record.read_text().splitlines()
+    assert len(entries) == 5
+    assert "custom/pre-commit (hard link removed)" in entries

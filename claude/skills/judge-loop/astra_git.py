@@ -444,6 +444,8 @@ def disarm(
         if path not in before and os.lstat(path).st_nlink > 1:
             # A hard link: the mode is also that of a file of yours.
             os.unlink(path)
+            if links is not None:
+                links[path] = None
         else:
             mode = stat.S_IMODE(state[3] if state[0] == "link" else state[0])
             os.chmod(path, mode & ~0o111)
