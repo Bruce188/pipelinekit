@@ -158,7 +158,7 @@ ROWS = {
             "resume --note <summary>`",
             "(with `--rounds N` when no round is left)",
         ),
-        ("accept --note <summary>`",),
+        ("accept --note <summary> --user-ok`",),
         ("resume --note <summary> --rounds N`",),
         ("abandon --note <summary>`",),
     ],
@@ -1332,7 +1332,7 @@ def test_owner_kinds_add_to_the_items_that_always_wait(rel):
     assert "Owner decides: design" in text
 
 
-@pytest.mark.parametrize("start", ["a plan ends in `ask`", "a build is `stalled`"])
+@pytest.mark.parametrize("start", ["a build is `stalled`"])
 def test_taking_the_work_names_the_required_yes(start):
     (row,) = [r for r in asking_rows() if r.startswith(f"| {start}")]
     assert (

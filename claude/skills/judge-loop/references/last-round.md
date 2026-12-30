@@ -40,7 +40,7 @@ The closing line gives the reason. Explain it with the average per round and the
 4. **More rounds** (only when no round is left): `loop.py resume --note <summary> --rounds N`. Upside: every judge reads it again. Downside: N rounds of judge runs. Recommended when the fix is large or the average still rose, and with `N` = 1 when T3 has not read.
 5. **End it:** `loop.py abandon --note <summary>`. Upside: nothing half-judged stays. Downside: nothing counts as judged. If a serious item remains open, even an exempt change needs the user's yes (`skip --user-ok`) after abandonment. Accepted and settled items do not count.
 
-`accept` and `settle` refuse a serious item without `--user-ok`, and so does `accept` in any `blocked` or `spent` loop, and while T3 was called and has not read: it stands for the user's own yes. An accepted item stays accepted while it is what the user took: raised again as blocking, or as another kind of serious item, it is open again.
+`accept` and `settle` refuse a serious item without `--user-ok`, and so does `accept` in any `ask`, `blocked` or `spent` loop, and while T3 was called and has not read: it stands for the user's own yes. An accepted item stays accepted while it is what the user took: raised again as blocking, or as another kind of serious item, it is open again.
 
 ## Loops an older kit started
 
