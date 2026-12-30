@@ -210,7 +210,7 @@ Before round 1 `brief` prints the sweep's brief instead of the judges' (`Start: 
 - **The estimate.** `start` prints `Token budget:` and `Estimate:` from hunk size (16 kB assumed for a plan), panel and rounds. It cuts rounds to fit (`Round cap: N rounds, cut from M so the estimate fits the token budget`). If even one round costs too much, `start` exits 3. Ask the user (its row in "Asking the user").
 - **The cost so far.** Each `save <role> --tokens <n>` adds that judge's tokens; a judge saved without them counts at its estimate. `status` prints the `Cost so far:` line (`--json`: under `cost`).
 - **The stop.** When the next round would take the cost past the budget, `round` or the next `brief` stops the loop as `spent` (exit 3) with the scores, the open items and the cost so far; ask the user (its row). `resume --tokens N --note <summary>` adds N weighted tokens, at least enough for the next round; `accept` and `abandon` end the loop. A final round is no exception.
-- **A re-judge.** Work changed since its judge result (`done`, `budget`, `accepted`) is judged again without asking; the `Re-judge:` line says why. Changed: commits of its own after the judged one, the merge check refuses the result (its commit rebased, amended or already on the base; another base), or `plan.md` differs from the judged copy. Only unchanged work, clean merges of the base included, exits 3: ask the user (its row), then add `--rejudge <decision>`. The old loop moves aside; without `--rejudge` a changed plan is copied. An abandoned loop starts without asking.
+- **A re-judge.** After `done`, `budget` or `accepted`, `start` judges changed work without asking. `Re-judge:` names commits of its own after the judged one, a rebased or amended commit, one already on the base, a different base or a changed plan. Only unchanged work, clean merges of the base included, exits 3. Ask the user, then add `--rejudge <decision>`. The old loop moves aside. Without `--rejudge` a changed plan is copied. Abandoned loops restart without asking.
 
 ## Stacks
 
@@ -223,9 +223,9 @@ Work of several issues is built and judged as stacks of pull requests by default
 - The diff files of a round (`judge/r<N>.diff`, `hunks.patch`, `stack/pr<N>.patch`) are not filtered for secrets: a path that looks like one (`.env`, a key) stays in. Such a file stays off the branch.
 - What the record proves: the record says results were saved, not that a judge ran or judged well. It is a local file the session can write or remove.
 - `accept`, `settle`, `skip` and `--user-ok` rest on the session's word, like `record --tester session` of the ship skill.
-- Coverage: a build needs no plan loop, and commits after the judged one are covered by the acceptance test.
+- A build needs no plan loop. Later commits together must fit the exempt row (merge edits count) or `ship` requires `loop.py start build`.
 - With `--agents fallback` the sweep agent has write tools: SWEEP.md, Limits.
-- The panel and the size are taken once, at `start`: a change that grows afterwards is not measured again.
+- The panel and the size are taken once, at `start`: growth during the loop does not resize its panel.
 - A combined judge reads for two roles in one run: a round after the first costs three runs instead of six, and only `--full-final` or `Final round: full` has the six roles read everything once more.
 - The user-level `Judge loop: off` is a local file the session can edit, and no permission rule of the kit guards it.
 - The installed agent files, the role files and `loop.py` are local files as well: a session can edit them without a prompt, and only `/kit` shows it, under "Changes since install".

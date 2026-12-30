@@ -79,7 +79,8 @@ from ship_base import (  # noqa: E402
     short,
 )
 from ship_behind import branch_name, is_branch_name, plain, shown  # noqa: E402
-from ship_judged import clean  # noqa: E402
+from ship_changes import changes_since  # noqa: E402
+from ship_judged import COMMIT, clean  # noqa: E402
 
 # The pre-push guard: it reads a remote URL the same way.
 GUARD = os.path.normpath(os.path.join(HERE, "..", "..", "hooks", "pr_merge_guard.py"))
@@ -264,6 +265,18 @@ def stack_gate(repo, pr, gate):
     if not isinstance(judged, str) or not judged:
         return gate(NAME, "fail", f"round {n} of the stack has no head of #{number}")
     head = pr.get("headRefOid") or repo.head
+    if st.get("outcome") in JUDGED:
+        if (
+            not COMMIT.fullmatch(judged)
+            or repo.try_git("merge-base", "--is-ancestor", judged, head)[0]
+        ):
+            return gate(
+                NAME, "fail", f"cannot place the judged head of #{number} on its branch"
+            )
+        _, _, why = changes_since(repo, judged, head, base)
+        if why:
+            return gate(NAME, "fail", clean(why))
+        return gate(NAME, "pass", f"judged in round {n} of the stack")
     rc, out, _ = repo.try_git(
         "rev-list",
         "--no-merges",

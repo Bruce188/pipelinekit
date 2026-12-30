@@ -26,8 +26,8 @@ SHARED = (
 )
 REASONS = "(`pushed to origin`, `open pull request #N` or `judged at <commit>`)"
 SKIP_AGAIN = (
-    "A judge-loop result stays valid across a merge; a skip names one commit, so after "
-    "a merge or a rebase record the skip again with `loop.py skip`."
+    "A judge-loop result stays valid across a clean base merge; a skip names one "
+    "commit, so after a merge or a rebase record the skip again with `loop.py skip`."
 )
 INSTALLATION = Path(__file__).resolve().parents[4] / "docs-source" / "installation.md"
 # The rules for every agent, with the two file-reading rules, and the answer limit.
