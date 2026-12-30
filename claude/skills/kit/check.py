@@ -115,8 +115,8 @@ def check_protection(c: Check) -> None:
         c.add(
             "environment",
             "warn",
-            f"GitHub takes a force push to {branch} on {name}, or its deletion: "
-            "nothing on GitHub protects the default branch",
+            f"GitHub does not refuse both a force push to {branch} on {name} and "
+            "its deletion",
             "/kit protect adds a ruleset that refuses both (it asks first)",
         )
 
@@ -616,8 +616,9 @@ def main(argv: list[str] | None = None) -> int:
     asking.add_argument(
         "--no-remote",
         action="store_true",
-        help="do not ask the remote for updates; a stored answer is still shown "
-        "while it is fresh (24 hours, 1 hour for one that did not answer)",
+        help="do not ask the remote for updates and do not ask GitHub about the "
+        "default branch; a stored answer about updates is still shown while it is "
+        "fresh (24 hours, 1 hour for one that did not answer)",
     )
     asking.add_argument(
         "--refresh",

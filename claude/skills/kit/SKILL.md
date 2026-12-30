@@ -36,7 +36,7 @@ Run the checker through Bash with these flags only. The one value that may come 
 | `python3 "${CLAUDE_SKILL_DIR}/check.py" --days 30` | activity of the last 30 days instead of 7 (1 to 365) |
 | `python3 "${CLAUDE_SKILL_DIR}/check.py" --session "${CLAUDE_SESSION_ID}"` | activity of this session only |
 | `python3 "${CLAUDE_SKILL_DIR}/check.py" --json` | for scripts: `healthy`, `counts`, `results[]`, `update` (with a `reason` when the check did not run), `activity[]` |
-| `python3 "${CLAUDE_SKILL_DIR}/check.py" --no-remote` | does not ask the remote for updates |
+| `python3 "${CLAUDE_SKILL_DIR}/check.py" --no-remote` | does not ask the remote for updates and does not ask GitHub about the default branch |
 | `python3 "${CLAUDE_SKILL_DIR}/check.py" --refresh` | asks the remote now, also when it answered earlier |
 
 Exit code: 0 healthy, 1 problems found, 2 the checker itself failed.
@@ -73,7 +73,7 @@ Never pass a commit id that did not come from the plan you just ran, and never a
 2. Read the last line.
    - `Already protected: ...`: say that a ruleset doing the same is there, so nothing changes, and stop.
    - `Cannot protect: <reason>`: give the reason. A 403 or 404 usually means `gh` is not logged in with admin rights on the repository, or its plan has no rulesets (private repositories on a free plan). Stop.
-   - `Not protected: <repo> (<branch>). Apply with: ...`: go on.
+   - `No ruleset doing all of this on <repo> (<branch>). Apply with: ...`: go on. The branch can still refuse force pushes and deletion another way, such as classic branch protection, and `/kit` then passes it.
 3. Ask an interactive question, the recommended option first:
    - Add the ruleset. Upside: GitHub itself refuses a force push to the default branch or its deletion, from any machine, script or agent the kit does not see. Downside: every change, the user's own included, goes through a pull request; a direct push to the default branch is refused too.
    - Not now. Upside: nothing changes on GitHub. Downside: only the kit's hooks stand between an agent and a force push, and they see only what this machine runs; the report keeps warning.

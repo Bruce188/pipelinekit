@@ -41,6 +41,13 @@ HELPERS = (
     "ghguard.py",
     "mergeguard.py",
 )
+# mergeguard.py imports ghguard.py, so both files stop the same commands.
+NO_MERGE_CHECK = (
+    "bash-guard.py cannot check for a merge, so it refuses every gh, curl and "
+    "wget command, code fed to a shell or read from <(...), any line with "
+    '"gh" or "merge" in it (git merge), and python3, perl, ruby and node in a '
+    "line with a pipe, a variable or a wildcard"
+)
 HELPER_LOSS = {
     "kitlog.py": "the hooks still decide, but nothing is recorded",
     "openwork.py": (
@@ -71,11 +78,8 @@ HELPER_LOSS = {
     "pr_merge_guard.py": (
         "pre-push lets pushes through without the open pull request check"
     ),
-    "ghguard.py": "bash-guard.py refuses every gh command, as it cannot check one",
-    "mergeguard.py": (
-        "bash-guard.py refuses every gh, curl and wget command, as it cannot "
-        "check one for a merge"
-    ),
+    "ghguard.py": NO_MERGE_CHECK,
+    "mergeguard.py": NO_MERGE_CHECK,
 }
 GIT_HOOKS = ("commit-msg", "pre-commit", "pre-merge-commit", "pre-push")
 # Used when there is no manifest; a test keeps it equal to claude/skills/.

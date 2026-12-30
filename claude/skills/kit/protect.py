@@ -10,7 +10,7 @@ The ruleset targets the default branch, refuses its deletion and any push that
 is not a fast-forward, wants every change through a pull request (no approval
 needed) and lets nobody bypass it. Running `apply` again changes nothing and
 says so. The last line of the output says what happened:
-`Already protected: ...`, `Not protected: ... Apply with: ...`,
+`Already protected: ...`, `No ruleset doing all of this ... Apply with: ...`,
 `Created ruleset ...` or `Cannot protect: ...`.
 
 check.py uses state() for its warning about an unprotected default branch.
@@ -209,7 +209,11 @@ def plan() -> int:
         )
         return 0
     print(f"Would create the ruleset {NAME!r} on {name}: it {WHAT}.")
-    print(f"Not protected: {name} ({shown(branch)}). Apply with: protect.py apply")
+    # The branch can still refuse force pushes and deletion: see state().
+    print(
+        f"No ruleset doing all of this on {name} ({shown(branch)}). "
+        "Apply with: protect.py apply"
+    )
     return 0
 
 

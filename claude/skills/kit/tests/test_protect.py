@@ -100,7 +100,7 @@ def test_plan_on_an_open_branch_says_what_would_change(gh):
     assert rc == 0
     assert (
         out.splitlines()[-1]
-        == "Not protected: o/r (main). Apply with: protect.py apply"
+        == "No ruleset doing all of this on o/r (main). Apply with: protect.py apply"
     )
     assert "Would create the ruleset 'Protect default branch' on o/r" in out
     assert gh.writes() == []
@@ -343,7 +343,9 @@ def test_check_warns_on_an_open_default_branch(gh, github_repo):
     check_py.check_protection(c)
     ((level, msg, fix),) = c.items
     assert level == "warn"
-    assert "force push to main on o/r" in msg
+    assert msg == (
+        "GitHub does not refuse both a force push to main on o/r and its deletion"
+    )
     assert "/kit protect" in fix
 
 
