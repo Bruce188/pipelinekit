@@ -751,10 +751,17 @@ def caches_by_itself(ref, inputs, node_caches):
     return major >= 5 and node_caches[major > 5]
 
 
-def uncached_setup(job, steps, node_caches):
+def default_shell(owner, inherited):
+    defaults = owner.get("defaults", {})
+    run = defaults.get("run", {}) if isinstance(defaults, dict) else None
+    return run.get("shell", inherited) if isinstance(run, dict) else None
+
+
+def uncached_setup(job, steps, node_caches, workflow_shell):
     """The line of a setup action whose installs nothing caches, or None."""
     if not on_github_runner(job):
         return None
+    job_shell = default_shell(job, workflow_shell)
     setups, cached, installs, unknown = {}, set(), {}, False
     for step in steps:
         uses, _, ref = words(step.get("uses")).partition("@")
@@ -777,6 +784,18 @@ def uncached_setup(job, steps, node_caches):
             unknown = True
         run = step.get("run")
         if setups and not unknown and isinstance(run, str):
+            shell = words(step.get("shell", job_shell)).lower().split()
+            if not shell or shell[0] not in (
+                "bash",
+                "sh",
+                "pwsh",
+                "powershell",
+                "cmd",
+                "default",
+            ):
+                continue
+            if shell[0] in ("pwsh", "powershell", "default") and "<#" in run:
+                continue
             for argv in install_commands(run):
                 for action, line in setups.items():
                     if action not in installs and INSTALLS[action][1](argv):
@@ -804,7 +823,7 @@ def read_workflow(text, node_caches):
     for name, (job, steps) in own.items():
         if "timeout-minutes" not in job:
             found["no_timeout"].append(jobs.at[name])
-        line = uncached_setup(job, steps, node_caches)
+        line = uncached_setup(job, steps, node_caches, default_shell(top, "default"))
         if line:
             found["no_cache"].append(line)
     if reruns_on_push(top.get("on")) and keeps_superseded(top, own.values()):

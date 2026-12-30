@@ -784,3 +784,18 @@ def test_unknown_runner_versions_may_be_private(sb, runner):
 )
 def test_dry_runs_do_not_install(sb, steps):
     assert not found(sb, job(steps))
+
+
+@pytest.mark.parametrize("scope", ["workflow", "job", "step", "pwsh"])
+def test_script_comments_are_not_commands(sb, scope):
+    script = "|\n          /*\n          npm ci\n          */"
+    if scope == "pwsh":
+        script = "|\n          <#\n          npm ci\n          #>"
+    text = job(NODE.replace("npm ci", script))
+    if scope == "workflow":
+        text = "defaults:\n  run:\n    shell: node {0}\n" + text
+    elif scope == "job":
+        text += "    defaults:\n      run:\n        shell: node {0}\n"
+    else:
+        text += "        shell: " + ("pwsh" if scope == "pwsh" else "node {0}") + "\n"
+    assert not found(sb, text)
