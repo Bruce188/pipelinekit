@@ -30,6 +30,8 @@ GRAPHQL = {"graphql", "api/graphql"}  # api/graphql: GitHub Enterprise Server
 REFS = re.compile(r"(?i)(^|/)git/refs?(/|$)")
 RULESETS = re.compile(r"(?i)(^|/)rulesets(/|$)")
 PROTECTION = re.compile(r"(?i)(^|/)branches/.+/protection(/|$)")
+# A file in a repository, whose own path can read like one of these.
+CONTENTS = re.compile(r"(?i)^(repos/[^/]+/[^/]+|repositories/\d+)/contents(/|$)")
 MUTATION = re.compile(
     r"(?i)\b(?:create|update|delete)(refs?|branchprotectionrule|repositoryruleset)\b"
 )
@@ -112,7 +114,9 @@ def path_of(endpoint: str) -> str:
 
 def guarded(path: str) -> bool:
     """Is it a ref, a ruleset or branch protection?"""
-    return any(p.search(path) for p in (REFS, RULESETS, PROTECTION))
+    return not CONTENTS.search(path) and any(
+        p.search(path) for p in (REFS, RULESETS, PROTECTION)
+    )
 
 
 def unresolved(field: str) -> bool:
@@ -174,6 +178,8 @@ def check(argv: list[str], Block: type, wrappers: list[str] | None = None) -> No
             return
         target = found.group(1).lower()
         path = {"ref": "git/refs", "refs": "git/refs"}.get(target, target)
+    if CONTENTS.search(path):
+        return
     if REFS.search(path):
         raise Block(
             "gh api may not change a branch or tag ref on GitHub",

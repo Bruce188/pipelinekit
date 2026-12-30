@@ -34,6 +34,14 @@ WRITES = [
     (f"{R}/branches/main/%70rotection", "gh.protection-write"),
     (f"{R}/branches%2Fmain%2Fprotection", "gh.protection-write"),
     (f"{R}/branches//main//protection/enforce_admins", "gh.protection-write"),
+    # contents/ is left out only as the API path of a file
+    (f"{R}/contents/../rulesets/1", "gh.ruleset-write"),
+    (f"{R}/contents/%2E%2E/git/refs/heads/main", "gh.refs-write"),
+    (f"{R}/contents%252F..%252Frulesets/1", "gh.ruleset-write"),
+    (f"{R}/CONTENTS/x//../../RuleSets/1", "gh.ruleset-write"),
+    (f"{R}/git/refs/heads/contents/x", "gh.refs-write"),
+    (f"{R}/branches/contents/x/protection", "gh.protection-write"),
+    ("orgs/contents/rulesets/1", "gh.ruleset-write"),
     (f"{R}/pulls/5%2Fmerge", "gh.pr-merge"),
     (f"{R}/x%3Fy/../pulls/5/merge", "gh.pr-merge"),
 ]
@@ -41,6 +49,14 @@ OTHERS = [
     f"{R}/issues/5/comments",
     f"{R}/contents/docs%2Frulesets.md",
     f"{R}/issues/5/comments?ref=git%2Frefs",
+    # a file whose path reads like a ref, a ruleset or branch protection
+    f"{R}/contents/.github/rulesets/main.json",
+    f"{R}/contents/%72ulesets",
+    f"/{R}//contents/docs/git/refs/x.md",
+    f"{R}/contents/branches/main/protection",
+    "repos/{owner}/{repo}/contents/rulesets/main.json",
+    "repositories/12/contents/rulesets/main.json",
+    f"https://api.github.com/{R}/contents/rulesets/main.json",
     f"{R}/labels/50%25",
     f"{R}/pulls/5/requested_reviewers",
 ]
