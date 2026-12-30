@@ -10,8 +10,9 @@
   pull request workflows that do not cancel superseded runs.
 - The kit's agents run on Opus 5.6 (`claude-opus-5-6`) whatever the Claude
   Code version: `install.sh` sets `ANTHROPIC_DEFAULT_OPUS_MODEL` in the `env`
-  of `settings.json`, keeps your other entries, and `/kit` warns when the value
-  is missing or another one.
+  of `settings.json`, and `/kit` warns when the value is missing or another
+  one. Your other entries stay, except `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (it
+  forces the default permission mode): `install.sh` now names it on removal.
 - The Write and Edit hook refuses a judge loop's `stop-report.md` written
   before the loop passed `loop.py finish`, or one missing a follow-up issue
   number: rule `loop.report`. Work a plan leaves out (`## Left out`) and a
