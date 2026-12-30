@@ -455,3 +455,15 @@ def test_the_stack_gate_reads_the_record_of_a_real_stack_loop(sb, about):
     assert gate["state"] == ("fail" if waits else "pass"), gate
     assert ("is waiting for the user" in gate["detail"]) is waits, gate
     assert waits or "judged in round 1 of the stack" in gate["detail"], gate
+
+
+@pytest.mark.parametrize("outcome", ["open", "stalled"])
+def test_a_lower_pr_held_for_the_strongest_judge_goes_to_the_owner(sb, outcome):
+    prs = [mine(), {"pr": 9, "issue": 2, "branch": "feat/2-top"}]
+    new(sb, outcome, [], "other", prs, tier3=T3_CALLED, branch="feat/2-top")
+    sb.judged("skip")
+    sb.passed()
+    refused(sb, "stack", 3)
+    assert ["pr", "edit", "7", "--add-label", "needs-owner"] in sb.all_calls()
+    body = owner_issue(sb)
+    assert UNREAD in body and str(sb.tmp) not in body
