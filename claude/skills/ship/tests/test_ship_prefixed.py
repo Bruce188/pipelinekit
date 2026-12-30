@@ -11,6 +11,7 @@ GONE = "[withheld]"
 LOGIN = "jan.kwist"
 LEADS = ["+", "-", "> ", "# ", "// ", '"', "* ", "| ", "1. ", "12) ", "   ", "- [x] "]
 LEADS += ["+  # ", "> > ", "| - ", "-# > ", "+//", "\t* - ", "<!-- ", "$ "]
+LEADS += ["; ", "% ", "... ", "PS C:\\> ", "12: "]
 
 
 @pytest.fixture
@@ -54,7 +55,6 @@ def test_a_code_cut_before_a_prefix(two):
         for at in (1, len(code) - 1)
         for lead in LEADS
     ]
-    # An empty line between two blocks: no code goes on over it.
     shown = sent(two, "\n\n".join(blocks)).split("\n\n")
     assert len(shown) == len(blocks)
     for block, was in zip(shown, blocks, strict=True):
@@ -234,6 +234,7 @@ def test_the_final_scan_knows_the_same_rules(monkeypatch):
     hider = ship_private.Hider(names=[LOGIN, "Zoë Kwistelaar"])
     for text in (
         "jan%\n+2ekwist", "jan%\u20282ekwist", "# Zoë\n# Kwistelaar",
+        "value %\u202841: word", "value %\n+ 41: word", "value %\u202812: 2e",
         "zoë@corp.example", "+/home/zork/src", r"C:\dev\jan\2ekwist\a.py",
     ):  # fmt: skip
         assert ship_private.left("note", text.encode(), hider=hider), text

@@ -104,12 +104,13 @@ def test_random_mixes_of_prefixes_and_codes(hider):
             text = rng.choice(ORDINARY) if plain[-1] else private(rng)
             tail = rng.choice(["", " it", ", so"]) if text[-1] != "\\" else ""
             blocks.append(f"{prefix(rng)}see {text}{tail}")
-        text = "\n\n".join(blocks)
+        # Blank lines can join a trailing backslash to a numbered list marker.
+        text = "\n=\n".join(blocks)
         hidden = hider.hide(text)
         for view in views(hidden):
             found = [word for word in WORDS if word.lower() in view]
             assert not found, (case, text, hidden)
-        shown = hidden.split("\n\n")
+        shown = hidden.split("\n=\n")
         assert len(shown) == len(blocks)
         for block, was, stays in zip(shown, blocks, plain, strict=True):
             assert block == was if stays else block != was, (case, was, block)

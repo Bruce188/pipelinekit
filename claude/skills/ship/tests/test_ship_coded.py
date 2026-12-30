@@ -99,8 +99,10 @@ def test_a_code_across_a_line_break(hider, end):
             assert hider.hide(f"one{end}{text}{end}two") == (
                 f"one{end}{GONE}{end}{GONE}{end}two"
             ), code
-    # Two lines that make no code, and one empty line between the halves.
-    for pair in ("of 100%", "it is"), ("see &", "zip"), (r"a \d", "zip"), ("%", ""):
+    assert hider.hide(end.join(["one", "%", "", "69 end"])) == end.join(
+        ["one", "*", "", "***"]
+    )
+    for pair in ("of 100%", "it is"), ("see &", "zip"), (r"a \d", "zip"):
         text = end.join(["one", *pair, "69 end"])
         assert hider.hide(text) == text
 
@@ -118,8 +120,30 @@ def test_a_code_cut_over_many_lines(hider):
         # The end of a code can be left out: the character is whole without it.
         assert lines[:2] == ["one", GONE] and set(lines[2:4]) == {"*"}, code
         assert lines[-2:] == ["", "two"]
-    text = "of 100%\n\n2\n\ne end"
+    assert hider.hide("of 100%\n\n2\n\ne end") == "***\n\n*\n\n***"
+    assert hider.hide("| value % |\n\n| 2e end |") == f"{GONE}\n\n{GONE}"
+    assert hider.hide("of 100%\n\nnext") == "of 100%\n\nnext"
+
+
+def test_blank_lines_count_in_export(two):
+    two.cloud.judged(notes=["value %\n\n\n2e end"])
+    assert "Withheld from state.json: 4 lines" in two.export().stdout
+    assert json.loads(two.files()["state.json"])["notes"] == ["***\n\n\n***"]
+
+
+def test_source_examples(hider):
+    text = r'prefix "file://" and \band\b and \n@pytest.mark.skip'
     assert hider.hide(text) == text
+    assert not ship_private.left("note", text.encode(), hider=hider)
+    for private in (r"\ba ", r"\nuser@example.org", f"file:///home/{LOGIN}/src"):
+        assert hider.hide(private) != private
+
+
+def test_changed_or_unreadable_export(hider):
+    sent = hider.hide("ordinary text\n" * 5000).encode()
+    assert not ship_private.left("note", sent, hider=hider)
+    assert ship_private.left("note", sent + LOGIN.encode(), hider=hider)
+    assert "UTF-8" in ship_private.left("note", sent + b"\xff", hider=hider)
 
 
 def test_a_java_code_with_more_than_one_u(hider):
