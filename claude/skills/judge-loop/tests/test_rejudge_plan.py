@@ -35,3 +35,19 @@ def test_unreadable_plan_does_not_wait_for_a_writer(sb, plan):
     finally:
         proc.kill()
         proc.wait()
+
+
+def test_plan_reverted_during_start_keeps_the_result(sb, plan, monkeypatch):
+    import loop_start
+
+    original = plan.read_bytes()
+    plan.write_text("changed")
+    check = loop_start.check_roles
+
+    def revert(panel):
+        plan.write_bytes(original)
+        check(panel)
+
+    monkeypatch.setattr(loop_start, "check_roles", revert)
+    assert sb.run("start", "plan", "--name", "p1").code == 3
+    assert sb.state("plan", "p1")["outcome"] == "done"

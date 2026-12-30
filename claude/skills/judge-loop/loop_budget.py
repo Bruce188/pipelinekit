@@ -319,12 +319,12 @@ def plan_change(loop, rnd):
         live = plan_bytes(folder / "plan.md")
         judged = plan_bytes(folder / f"plan.r{rnd['n']}.md")
         if not judged or sha256(judged) != rnd["plan_sha256"]:
-            return ""
+            return None
         if live and (lines := plan_lines(live)) and lines != plan_lines(judged):
-            return "plan.md changed since that result"
+            return live
     except (OSError, UnicodeDecodeError):
-        return ""
-    return ""
+        return None
+    return None
 
 
 def earlier_plan(loop):
@@ -376,8 +376,8 @@ def earlier_result(old, kind, head, changed):
 
 
 def rejudge_check(args, old, loop, base, base_ref):
-    """(the user's decision or what changed, the earlier result), both ''
-    for a loop with no earlier result. Ask when the result still counts."""
+    """Return the decision or reason, the earlier result and the plan to copy.
+    Ask when the result still counts."""
     text = None
     if args.rejudge is not None:
         text = clean(args.rejudge).strip()
@@ -389,22 +389,24 @@ def rejudge_check(args, old, loop, base, base_ref):
             )
     if not old or old.get("outcome") not in JUDGE_RESULTS or not old.get("rounds"):
         if text is None:
-            return "", ""
+            return "", "", None
         raise Exit(
             2,
             "Refused: this loop has no earlier judge result. Next: the same command "
             "without --rejudge.",
         )
     kind = loop.kind
+    changed_plan = None
     if kind == "build":
         head = loop.ctx.head()
         reason = build_change(old, loop.ctx, head, base, base_ref)
     else:
         head = ""
-        reason = plan_change(loop, old["rounds"][-1])
+        changed_plan = None if text else plan_change(loop, old["rounds"][-1])
+        reason = "plan.md changed since that result" if changed_plan else ""
     earlier = earlier_result(old, kind, head, reason)
     if text or reason:
-        return text or reason, earlier
+        return text or reason, earlier, changed_plan
     raise Exit(
         3,
         f"STOP: this {kind} loop already has a judge result: {earlier}. Next: "

@@ -998,7 +998,7 @@ def cmd_start(args):
             f"round {current_round(old)} of {old['budget']}). "
             "Next: loop.py status; loop.py accept or abandon ends it.",
         )
-    rejudge, earlier = rejudge_check(args, old, loop, base, base_ref)
+    rejudge, earlier, changed_plan = rejudge_check(args, old, loop, base, base_ref)
     if not 1 <= args.sweep_share <= 100:
         raise Exit(
             2,
@@ -1024,16 +1024,18 @@ def cmd_start(args):
     nbytes, assumed = input_size(ctx, kind, base_sha, plan)
     fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, full_final)
     rounds, budget = budget, fit["cap"]
-    changed_plan = None
-    if kind == "plan" and rejudge and args.rejudge is None:
-        changed_plan = read_plain(loop.path("plan.md"), MAX_TEXT_FILE)
-        if not changed_plan:
-            raise Exit(
-                2,
-                f"Refused: cannot copy {loop.rel}/plan.md. Next: check the file "
-                "and run the same command again.",
-            )
     moved = move_aside(loop) if old else ""
+    if changed_plan:
+        try:
+            archived = plan_bytes(check_contained(ctx.root, f"{moved}/plan.md"))
+        except (OSError, Exit):
+            archived = None
+        if archived != changed_plan:
+            raise Exit(
+                3,
+                f"STOP: plan.md changed during start; {loop.put_back_words()}. "
+                "Next: check plan.md and run the same command again.",
+            )
     scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
     loop.st = new_state(
         scope=scope,
