@@ -648,8 +648,8 @@ def test_large_inputs(tmp_path):
 
 @pytest.mark.parametrize(
     "data",
-    [None, b"\xff", b"x" * ((1 << 20) + 1)],
-    ids=["directory", "invalid", "large"],
+    [None, b"\xff", b"x" * ((1 << 20) + 1), "é".encode() * 600000],
+    ids=["directory", "invalid", "large", "multibyte"],
 )
 def test_unreadable_alias_config_is_refused(tmp_path, data):
     config = tmp_path / "config.yml"
@@ -659,9 +659,17 @@ def test_unreadable_alias_config_is_refused(tmp_path, data):
         config.write_bytes(data)
     p = guard("gh pm 7", ["merge"], tmp_path, {"GH_CONFIG_DIR": str(tmp_path)})
     assert p.returncode == 2 and "config.yml" in p.stderr
-    assert (
-        guard(
-            "echo gh pm 7", ["merge"], tmp_path, {"GH_CONFIG_DIR": str(tmp_path)}
-        ).returncode
-        == 0
-    )
+    env = {"GH_CONFIG_DIR": str(tmp_path)}
+    assert guard("echo gh pm 7", ["merge"], tmp_path, env).returncode == 0
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        '"$EDITOR" docs/merge-notes.md',
+        "${EDITOR} docs/merge-notes.txt",
+        """gh alias set mq 'pr list --search "-label:merge-queue"'""",
+    ],
+)
+def test_merge_entry_allows_documentation_and_searches(cmd, tmp_path):
+    assert verdict(cmd, ["merge"], tmp_path) == "allow"

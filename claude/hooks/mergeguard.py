@@ -622,12 +622,13 @@ def alias(name: str) -> str:
     """The expansion of a gh alias set earlier, or ""."""
     try:
         fd = os.open(gh_config(), os.O_RDONLY | os.O_NONBLOCK)
-        with open(fd, encoding="utf-8") as f:
+        with open(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ParseError("gh config.yml is not a regular file")
-            text = f.read((1 << 20) + 1)
-            if len(text) > 1 << 20:
+            data = f.read((1 << 20) + 1)
+            if len(data) > 1 << 20:
                 raise ParseError("gh config.yml is too large to check for aliases")
+            text = data.decode("utf-8")
     except FileNotFoundError:
         return ""
     except (OSError, UnicodeError):
@@ -674,7 +675,10 @@ def name_shown(name: str, raw: str, variables: dict) -> bool:
         return not {"HOME", "PWD"} & set(variables) and not re.search(
             r"(?<!\$)(?<!\$\{)\b(HOME|PWD)\b", raw
         )
-    if name == "$EDITOR" and re.fullmatch(r"\$EDITOR [\w./-]+\.md", raw):
+    # A single document path is data even when its name contains "merge".
+    if name in ("$EDITOR", "${EDITOR}") and re.fullmatch(
+        rf'"?{re.escape(name)}"?[ \t]+[\w./-]+\.(?:md|txt|rst)', raw.strip()
+    ):
         return True
     if MENTION.search(re.sub(r"['\"\\]", "", raw)):
         return False
