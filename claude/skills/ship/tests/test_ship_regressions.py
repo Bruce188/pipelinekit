@@ -58,3 +58,26 @@ def test_empty_rendering_after_open_comment(line):
     assert found is None
     assert "line 3" in error and "close the comment" in error
     assert "Run the command again" not in error
+
+
+@pytest.mark.parametrize(
+    ("body", "html"),
+    [
+        ("**Closes** #4", "<strong>Closes</strong> #4"),
+        ("Closes [#4](url)", 'Closes <a href="url">#4</a>'),
+        (
+            "Closes <https://github.com/o/r/issues/4>",
+            "Closes https://github.com/o/r/issues/4",
+        ),
+        (
+            "Closes https://github.com/o/r/pull/4",
+            'Closes <a class="issue-link" href="https://github.com/o/r/pull/4">#4</a>',
+        ),
+    ],
+)
+def test_unconfirmed_reference_suggests_plain_text(body, html):
+    from ship_links import declarations
+
+    found, error = declarations(body, f"<p>{html}</p>", "o/r")
+    assert found is None
+    assert "plain text" in error and "Closes #N" in error

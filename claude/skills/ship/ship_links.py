@@ -175,7 +175,10 @@ HIDDEN = "Remove the line or close the comment or HTML element opened above it."
 PLAIN_NAME = (
     "Change the text in the issue and on the Covers: line to the same plain words."
 )
-PLAIN_REF = "Write the reference as Closes #N or Part of #N."
+PLAIN_REF = (
+    "Write the reference as Closes #N or Part of #N in plain text. "
+    "For another repository use Closes owner/repo#N."
+)
 
 
 def visibility_problem(rows):
@@ -438,7 +441,8 @@ def declarations(body, html, here):
             return fail("unreadable criterion name", PLAIN_NAME, key)
         return fail("counted in Markdown but missing from GitHub", HIDDEN, key)
     for key in extra:
-        return fail("visible on GitHub but skipped by the Markdown parser", MOVE, key)
+        fix = MOVE if key[0] == "covers" else f"{MOVE} {PLAIN_REF}"
+        return fail("visible on GitHub but skipped by the Markdown parser", fix, key)
     return _read("\n".join(ordinary_lines), here, coverage), ""
 
 
