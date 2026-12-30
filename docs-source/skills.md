@@ -30,7 +30,7 @@ A skill's `allowed-tools` line lets Claude run the commands it names without a p
 | `kit` | `python3 ~/.claude/skills/kit/check.py`, with any of its options; `python3 ~/.claude/skills/kit/update.py plan` and `python3 ~/.claude/skills/kit/protect.py plan`, each with nothing after it. `update.py apply` and `protect.py apply` ask |
 | `ship` | `python3 ~/.claude/skills/ship/ship.py`, with any of its commands (`merge` included); `python3 ~/.claude/skills/ship/ship_stack.py update`, with any of its options; `python3 ~/.claude/skills/judge-loop/loop.py status` and `loop.py skip`, with any of their options; the judge loop's other commands ask |
 | `judge-loop` | `python3 ~/.claude/skills/judge-loop/loop.py`, with any of its commands; `python3 ~/.claude/skills/ship/ship_stack.py update`, with any of its options, to merge a stack up in a fix pass |
-| `garden` | `python3 ~/.claude/skills/garden/garden.py scan` and `garden.py record`, with any of their options; `garden.py time` asks |
+| `garden` | `python3 ~/.claude/skills/garden/garden.py scan` and `garden.py record`, with any of their options, and `kit/rules.py` without arguments. `garden.py time` asks |
 | `docs-writer` | `python3 ~/.claude/skills/docs-writer/render.py`, `verify_toc.py` and `richness_check.py` in that folder, with any of their options; the `Read`, `Write`, `Edit`, `Glob` and `Grep` tools. Any other Bash command asks, the skill's tests too, which stay in the kit's checkout |
 
 A rule matches the command as written. A script of the same name anywhere else, such as `x/skills/kit/check.py` inside a project, asks, and so does the helper started another way: by a relative path, through `python3 -m`, or after `&&` behind another command that asks. For `loop.py` in another home the installer writes that home's path into the `judge-loop` and `ship` skills. The installer refuses another home whose path holds a space or other characters a rule cannot hold, and changes nothing. The default `~/.claude` under a `HOME` with a space keeps `~/.claude` for `loop.py`; every other helper runs from there all the same.
@@ -152,3 +152,10 @@ When the project's folder cannot be listed, the stacks, the check rows and the p
 
 When a project's last run is more than 30 days old, the session-start hook adds one line naming `/garden` and the number of days, at most once in 7 days per project. It stays quiet in a project that was never audited, and on any fault. A line `Garden reminder: off` in the project's `CLAUDE.md`, or `PIPELINEKIT_GARDEN=0` in the environment, turns the reminder off.
 
+### Reviewing hook rules
+
+Both `/garden` and `/garden report` show rule activity separately from project findings. The report contains no command text and removes nothing. Keep rules that prevent irreversible damage, including protected branch pushes, secret exposure and destructive database operations, regardless of how often they fire.
+
+Run `python3 claude/skills/kit/rules.py` from the kit checkout for the full report. Each row gives the id, date the id first appeared in hook code, count, last event in UTC, flags and reason. The period spans all valid events read across projects from both retained logs. The report lists up to ten unknown rule ids and flags skipped lines, unreadable files and logs read only in part. Three or more calls per rule flag possible false refusals for review. Each event without a tool call id counts separately. Warnings that never enter the log are unmeasurable.
+
+On each new model, review the rules in an isolated checkout. Leave kept rules enabled. Switch off one candidate at a time, rerun the kit's checks and compare with the baseline. Restore it before testing the next. If a check fails or results cannot be compared, keep the rule and report why.
