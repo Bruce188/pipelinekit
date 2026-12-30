@@ -5,6 +5,7 @@ decision to judge a loop again."""
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
+import os
 import re
 
 from loop_state import *
@@ -284,21 +285,56 @@ def build_change(old, ctx, head, base, base_ref):
     return ""
 
 
+def plan_lines(data):
+    """Nonblank lines without issue marks or trailing whitespace."""
+    from loop_issues import FILED
+
+    # The repeated group captures the whitespace after the last mark in a run.
+    marks = re.compile(rf"(?<!\s)(?P<before>\s*)(?:{FILED.pattern}(?P<after>\s*))+")
+
+    def spacing(match):
+        before, after = match["before"], match["after"]
+        if match.start() == 0:
+            return before
+        return max(before, after, key=len) or " "
+
+    return [
+        marks.sub(spacing, line).rstrip()
+        for line in data.decode().split("\n")
+        if line.strip()
+    ]
+
+
 def plan_change(loop, n):
     """A change beyond issue marks, only when both plans can be read."""
-    from loop_issues import marks_only
-
-    def nonblank(data):
-        return "\n".join(line for line in data.decode().split("\n") if line.strip())
-
     folder = loop.path()
     try:
         live = read_plain(folder / "plan.md", MAX_TEXT_FILE)
         judged = read_plain(folder / f"plan.r{n}.md", MAX_TEXT_FILE)
-        if live and judged and not marks_only(nonblank(judged), nonblank(live)):
+        if live and judged and plan_lines(judged) != plan_lines(live):
             return "plan.md changed since that result"
     except (OSError, UnicodeDecodeError):
         return ""
+    return ""
+
+
+def earlier_plan(loop):
+    """The plan in the last folder filled by move_aside, if it can be copied."""
+    if loop.kind != "plan":
+        return ""
+    parent = loop.path().parent
+    i = 1
+    while os.path.lexists(parent / f"plan.{i}"):
+        i += 1
+    if i == 1:
+        return ""
+    rel = f"{loop.rel}.{i - 1}/plan.md"
+    try:
+        path = check_contained(loop.ctx.root, rel)
+        if path.is_file() and read_plain(path, MAX_TEXT_FILE):
+            return rel
+    except (OSError, Exit):
+        pass
     return ""
 
 

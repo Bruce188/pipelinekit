@@ -1081,8 +1081,11 @@ def cmd_start(args):
     say(f"Repository: {clean(ctx.root)}")
     if moved:
         say(f"Earlier loop moved to {show_path(moved)}")
+    previous = earlier_plan(loop) if args.rejudge is not None else ""
     if changed_plan:
         say(f"plan.md copied from {show_path(moved)}/")
+    elif previous:
+        say(f"The earlier plan.md was not copied; it is left in {show_path(previous)}")
     if rejudge:
         say(f"Re-judge: {rejudge}; the earlier result: {earlier}")
     say(f"Loop: {kind} {name} in {loop.rel}/")
@@ -1175,12 +1178,11 @@ def cmd_start(args):
         raise Exit(0, f"{head} Next: loop.py brief.")
     say(f"Criteria: write the acceptance criteria to {loop.rel}/criteria.md")
     if kind == "plan" and not changed_plan:
-        raise Exit(
-            0,
-            f"{head} Next: write criteria.md, have "
-            f"{agent_word(args.agents, 'kit-planner')} write plan.md, then loop.py "
-            "brief.",
-        )
+        planner = agent_word(args.agents, "kit-planner")
+        task = f"have {planner} write plan.md"
+        if previous:
+            task = f"copy plan.md from there or have {planner} write a new one"
+        raise Exit(0, f"{head} Next: write criteria.md, {task}, then loop.py brief.")
     what = "criteria.md, one section per issue (## #N)" if stack else "criteria.md"
     raise Exit(0, f"{head} Next: write {what}, then loop.py brief.")
 

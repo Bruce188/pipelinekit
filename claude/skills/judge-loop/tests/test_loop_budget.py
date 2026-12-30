@@ -567,13 +567,23 @@ def test_an_amendment_does_not_replace_an_open_loop(sb):
     assert run.last.startswith("Refused: this loop is not finished (open, ")
 
 
-def test_a_changed_plan_starts_again(sb):
-    sb.start_plan()
+@pytest.mark.parametrize(
+    "original, changed",
+    [
+        ("# Plan\n\nstep one\n", "# Plan\r\n\r\nétape deux\r\n"),
+        ("```yaml\na:\n  c: 2\n```\n", "```yaml\na:\nc: 2\n```\n"),
+        ("  step one\n", "\tstep one\n"),
+        ("- one\n  - two\n", "- one\n- two\n"),
+        ("step one\n", "step  one\n"),
+    ],
+)
+def test_a_changed_plan_starts_again(sb, original, changed):
+    sb.start_plan(plan=original)
     assert sb.judge({"general": 10}, "plan", "p1").code == 0
     folder = sb.loopdir("plan", "p1")
     judged = (folder / "plan.r1.md").read_bytes()
     state = (folder / "state.json").read_bytes()
-    changed = "# Plan\r\n\r\nétape deux\r\n".encode()
+    changed = changed.encode()
     (folder / "plan.md").write_bytes(changed)
     run = sb.run("start", "plan", "--name", "p1")
     assert run.code == 0, run
@@ -599,26 +609,91 @@ def test_an_explicit_rejudge_does_not_copy_a_changed_plan(sb):
     assert sb.judge({"general": 10}, "plan", "p1").code == 0
     plan = sb.loopdir("plan", "p1") / "plan.md"
     plan.write_text("step two\n")
-    run = sb.run("start", "plan", "--name", "p1", "--rejudge", "whether to build")
+    start = ("start", "plan", "--name", "p1", "--rejudge", "whether to build")
+    run = sb.run(*start)
     assert run.code == 0, run
     assert not plan.exists()
     assert "plan.md copied from" not in run.out
+    earlier = "docs/loops/p1/plan.1/plan.md"
+    notice = "The earlier plan.md was not copied; it is left in "
+    assert notice + earlier in run.lines
+    assert run.last == (
+        "Started: plan loop p1, 1 judge, at most 4 rounds. Next: write criteria.md, "
+        "copy plan.md from there or have kit-planner write a new one, "
+        "then loop.py brief."
+    )
+    sb.criteria("plan", "p1")
+    run = sb.run("brief")
+    assert run.code == 2, run
+    assert f"or copy it from {earlier}" in run.last
+    plan.write_bytes((sb.loopdir("plan.1", "p1") / "plan.md").read_bytes())
+    assert sb.run("brief").code == 0
+    assert plan.with_name("plan.r1.md").read_text() == "step two\n"
+    assert sb.save("general", 10, "plan", "p1").code == 0
+    assert sb.run("round").code == 0
+    run = sb.run(*start)
+    assert run.code == 0, run
+    assert notice + "docs/loops/p1/plan.2/plan.md" in run.lines
+
+
+def test_a_rejudge_without_an_earlier_plan_gives_no_copy_path(sb):
+    sb.start_plan()
+    assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    (sb.loopdir("plan", "p1") / "plan.md").unlink()
+    run = sb.run("start", "plan", "--name", "p1", "--rejudge", "whether to build")
+    assert run.code == 0, run
+    assert "plan.1/plan.md" not in run.out
     assert "have kit-planner write plan.md" in run.last
+    sb.criteria("plan", "p1")
+    run = sb.run("brief")
+    assert run.code == 2, run
+    assert run.last == (
+        "Refused: docs/loops/p1/plan/plan.md is missing or empty. "
+        "Next: have kit-planner write it, then loop.py brief."
+    )
 
 
 @pytest.mark.parametrize(
     "change",
-    ["none", "mark", "blanks", "missing", "empty", "no copy", "link", "too large"],
+    [
+        "none",
+        "mark",
+        "blanks",
+        "trailing spaces",
+        "CRLF",
+        "no last newline",
+        "indented mark",
+        "mid-line marks",
+        "end marks",
+        "missing",
+        "empty",
+        "no copy",
+        "link",
+        "too large",
+    ],
 )
 def test_a_plan_without_a_known_change_still_asks(sb, change):
-    sb.start_plan(plan="step one\nstep two\n")
+    plan = "step one\n  step  two\n"
+    sb.start_plan(plan=plan)
     assert sb.judge({"general": 10}, "plan", "p1").code == 0
     folder = sb.loopdir("plan", "p1")
     live = folder / "plan.md"
     if change == "mark":
-        live.write_text("step one (#12)\nstep two\n")
+        live.write_text("step one (#12)\n  step  two\n")
     elif change == "blanks":
-        live.write_text("\nstep one\n   \nstep two\n\n")
+        live.write_text("\nstep one\n   \n  step  two\n\n")
+    elif change == "trailing spaces":
+        live.write_text(plan.replace("\n", "  \n"))
+    elif change == "CRLF":
+        live.write_bytes(plan.replace("\n", "\r\n").encode())
+    elif change == "no last newline":
+        live.write_text(plan.rstrip("\n"))
+    elif change == "indented mark":
+        live.write_text("(#1) step one\n  (#2) step  two\n")
+    elif change == "mid-line marks":
+        live.write_text("step (#1) one\n  step  (#2) two\n")
+    elif change == "end marks":
+        live.write_text("step one (#1) (#2)\n  step  two\n")
     elif change == "missing":
         live.unlink()
     elif change == "empty":

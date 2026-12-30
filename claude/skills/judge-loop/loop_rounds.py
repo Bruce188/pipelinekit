@@ -238,11 +238,13 @@ def brief_inputs(loop, agents):
     if loop.kind == "plan":
         plan = loop.read("plan.md")
         if not plan or not plan.strip():
+            earlier = earlier_plan(loop)
+            copy = f" or copy it from {show_path(earlier)}" if earlier else ""
             raise Exit(
                 2,
                 f"Refused: {rel}/plan.md is missing or empty. "
-                f"Next: have {agent_word(agents, 'kit-planner')} write it, then "
-                "loop.py brief.",
+                f"Next: have {agent_word(agents, 'kit-planner')} write it{copy}, "
+                "then loop.py brief.",
             )
     plan_copy_ok(loop)
     return plan
