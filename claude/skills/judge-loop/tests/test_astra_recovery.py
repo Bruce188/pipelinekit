@@ -93,3 +93,13 @@ def test_restored_crlf_checkout_is_not_still_active(box):  # noqa: F811
     assert git(wt, "show", "HEAD:hello.txt") == "hello"
     (patch,) = (wt / ".astra").glob("held-*.patch")
     assert b"+changed\n" in patch.read_bytes()
+
+
+def test_skill_preserves_unsaved_replacements(box):  # noqa: F811
+    from test_astra import ASTRA_PY
+
+    script = 'os.unlink("CLAUDE.md")\nwrite("CLAUDE.md/work", "payload")'
+    code, out = build(box, FAKE_SCRIPT=script)
+    assert code == 5 and "move each unsaved path" in out, out
+    skill = ASTRA_PY.with_name("SKILL.md").read_text()
+    assert "[astra.hold-back]` (remove it" not in skill
