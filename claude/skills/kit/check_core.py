@@ -544,9 +544,9 @@ def edited_entry(c: Check, e: dict) -> tuple[str, str]:
                         and actual == matcher
                     ):
                         if h.get("command") == script:
-                            detail = "args=" + check_wiring.shown(h.get("args"))
+                            detail = "args changed"
                         elif h.get("args") == args or len(as_list(g.get("hooks"))) == 1:
-                            detail = "command=" + check_wiring.shown(h.get("command"))
+                            detail = "command changed"
                     continue
             if check_wiring:
                 if not check_wiring.covers(actual, matcher):

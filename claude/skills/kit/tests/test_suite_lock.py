@@ -84,7 +84,7 @@ def finish(procs, timeout=60):
     """(return code, output) of each run."""
     try:
         outs = [p.communicate(timeout=timeout)[0] for p in procs]
-        return [(p.returncode, out) for p, out in zip(procs, outs, strict=True)]
+        return [(p.returncode, outs[i]) for i, p in enumerate(procs)]
     finally:
         for p in procs:
             p.kill()
