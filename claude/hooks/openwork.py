@@ -60,7 +60,7 @@ HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
 Q_LINE = re.compile(r"Q[0-9]{0,3}:\s*(\S.*)")
 A_LINE = re.compile(r"A[0-9]{0,3}:\s*(\S.*)")
 SETTLED_LINE = re.compile(
-    r"(?:Later[0-9]{0,3}:\s*\S|Issue[0-9]{0,3}:\s*#[0-9]{1,9}\b).*"
+    r"(?:Later[0-9]{0,3}:\s*\S|Issue[0-9]{0,3}:\s*#[1-9][0-9]{0,8}\b).*"
 )
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 # A status left while waiting for the question tool is not the owner's reply.

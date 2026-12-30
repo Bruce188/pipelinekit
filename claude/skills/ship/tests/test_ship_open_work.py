@@ -673,3 +673,19 @@ def test_budget_build_checks_plural_rows_and_ignores_examples(sb):
         "~~~\nfollowup: example\n~~~\nfollowup: N/A\n" + row + " (#42, #43)",
     )
     assert gate(sb, "judged")["state"] == "pass"
+
+
+@pytest.mark.parametrize(
+    ("file", "text"),
+    [
+        ("changes.md", "followups: retry (#1, #7)"),
+        ("questions.md", "## Retry?\nLater: retry\nIssue: #7"),
+    ],
+)
+def test_budget_followups_need_a_number_other_than_the_parent_or_pr(sb, file, text):
+    sb.state(pr=sb.pr(isDraft=False, mergeStateStatus="CLEAN"))
+    sb.judged(outcome="budget")
+    notes(sb, file, text)
+    assert gate(sb, "judged")["state"] == "fail"
+    notes(sb, file, text.replace("#7", "#45"))
+    assert gate(sb, "judged")["state"] == "pass"

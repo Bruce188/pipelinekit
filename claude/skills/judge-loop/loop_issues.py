@@ -36,9 +36,11 @@ PENDING_ANSWER = re.compile(
     re.I,
 )
 LATER_LINE = re.compile(r"Later[0-9]{0,3}:\s*\S.*")
-ISSUE_LINE = re.compile(r"Issue[0-9]{0,3}:\s*#([0-9]{1,9})\b.*")
+ISSUE_LINE = re.compile(r"Issue[0-9]{0,3}:\s*#([1-9][0-9]{0,8})\b.*")
 ISSUE_ARG = re.compile(r"#?([0-9]{1,9})")
-ISSUE_URL = re.compile(r"https?://[^/\s]+/[^/\s]+/[^/\s]+/issues/([1-9][0-9]{0,8})")
+ISSUE_URL = re.compile(
+    r"https?://[^/\s]+/(?P<repo>[^/\s]+/[^/\s]+)/issues/(?P<number>[1-9][0-9]{0,8})"
+)
 LOOP_ISSUE = re.compile(r"[A-Za-z]+[/-]([0-9]{1,9})-")
 # Plans use <issue>-<slug>, but a date such as 2026-12-export is not an issue.
 PLAN_ISSUE = re.compile(r"(?![0-9]{4}-[0-9]{1,2}-)([0-9]{1,9})-.+")
@@ -154,7 +156,7 @@ def write_settled(loop):
 LEFT_OUT = re.compile(r"left out\b.*", re.I)
 HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
 ISSUE_MARK = r"\(#[1-9][0-9]{0,8}(?:,[ \t]*#[1-9][0-9]{0,8})*\)"
-FILED = re.compile(rf" ?(?:{ISSUE_MARK}[ \t]*)+(?=\.?$)", re.M)
+FILED = re.compile(rf" ?(?:{ISSUE_MARK}[ \t]*)+(?=\.?[ \t]*$)", re.M)
 # "None.", "Nothing is left out.", "None for this change.": an empty section,
 # when it is the section's only entry.
 NOTHING = re.compile(
@@ -211,10 +213,11 @@ def left_out_entries(text):
     """The entries under the plan's `## Left out` heading that are not an empty
     section's "None.": each (index of its first line, first line, whole entry).
     Indented list items start new entries; fenced code blocks are skipped."""
-    entries, inside, level = [], False, 0
+    entries, inside, level, start = [], False, 0, 0
     for i, line in outside_fences(text.split("\n")):
         head = HEADING.fullmatch(line)
         if head:
+            start = len(entries)
             title = head[2].strip()
             left = LEFT_OUT.fullmatch(title)
             if not inside or len(head[1]) <= level:
@@ -227,7 +230,7 @@ def left_out_entries(text):
         entry = line.strip()
         if not inside or not entry:
             continue
-        if entries and line[0] in " \t" and not re.match(LIST_MARK, entry):
+        if len(entries) > start and line[0] in " \t" and not re.match(LIST_MARK, entry):
             entries[-1][2] += "\n" + entry
         else:
             entries.append([i, entry, entry])
@@ -980,10 +983,13 @@ def create_issue(loop, todo, title, rel, names, owner, one=False):
     loop.save()
     out, why = run_gh(loop.ctx, args, timeout=GH_CREATE_TIMEOUT)
     hit = ISSUE_URL.fullmatch(out.strip()) if out else None
-    if not hit:
-        raise filing_failed(todo, why or "gh gave no issue URL", created=True)
+    repo = remote_repo(loop.ctx)
+    if not hit or repo is None or (repo and hit["repo"].casefold() != repo.casefold()):
+        raise filing_failed(
+            todo, why or "gh gave no issue URL for this repository", created=True
+        )
     del loop.st["unconfirmed"]
-    return int(hit.group(1))
+    return int(hit["number"])
 
 
 def fresh_question(loop, entry):

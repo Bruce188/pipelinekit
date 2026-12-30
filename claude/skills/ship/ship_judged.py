@@ -747,7 +747,7 @@ NOTES = ("changes.md", "leftovers/all.md", "questions.md")
 # A builder's followup: row of changes.md and the (#N) that files it; copies of
 # the judge loop's FOLLOWUP_ROW and FILED (loop_issues.py).
 ISSUE_MARK = r"\(#[1-9][0-9]{0,8}(?:,[ \t]*#[1-9][0-9]{0,8})*\)"
-FILED = re.compile(rf" ?(?:{ISSUE_MARK}[ \t]*)+(?=\.?$)", re.M)
+FILED = re.compile(rf" ?(?:{ISSUE_MARK}[ \t]*)+(?=\.?[ \t]*$)", re.M)
 # "None.", "Nothing is left out.", "None for this change.": an empty section,
 # when it is the section's only entry.
 NOTHING = re.compile(
@@ -767,7 +767,7 @@ HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
 Q_LINE = re.compile(r"Q[0-9]{0,3}:\s*\S.*")
 A_LINE = re.compile(r"A[0-9]{0,3}:\s*(\S.*)")
 LATER_LINE = re.compile(r"Later[0-9]{0,3}:\s*\S.*")
-ISSUE_LINE = re.compile(r"Issue[0-9]{0,3}:\s*#([0-9]{1,9})\b.*")
+ISSUE_LINE = re.compile(r"Issue[0-9]{0,3}:\s*#([1-9][0-9]{0,8})\b.*")
 # The issue a branch is for: feat/12-thing is for #12.
 BRANCH_ISSUE = re.compile(r"[A-Za-z]+/([0-9]{1,9})(?:[-_]|$)")
 
@@ -788,7 +788,7 @@ def question_line(raw):
     return line.replace("**", "").replace("__", "").strip(), bool(heading), bold
 
 
-def unfiled_laters(lines):
+def unfiled_laters(lines, skip=()):
     """[(number, question)] of the questions of questions.md with more `Later:`
     lines than `Issue:` lines, entries cut as the judge loop's question_entries
     cuts them; the question is '' for text before the first one."""
@@ -807,7 +807,7 @@ def unfiled_laters(lines):
             continue
         if not entries:
             entries.append([0, 0, ""])
-        if issue:
+        if issue and int(issue[1]) not in skip:
             entries[-1][1] += 1
         elif later:
             entries[-1][0] += 1
@@ -896,9 +896,14 @@ def unfiled(root, folder, st, skip=()):
             left.append(clean(f"[{said}]", 60))
     for _, line in outside_fences(texts["changes.md"]):
         row = FOLLOWUP_ROW.fullmatch(line.rstrip())
-        if row and not NOTHING.fullmatch(row[1]) and not FILED.search(line.rstrip()):
+        if not row or NOTHING.fullmatch(row[1]):
+            continue
+        marks = FILED.search(line.rstrip())
+        if not marks or not any(
+            int(n) not in skip for n in re.findall(r"#([0-9]+)", marks[0])
+        ):
             left.append(f"followup row: {clean(line.strip(), 60)}")
-    for n, q in unfiled_laters(texts["questions.md"]):
+    for n, q in unfiled_laters(texts["questions.md"], skip):
         said = f' ("{clean(q, 40)}")' if q else ""
         left.append(f"decision for later: question {n}{said}")
     return left, ""

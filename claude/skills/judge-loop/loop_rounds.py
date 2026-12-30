@@ -462,13 +462,16 @@ def cmd_brief(args):
     # the record of the brief it ran on
     ran = saved_roles(loop) if kept else []
     old = st["pending"].get("models", {})
-    st["pending"]["models"] = {
-        role: old[role]
-        if role in ran and role in old
-        else dict(zip(("model", "why"), judge_model(loop, role, mode), strict=True))
-        for role, mode in modes.items()
-        if mode != "skipped"
-    }
+    models = {}
+    for role, mode in modes.items():
+        if mode == "skipped":
+            continue
+        if role in ran and role in old:
+            models[role] = old[role]
+        else:
+            model, why = judge_model(loop, role, mode)
+            models[role] = {"model": model, "why": why}
+    st["pending"]["models"] = models
     loop.check_size()
     if not kept:
         if stale:

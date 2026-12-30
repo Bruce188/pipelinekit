@@ -660,7 +660,7 @@ def sweep_fields_ok(st):
     ):
         return False
     names = ("first", "final")[: len(steps)]
-    if not all(sweep_step_ok(s, w) for s, w in zip(steps, names, strict=True)):
+    if not all(sweep_step_ok(step, names[i]) for i, step in enumerate(steps)):
         return False
     if steps[0]["state"] == "not needed":
         return False
@@ -1265,11 +1265,20 @@ def checkout_steps(loop):
         b"\0"
     )
     if any(others):
-        tracked = set(
-            git.run("ls-tree", "-rz", "--name-only", target).stdout.split(b"\0")
-        )
+        # Include trees for files that block a directory, but only check
+        # file ancestors: sharing the directory itself is harmless.
+        tracked, files = set(), set()
+        for row in git.run("ls-tree", "-rtz", target).stdout.split(b"\0"):
+            if row:
+                meta, path = row.split(b"\t", 1)
+                tracked.add(path)
+                if not meta.startswith(b"040000 "):
+                    files.add(path)
         for path in others:
-            if path and path in tracked:
+            if path and (
+                path in tracked
+                or any(path[:i] in files for i, c in enumerate(path) if c == ord("/"))
+            ):
                 shown = shlex.quote(os.fsdecode(path))
                 steps.append(
                     f"move {shown if shown.isprintable() else ascii(shown)} aside"

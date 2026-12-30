@@ -131,9 +131,11 @@ def test_a_later_item_does_not_lower_the_score(sb):
         run,
         0,
         "Done: 10 from every judge in 3 rounds. "
-        "branch feat/1-x: not pushed. Next: loop.py leftovers --file "
-        f"(later items in {REL}/followups.md), push the branch, open its pull "
-        "request, loop.py finish, then the acceptance test.",
+        "branch feat/1-x: not pushed. "
+        "branch feat/1-x: cannot check its pull request (gh is not installed). "
+        "Next: loop.py leftovers --file "
+        f"(later items in {REL}/followups.md), push the branch, fix gh "
+        "(gh auth status), loop.py finish, then the acceptance test.",
     )
     status = json.loads(sb.run("status", "--json").out)
     assert status["later"] == 3

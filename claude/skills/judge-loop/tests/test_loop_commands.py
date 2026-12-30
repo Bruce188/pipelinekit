@@ -128,7 +128,10 @@ def test_status_of_a_skip_gives_its_reason(sb, flags, asked):
 def test_resume_adds_rounds_to_a_spent_budget(sb, extra):
     run = play(sb, "build", 1, [9], blocking=True)
     assert run.last == loop.BLOCKED.replace(
-        " Next:", " branch feat/1-x: not pushed. Next:"
+        " Next:",
+        " branch feat/1-x: not pushed. "
+        "branch feat/1-x: cannot check its pull request (gh is not installed). "
+        "Next:",
     ), run
     run = sb.run("resume", "--note", "two more", "--rounds", extra)
     assert run.code == 0, run
@@ -252,7 +255,12 @@ def test_brief_and_round_wait_for_the_decision(sb, outcome, command, line):
     run = sb.run(command)
     expected = getattr(loop, line)
     if outcome != "ask":
-        expected = expected.replace(" Next:", " branch feat/1-x: not pushed. Next:")
+        expected = expected.replace(
+            " Next:",
+            " branch feat/1-x: not pushed. "
+            "branch feat/1-x: cannot check its pull request (gh is not installed). "
+            "Next:",
+        )
     assert (run.code, run.last) == (3, expected), run
     assert snapshot(folder) == before
 

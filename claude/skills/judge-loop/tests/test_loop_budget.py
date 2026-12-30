@@ -210,7 +210,9 @@ def test_the_loop_stops_at_its_token_budget(sb):
     assert run.last == (
         "STOP: the token budget is reached: 2.48M of 2.5M weighted tokens used, and "
         "the next round (about 60k) would pass it. "
-        "branch feat/1-x: not pushed. Next: ask the user whether to "
+        "branch feat/1-x: not pushed. "
+        "branch feat/1-x: cannot check its pull request (gh is not installed). "
+        "Next: ask the user whether to "
         "spend more (the skill's options for the token budget); then loop.py resume "
         "--tokens N, accept or abandon."
     )
