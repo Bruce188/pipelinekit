@@ -20,7 +20,7 @@ def strength(v):
 
 
 def old_update(items, entries, partial, n, judge):
-    """Independent old counted record for the generated fields, plus fix 6."""
+    """Independent counted record, including wording omitted by a part read."""
     for key, entry in entries.items():
         prior = items.get(key)
         if partial and prior and live(prior) and file(prior) != file(entry):
@@ -29,9 +29,20 @@ def old_update(items, entries, partial, n, judge):
                 i += 1
             items[f"{key}-{i}"] = items.pop(key)
         v = items.setdefault(key, dict(first=n, settled={}))
+        if not partial or not v.get("open") or not live(v):
+            v.pop("held_texts", None)
+        elif v["problem"] != entry["problem"]:
+            text = {
+                k: v[k] for k in ("problem", "evidence", "fix", "check", "pr") if k in v
+            }
+            text.update(text_round=v["last"], judge=judge)
+            v.setdefault("held_texts", {}).setdefault("others", []).insert(0, text)
         if v["settled"]:
             v["settled"]["raised_again"] = v["settled"]["raised_again"] or n
+        previous = v.get("about")
         v.update({k: x for k, x in entry.items() if k != "id"})
+        if v.get("held_texts") and v["about"] == "other":
+            v["about"] = previous
         v.update(last=n, open=True, needed=True)
         if "+" in judge:
             v["judge"] = judge
