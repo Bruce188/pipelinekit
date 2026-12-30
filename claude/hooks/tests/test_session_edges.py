@@ -39,3 +39,22 @@ def test_background_launch_with_json_whitespace(home, tmp_path):
     )
     path.write_bytes(path.read_bytes().replace(b'":true', b'":\ttrue'))
     assert run(home, path) is None
+
+
+def test_overlapping_stops_emit_one_line(home, tmp_path, monkeypatch, capsys):
+    import runpy
+
+    path = transcript(tmp_path, boundary(), call(150_000))
+    hook = runpy.run_path(str(home / "fresh-session.py"))
+    env = hook["main"].__globals__
+    payload = {"session_id": "s1", "transcript_path": str(path)}
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setitem(env, "hook_input", lambda: payload)
+
+    def overlapping_scan(*args, **kwargs):
+        assert run(home, path)["decision"] == "block"
+        return hook["scan"](*args, **kwargs)
+
+    monkeypatch.setitem(env, "scan", overlapping_scan)
+    hook["main"]()
+    assert capsys.readouterr().out == ""

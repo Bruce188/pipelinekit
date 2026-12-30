@@ -33,6 +33,7 @@ transcript.py, next to this file, reads the transcript.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import heapq
 import json
 import os
@@ -551,9 +552,23 @@ def last_suggestion(path):
     return data if isinstance(data, dict) else None
 
 
-def remember(path, **state):
+def remember(path, saved, **state):
+    """Commit only if no competing Stop has updated this session."""
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        if (last_suggestion(path) or {}) != saved:
+            return False
+        write_state(path, state)
+    finally:
+        os.close(fd)
+    prune(folder)
+    return True
+
+
+def write_state(path, state):
     tmp = f"{path}.{os.getpid()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -562,7 +577,6 @@ def remember(path, **state):
     finally:
         with contextlib.suppress(OSError):
             os.remove(tmp)
-    prune(folder)
 
 
 def prune(folder):
@@ -663,18 +677,20 @@ def say(line, offer, path):
     print(json.dumps(out))
 
 
-def notify(state, seen, line, offer, path):
+def notify(state, saved, seen, line, offer, path):
     """Save before asking. An exclusive marker survives a lost JSON file."""
     asked = seen.get("asked") is True
     try:
-        remember(state, **dict(seen, asked=True))
+        if not remember(state, saved, **dict(seen, asked=True)):
+            return
     except OSError:
         return
-    try:
-        with open(state + ".asked", "x"):
-            pass
-    except OSError:
-        asked = True
+    if not asked:
+        try:
+            with open(state + ".asked", "x"):
+                pass
+        except OSError:
+            asked = True
     say(line, "" if asked else offer, path)
 
 
@@ -731,7 +747,7 @@ def main():
         if result is None:
             if visit:
                 with contextlib.suppress(OSError):
-                    remember(state, **seen)
+                    remember(state, saved, **seen)
             return
         full = no_room(restarts, warned)
         if prefix and not entrypoint and (full or suggest):
@@ -742,7 +758,7 @@ def main():
         return
     if full:
         line, seen["full"] = full
-        notify(state, seen, line, FULL_OFFER, path)
+        notify(state, saved, seen, line, FULL_OFFER, path)
         return
     if not suggest:
         return
@@ -750,7 +766,7 @@ def main():
     if running or not first or seen.get("prompt") == prompt:
         return
     seen["prompt"] = prompt
-    notify(state, seen, suggestion(tokens, first), OFFER, path)
+    notify(state, saved, seen, suggestion(tokens, first), OFFER, path)
 
 
 if __name__ == "__main__":
