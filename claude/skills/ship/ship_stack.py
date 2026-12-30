@@ -65,6 +65,7 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import ship_rest  # noqa: E402
 from ship_base import (  # noqa: E402
     DEPLOY_WORDS,
     MAINLINES,
@@ -74,6 +75,8 @@ from ship_base import (  # noqa: E402
     TOPIC_PREFIXES,
     WORK_BASES,
     WORK_PREFIXES,
+    gh_name,
+    gh_run,
     git_said,
     run,
     short,
@@ -378,14 +381,17 @@ def retarget(repo, merged, into, login):
     by_hand = f"set the base of each pull request on {merged} to {into} by hand"
     if rc:
         return [
-            f"Not moved: gh pr list failed ({first_line(err or out, rc)}); {by_hand}."
+            f"Not moved: {gh_name('pr list')} failed ({first_line(err or out, rc)}); "
+            f"{by_hand}."
         ]
     try:
         found = json.loads(out or "[]")
     except ValueError:
         found = None
     if not isinstance(found, list):
-        return [f"Not moved: gh pr list gave an unreadable answer; {by_hand}."]
+        return [
+            f"Not moved: {gh_name('pr list')} gave an unreadable answer; {by_hand}."
+        ]
     lines, me = [], None
     for entry in found:
         number = entry.get("number") if isinstance(entry, dict) else None
@@ -404,8 +410,8 @@ def retarget(repo, merged, into, login):
         if rc:
             why = first_line(err or out, rc)
             lines.append(
-                f"Not moved: #{number}: gh pr edit failed ({why}); set its base to "
-                f"{into} by hand."
+                f"Not moved: #{number}: {gh_name('pr edit')} failed ({why}); "
+                f"set its base to {into} by hand."
             )
             continue
         rc, out, err = repo.gh("pr", "update-branch", str(number), timeout=120)
@@ -413,7 +419,8 @@ def retarget(repo, merged, into, login):
             why = first_line(err or out, rc)
             branch = entry.get("headRefName") or "its branch"
             lines.append(
-                f"Moved #{number} to {into}, not updated: gh pr update-branch failed "
+                f"Moved #{number} to {into}, not updated: "
+                f"{gh_name('pr update-branch')} failed "
                 f"({why}); merge {into} into {branch} by hand (never rebase)."
             )
             continue
@@ -545,7 +552,7 @@ class Repo:
 
 
 def gh_json(repo, args, what):
-    rc, out, err = run(["gh", *args], cwd=repo.cwd, timeout=GH_TIMEOUT)
+    rc, out, err = ship_rest.call(args, repo.cwd, GH_TIMEOUT, gh_run)
     if rc:
         raise Stop(f"gh could not read {what}: {why(err or out, rc)}", 2)
     try:

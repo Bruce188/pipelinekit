@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import ship_rest
 from ship_ci import runs_for, runs_on_prs, starts_when_ready
 
 SCHEMA = 1
@@ -29,6 +31,11 @@ METHODS = {
 }
 PASSING = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 FAILING = {"FAILURE", "ERROR"}
+
+
+def gh_name(command):
+    """Report the interface actually used when a GitHub command failed."""
+    return "gh api" if ship_rest.rest_only() else f"gh {command}"
 
 
 def wordset(text):
@@ -459,6 +466,10 @@ def progress(line):
     print(line, file=sys.stderr, flush=True)
 
 
+def gh_run(args, cwd, timeout):
+    return run(["gh", *args], cwd=cwd, timeout=timeout)
+
+
 class Repo:
     """The checkout ship.py runs in, with its git and gh calls."""
 
@@ -487,11 +498,11 @@ class Repo:
         return out
 
     def gh(self, *args, timeout=30):
-        return run(["gh", *args], cwd=self.root, timeout=timeout)
+        return ship_rest.call(args, self.root, timeout, gh_run)
 
     def gh_json(self, *args):
         rc, out, err = self.gh(*args)
-        what = "gh " + " ".join(args[:2])
+        what = gh_name(" ".join(args[:2]))
         if rc:
             raise ToolError(f"{what}: {said(err or out, rc)}")
         try:
@@ -508,13 +519,13 @@ class Repo:
         if rc and "no pull requests found" in err.lower():
             return None
         if rc:
-            raise ToolError(f"gh pr view: {said(err or out, rc)}")
+            raise ToolError(f"{gh_name('pr view')}: {said(err or out, rc)}")
         try:
             data = json.loads(out)
         except ValueError as exc:
-            raise ToolError("gh pr view: unreadable answer") from exc
+            raise ToolError(f"{gh_name('pr view')}: unreadable answer") from exc
         if not isinstance(data, dict):
-            raise ToolError("gh pr view: unreadable answer")
+            raise ToolError(f"{gh_name('pr view')}: unreadable answer")
         return data
 
     def default_branch(self):
@@ -528,6 +539,11 @@ class Repo:
         if self._info is None:
             self._info = self.gh_json("repo", "view", "--json", REPO_FIELDS)
         return self._info
+
+    def forget(self):
+        """Read the repository and the linked issues from GitHub again."""
+        self._info = None
+        self.__dict__.pop("_links", None)
 
     def user(self):
         if self._user is None:
@@ -609,12 +625,12 @@ def load_record(path):
     return data
 
 
-def ensure_ignored(repo):
+def ensure_ignored(repo, folder="docs/uat/"):
     """Test records and reports are local working notes: keep them out of git.
 
     Returns why the exclude line could not be added, or an empty string.
     """
-    if repo.try_git("check-ignore", "-q", "docs/uat/")[0] == 0:
+    if repo.try_git("check-ignore", "-q", folder)[0] == 0:
         return ""
     rc, out, err = repo.try_git("rev-parse", "--git-path", "info/exclude")
     if rc:
@@ -625,10 +641,10 @@ def ensure_ignored(repo):
         exclude.parent.mkdir(parents=True, exist_ok=True)
         old = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
         gap = "" if not old or old.endswith("\n") else "\n"
-        exclude.write_text(f"{old}{gap}docs/uat/\n", encoding="utf-8")
+        exclude.write_text(f"{old}{gap}{folder}\n", encoding="utf-8")
     except (OSError, ValueError) as exc:
         why = getattr(exc, "strerror", None) or str(exc)
-        return f"could not add docs/uat/ to {out}: {why}"
+        return f"could not add {folder} to {out}: {why}"
     return ""
 
 
@@ -674,6 +690,11 @@ def stop_reason(rounds):
             left = ", ".join(sorted(names[key] for key in stuck))
             return f"{left} still open after two fix attempts"
     return ""
+
+
+def criteria_digest(items):
+    """Bind the entire ordered checklist, including issue numbers, before hiding."""
+    return hashlib.sha256(json.dumps(items, separators=(",", ":")).encode()).hexdigest()
 
 
 def cmd_record(args, repo, behind=None, green=None, criteria=None):
@@ -722,6 +743,8 @@ def cmd_record(args, repo, behind=None, green=None, criteria=None):
     )
     if covered:
         rounds[-1]["criteria"] = covered
+        if data.get("imported"):
+            rounds[-1]["criteria_sha256"] = criteria_digest(covered)
     data.update(schema=SCHEMA, branch=repo.branch)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

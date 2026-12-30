@@ -19,6 +19,7 @@ import subprocess
 from types import SimpleNamespace
 
 from loop_closed import *
+from loop_import import issue_create, over_rest
 
 QUESTIONS = "questions.md"
 PLAN_SETTLED = "plan-settled.md"
@@ -189,17 +190,17 @@ LEFT_OUT_LINE = "Left out without an issue: {line}"
 FOLLOWUP_LINE = "Follow-up without an issue: {line}"
 LEFT_OUT_HOLD = (
     "Not done: {n} of the plan's left-out work {verb} no issue ({rel}/plan.md, "
-    "## Left out). Next: open an issue for each (gh issue create) and add (#N) "
+    "## Left out). Next: open an issue for each ({cmd}) and add (#N) "
     "to its line in {rel}/plan.md, changing nothing else; then loop.py round."
 )
 FOLLOWUP_HOLD = (
     "Refused: {n} in {rel}/changes.md {verb} no issue, so the loop cannot end "
-    "done. Next: open an issue for each (gh issue create), add (#N) to the row, "
+    "done. Next: open an issue for each ({cmd}), add (#N) to the row, "
     "then loop.py round."
 )
 UNFILED_FINISH = (
     "STOP: {n} {verb} no issue. Next: loop.py leftovers --file opens one for "
-    "each and adds (#N) to its line; or open each by hand (gh issue create) and "
+    "each and adds (#N) to its line; or open each by hand ({cmd}) and "
     "add (#N) to its line in {rel}/{file}{rest}; then loop.py finish."
 )
 NOT_BUILT = (
@@ -331,14 +332,24 @@ def hold_unfiled(loop, lines):
     if loop.kind == "build":
         say_unfiled(loop, lines)
         rows = count(len(lines), "followup: row")
-        raise Exit(2, FOLLOWUP_HOLD.format(n=rows, rel=loop.rel, verb=verb(len(lines))))
+        raise Exit(
+            2,
+            FOLLOWUP_HOLD.format(
+                cmd=issue_create(), n=rows, rel=loop.rel, verb=verb(len(lines))
+            ),
+        )
 
 
 def left_out_hold(loop, lines):
     """The Exit of a plan round held for left-out work without an issue."""
     say_unfiled(loop, lines)
     n = count(len(lines), "line")
-    return Exit(1, LEFT_OUT_HOLD.format(n=n, rel=loop.rel, verb=verb(len(lines))))
+    return Exit(
+        1,
+        LEFT_OUT_HOLD.format(
+            cmd=issue_create(), n=n, rel=loop.rel, verb=verb(len(lines))
+        ),
+    )
 
 
 def hold_plan(loop, rnd):
@@ -378,7 +389,7 @@ def held_check(loop, briefing):
             2,
             f"Refused: the plan passed round {hold['round']} and waits only for "
             f"issue numbers ({count(len(lines), 'line')} without one). Next: open "
-            f"an issue for each (gh issue create) and add (#N) to its line in "
+            f"an issue for each ({issue_create()}) and add (#N) to its line in "
             f"{loop.rel}/plan.md, changing nothing else; then loop.py round.",
         )
     if briefing:
@@ -673,12 +684,20 @@ def run_gh(ctx, args, timeout=GH_TIMEOUT):
         return None, f"gh gave no answer in {timeout} seconds"
     except (OSError, subprocess.SubprocessError):
         return None, "gh did not run"
+    again = over_rest(args, ctx.root, timeout, proc.returncode, text_of(proc.stderr))
+    if again:
+        code, out, err = again
+        return (None, f"gh api: {clean(err, 160)}") if code else (out, "")
     if proc.returncode:
         said = clean(proc.stderr.decode("utf-8", "replace"), 160)
         return None, f"gh failed with code {proc.returncode}" + (
             f": {said}" if said else ""
         )
     return proc.stdout.decode("utf-8", "replace"), ""
+
+
+def text_of(data):
+    return data.decode("utf-8", "replace")
 
 
 def gh_json(ctx, args):
@@ -1216,6 +1235,7 @@ def check_finish(loop, entries):
         raise Exit(
             3,
             UNFILED_FINISH.format(
+                cmd=issue_create(),
                 n=count(k, "left-out line" if plan else "followup: row"),
                 verb=verb(k),
                 rel=loop.rel,

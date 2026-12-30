@@ -1052,3 +1052,10 @@ def test_off_on_the_base_writes_nothing(sb):
         )
     assert not (sb.root / "docs").exists()
     assert (exclude.read_bytes() if exclude.exists() else None) == before
+
+
+def test_cloud_view_hint(sb, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_REMOTE", "true")
+    sb.fake_gh(code=1, err="offline")
+    run = sb.start_build()
+    assert "note: gh api" in run.out and "gh pr view" not in run.out

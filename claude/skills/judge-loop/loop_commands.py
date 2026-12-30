@@ -11,6 +11,7 @@ import sys
 import traceback
 from pathlib import Path
 
+from loop_import import imported_line, issue_create
 from loop_rounds import *
 
 # status -----------------------------------------------------------------------
@@ -61,7 +62,7 @@ def next_text(loop):
         return "loop.py round."
     if st.get("held"):
         return (
-            f"open an issue for each left-out line named above (gh issue create) "
+            f"open an issue for each left-out line named above ({issue_create()}) "
             f"and add (#N) to it in {loop.rel}/plan.md, changing nothing else; "
             "then loop.py round."
         )
@@ -135,6 +136,7 @@ def status_data(loop):
         "retries": waiting_steps(loop),
         "defaults": defaults_of(loop.text(QUESTIONS), st.get("answer_forms", False)),
         "sweep": st.get("sweep"),
+        "imported": st.get("imported") or {},
         "stop": st.get("stop"),
         "warnings": missing_area_notes(loop),
         "unfiled": unfiled_work(loop),
@@ -165,6 +167,8 @@ def cmd_status(args):
     say(f"Loop: {loop.kind} {loop.name} in {loop.rel}/")
     if loop.kind == "build":
         say(f"Branch: {show_branch(st['branch'])}, base {show_branch(st['base'])}")
+    if imported_line(st):
+        say(imported_line(st))
     if st.get("stack"):
         say(f"Stack: {stack_list(st['stack'])}")
     if st["outcome"] == "skip":

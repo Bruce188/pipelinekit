@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from loop_import import imported_ok
 from loop_panels import *
 from loop_text import *
 
@@ -962,6 +963,7 @@ def state_ok(st, kind, name, git):
         and stop_fields_ok(st)
         and issue_fields_ok(st)
         and new_fields_ok(st)
+        and imported_ok(st)
     )
 
 

@@ -272,7 +272,14 @@ class Sandbox:
         }
         for key, value in env.items():
             monkeypatch.setenv(key, value)
-        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GH_TOKEN"):
+        # a cloud session sets CLAUDE_CODE_REMOTE, which changes the gh advice
+        for key in (
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GH_TOKEN",
+            "CLAUDE_CODE_REMOTE",
+        ):
             monkeypatch.delenv(key, raising=False)
         for name in loop.AGENT_NAMES:
             source = AGENTS / f"{name}.md"

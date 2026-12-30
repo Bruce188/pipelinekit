@@ -31,7 +31,7 @@ import os
 import re
 import subprocess
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 HOOK = "pre-push"
 RULE = "pre-push.pr-merged-by-push"
@@ -41,6 +41,9 @@ REFUSE = 3
 TIMEOUT = 5
 SSH_TIMEOUT = 2
 LIMIT = 1000  # open pull requests read per pushed branch
+PAGE = 100  # and per page of GitHub's REST API
+# What gh says where a session has no GraphQL API, which `gh pr` needs.
+NO_GRAPHQL = re.compile(r"graphql[^\n]{0,80}not available", re.I)
 GITHUB = {"github.com", "www.github.com", "ssh.github.com"}
 PART = r"(?!\.)[A-Za-z0-9_.-]{1,100}"
 OWNER_REPO = re.compile(rf"{PART}/{PART}")
@@ -187,8 +190,16 @@ def open_prs(repo: str, base: str) -> list[dict]:
     env = dict(os.environ, GH_PROMPT_DISABLED="1", NO_COLOR="1")
     if repo.startswith("github.com/"):
         env.pop("GH_HOST", None)  # --repo names the host; GH_HOST must not move it
+    p = run_gh(cmd, env)
+    if p.returncode and NO_GRAPHQL.search(p.stderr or ""):
+        return open_prs_rest(repo, base, env)
+    return rows(p)
+
+
+def run_gh(cmd: list[str], env: dict) -> subprocess.CompletedProcess:
+    """What gh answered (raises Skip when it gave no answer)."""
     try:
-        p = subprocess.run(
+        return subprocess.run(
             cmd,
             capture_output=True,
             text=True,
@@ -204,6 +215,28 @@ def open_prs(repo: str, base: str) -> list[dict]:
         raise Skip(f"gh gave no answer within {TIMEOUT} s") from None
     except OSError as err:
         raise Skip(f"gh could not run: {err.strerror or err}") from None
+
+
+def open_prs_rest(repo: str, base: str, env: dict) -> list[dict]:
+    """open_prs in a cloud session, where only `gh api` answers."""
+    host, _, name = repo.partition("/")
+    more = [] if host == "github.com" else ["--hostname", host]
+    path = f"repos/{name}/pulls?state=open&base={quote(base, safe='')}"
+    out: list[dict] = []
+    for page in range(1, LIMIT // PAGE + 1):
+        where = f"{path}&per_page={PAGE}&page={page}"
+        found = rows(run_gh(["gh", "api", *more, where], env))
+        for pr in found:
+            head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
+            names = {"headRefName": head.get("ref"), "headRefOid": head.get("sha")}
+            out.append({"number": pr.get("number"), **names})
+        if len(found) < PAGE:
+            break
+    return out
+
+
+def rows(p: subprocess.CompletedProcess) -> list[dict]:
+    """The entries of the list gh printed (raises Skip when it is none)."""
     if p.returncode:
         raise Skip(f"gh failed: {first_line(p.stderr or p.stdout)}")
     try:

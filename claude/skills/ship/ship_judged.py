@@ -787,8 +787,17 @@ def pass_reason(st, sha, before):
     )
 
 
+def came_from(data):
+    """'imported from <account>, ...' for a record `ship.py import` stored, or ''."""
+    stamp = data.get("imported")
+    if not isinstance(stamp, dict):
+        return ""
+    who, made, when = (stamp.get(k) for k in ("account", "made_in", "exported_at"))
+    return f"imported from {clean(who, 40)}, {clean(made, 20)}, {clean(when, 20)}"
+
+
 def additions(st):
-    out = []
+    out = [came_from(st)] if came_from(st) else []
     n, blocking = settled_counts(st)
     if n:
         out.append(f"{n} settled ({blocking} blocking)")

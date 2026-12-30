@@ -9,6 +9,7 @@ import json
 import os
 import plistlib
 import re
+import shlex
 from collections import Counter
 from xml.etree import ElementTree
 
@@ -19,7 +20,7 @@ except ImportError:  # before Python 3.11
 
 import ship_stack
 from ship_base import *
-from ship_behind import base_gate, pick_base
+from ship_behind import SHALLOW_REPAIR, base_gate, pick_base
 from ship_checks import (
     current_criteria,
     green_gate,
@@ -32,6 +33,7 @@ from ship_combined import combined_gate
 from ship_judged import (
     READ_FIX,
     base_texts,
+    came_from,
     cannot_read,
     judged_gate,
     read_policy,
@@ -39,6 +41,8 @@ from ship_judged import (
 )
 from ship_links import linked_gate
 from ship_open_work import criteria_gate, owner_hold
+from ship_private import Hider
+from ship_records import STAMP
 
 # ---------------------------------------------------------------- gates
 
@@ -94,13 +98,25 @@ def log_hints(failed):
     return [f"read the log: gh run view {i} --log-failed" for i in ids]
 
 
-def pr_gate(repo, pr):
+def pr_gate(repo, pr, base=""):
     if pr is None:
+        create = "gh pr create --draft"
+        if ship_rest.rest_only():
+            target = pick_base(repo, pr, base)[0]
+            create = (
+                (
+                    "gh api -X POST repos/{owner}/{repo}/pulls -F draft=true "
+                    f"-f head={shlex.quote(repo.branch)} -f base={shlex.quote(target)} "
+                    '-f title="$(git log -1 --format=%s)"'
+                )
+                if target
+                else "specify --base and run ship.py status again"
+            )
         return gate(
             "pr",
             "fail",
             f"no pull request for {repo.branch}: bring it up to date with its base "
-            "(see up-to-date), push, then gh pr create --draft",
+            f"(see up-to-date), push, then {create}",
         )
     state = pr.get("state") or "UNKNOWN"
     if state != "OPEN":
@@ -583,6 +599,9 @@ def changed_files(repo, base):
         "diff", "--raw", "--no-abbrev", "--no-renames", "-z", span
     )
     if rc:
+        # A three-dot diff needs the common ancestor before the lock is read.
+        if repo.try_git("rev-parse", "--is-shallow-repository")[:2] == (0, "true"):
+            return [], SHALLOW_REPAIR
         return [], said(err or out, rc)
     parts = [part for part in out.split("\0") if part]
     files = []
@@ -945,14 +964,30 @@ def tested_gate(repo, head, pr=None, base=""):
     criteria, error = current_criteria(repo, pr)
     if error:
         return gate("tested", "fail", error)
-    missing = missing_criteria(last.get("criteria"), criteria)
+    record = load_record(repo.record_file)
+    if record.get(STAMP):
+        saved = last.get("criteria_sha256")
+        if saved != criteria_digest(criteria):
+            why = "criteria changed" if saved else "import has no criteria digest"
+            detail = f"{why}; repeat the acceptance test"
+            # Display likely additions only after the digest has failed.
+            visible = Hider().walk(criteria)
+            missing = missing_criteria(last.get("criteria"), visible)
+            if missing:
+                detail += "; no passing acceptance result for: " + show_criteria(
+                    missing
+                )
+            return gate("tested", "fail", detail)
+        missing = []
+    else:
+        missing = missing_criteria(last.get("criteria"), criteria)
     if missing:
         detail = f"no passing acceptance result for: {show_criteria(missing)}"
         return gate("tested", "fail", detail)
     word = "criterion" if len(criteria) == 1 else "criteria"
-    return gate(
-        "tested", "pass", f"round {n} passed on {short(head)} ({len(criteria)} {word})"
-    )
+    source = f"; {came_from(record)}" if came_from(record) else ""
+    detail = f"round {n} passed on {short(head)} ({len(criteria)} {word}){source}"
+    return gate("tested", "pass", detail)
 
 
 def record_problem(repo, head):
@@ -963,6 +998,12 @@ def record_problem(repo, head):
     except RecordError as exc:
         return gate("tested", "fail", str(exc)), {}, 0
     where = repo.record_file.relative_to(repo.root).as_posix()
+    if repo.try_git("ls-files", "--", f":(icase){where}")[1]:
+        why = (
+            f"the test record {where} is tracked by git, so it came with the branch "
+            f"and not from a test: git rm --cached {where}, then test again"
+        )
+        return gate("tested", "fail", why), {}, 0
     if not rounds:
         return (
             gate(
@@ -1074,7 +1115,7 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
     `base`: the base to compare with while there is no pull request (--base).
     The standard checks come in their order: green base, acceptance, review.
     """
-    first = pr_gate(repo, pr)
+    first = pr_gate(repo, pr, base)
     if first["state"] != "pass":
         gates = [
             first,

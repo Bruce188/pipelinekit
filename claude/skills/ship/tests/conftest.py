@@ -1,6 +1,7 @@
 """The fixtures of the ship.py tests."""
 
 import pytest
+from cloud_fixtures import Cloud
 from ship_fixtures import (
     Sandbox,
 )
@@ -9,6 +10,11 @@ from ship_fixtures import (
 @pytest.fixture
 def sb(tmp_path):
     return Sandbox(tmp_path)
+
+
+@pytest.fixture
+def cloud(tmp_path):
+    return Cloud(tmp_path)
 
 
 @pytest.fixture(autouse=True)

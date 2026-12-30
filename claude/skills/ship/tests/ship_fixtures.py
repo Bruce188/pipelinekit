@@ -85,6 +85,13 @@ elif kind == ["pr", "view"]:
         if later:
             pr = dict(pr, **later[min(k, len(later) - 1)])
     print(json.dumps(pr))
+elif args[0] == "api" and args[1].startswith("repos/"):
+    found = state.get("rest", {}).get(args[1])
+    if found is None:
+        sys.exit("gh: Not Found (HTTP 404)")
+    if isinstance(found, str):
+        sys.exit(found)
+    print(json.dumps(found))
 elif kind == ["api", "user"]:
     if state.get("user_error"):
         sys.exit(state["user_error"])

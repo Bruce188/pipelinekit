@@ -11,6 +11,9 @@
                                            request, open an issue for the owner
   ship.py green [--base B]                 did the latest CI run on base and head pass
   ship.py combined [--release B]           merge the open stack locally and check it
+  ship.py export                           send this branch's judge loop and test
+                                           record to the machine that merges
+  ship.py import                           check and store what another one sent
 
 Exit codes: 0 ok; 1 a gate or a check failed; 2 usage or tool error; 3 stop and
 ask the user (a review, a release, someone else's pull request, a project that
@@ -38,6 +41,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
+    import ship_cloud
     import ship_stack
     from ship_behind import (
         base_gate,
@@ -59,6 +63,8 @@ try:
         parked_refusal,
         waiting,
     )
+    from ship_rest import rest_only
+    from ship_transfer import add_commands, cmd_export, cmd_import
 except ImportError as e:  # a module missing or broken in the install
     print(
         f"ship.py: cannot load its modules ({e}); install the kit again",
@@ -451,11 +457,22 @@ def login(repo):
         return ""
 
 
-def finish(args, repo, pr, head_due=False):
+def check_again(args, repo):
+    """Every gate once more, from GitHub as it is now; Stopped when one fails."""
+    repo.forget()
+    pr = repo.pr()
+    gates = evaluate(repo, pr, args.allow_no_checks)
+    print(render(repo, pr, gates))
+    if verdict(gates):
+        raise ship_cloud.Stopped(refusal(gates), verdict(gates))
+
+
+def finish(args, repo, pr, head_due=False, checked=""):
     """Every gate holds: mark ready, watch, merge. The outcome is the last line.
 
     `head_due`: the CI run on the head only starts once the draft is ready, so
-    the green gate still has to read it after the watch.
+    the green gate still has to read it after the watch. `checked`: the commit
+    of the base the gates were read against, for the merge over REST.
     """
     number, base = str(pr.get("number")), pr.get("baseRefName")
     draft = bool(pr.get("isDraft"))
@@ -471,14 +488,20 @@ def finish(args, repo, pr, head_due=False):
         first = ""
         if draft:
             first = f"mark #{number} ready, watch it for {settle:g} s, then "
+        if rest_only():
+            cmd = ship_cloud.command(number, repo.head, method, subject)
         print(f"Dry run. Would {first}run: gh {shlex.join(cmd)}")
         return 0
-    undrafted = ""
+    undrafted = between = ""
     if draft:
         rc, out, err = repo.gh("pr", "ready", number)
+        if rc and rest_only() and ship_cloud.forbidden(err):
+            exc = ship_cloud.may_not(number, said(err or out, rc))
+            print(ship_cloud.last_line(repo, number, exc, False))
+            return exc.code
         if rc:
             why = said(err or out, rc).rstrip(".")
-            print(f"Not merged: gh pr ready failed: {why}.")
+            print(f"Not merged: {gh_name('pr ready')} failed: {why}.")
             return EXIT_TOOL
         undrafted = f" #{number} is no longer a draft."
     # Marking the draft ready starts a run only where a workflow runs on pull
@@ -490,6 +513,10 @@ def finish(args, repo, pr, head_due=False):
             print(f"  {hint}")
         if problem["gate"] in ("pr", "draft"):
             undrafted = ""
+        elif rest_only() and problem["stop"]:
+            exc = ship_cloud.stopped(problem)
+            print(ship_cloud.last_line(repo, number, exc, draft))
+            return exc.code
         if problem["stop"]:
             print(f"STOP: {problem['detail']}.{undrafted} Ask the user.")
             return EXIT_STOP
@@ -504,11 +531,26 @@ def finish(args, repo, pr, head_due=False):
             print(f"  {hint}")
         print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}")
         return verdict([again])
-    rc, out, err = repo.gh(*cmd, timeout=120)
-    if rc:
-        why = said(err or out, rc).rstrip(".")
-        print(f"Not merged: gh pr merge failed: {why}.{undrafted}")
-        return EXIT_FAIL
+    if rest_only():
+        try:
+            between = ship_cloud.merge(
+                repo,
+                pr,
+                method,
+                subject,
+                checked,
+                lambda: check_again(args, repo),
+                args.allow_no_checks,
+            )
+        except ship_cloud.Stopped as exc:
+            print(ship_cloud.last_line(repo, number, exc, draft))
+            return exc.code
+    else:
+        rc, out, err = repo.gh(*cmd, timeout=120)
+        if rc:
+            why = said(err or out, rc).rstrip(".")
+            print(f"Not merged: gh pr merge failed: {why}.{undrafted}")
+            return EXIT_FAIL
     done = f"Merged #{number} into {base} ({method}) at {short(repo.head)}."
     # Said at once: the follow-up below can take a while, and the merge stands
     # whatever it finds. The outcome is still the last line.
@@ -519,16 +561,42 @@ def finish(args, repo, pr, head_due=False):
         repo, pr.get("headRefName"), base, lambda: login(repo)
     ):
         print(line)
-    print(done if args.stay else f"{done} {update_base(repo, base)}")
-    return 0
+    now = "" if args.stay else f" {update_base(repo, base)}"
+    print(f"{done}{now}{between and ' '}{between}")
+    return EXIT_FAIL if between else 0
+
+
+def full_run(gates):
+    """Where the full test run of this commit stands, for whoever merges."""
+    green = next(g for g in gates if g["gate"] == "green")
+    if gates[-1].get("coming"):
+        return "Full test run: CI starts once the draft is ready; it is read there."
+    if green["detail"].startswith("CI passed on "):
+        return f"Full test run: {green['detail']}; nothing to run on this machine."
+    return (
+        f"Full test run: CI has none to read ({green['detail']}): run the project's "
+        "tests on this machine, as before."
+    )
 
 
 def cmd_merge(args, repo):
     pr = repo.pr()
     gates = evaluate(repo, pr, args.allow_no_checks)
+    checked = ship_cloud.tip_of(repo, (pr or {}).get("baseRefName") or "")
     before_ci = gates[:-1]
+    if rest_only() and verdict(before_ci) == 0:
+        # Said before the wait for CI, and before anything is changed.
+        try:
+            ship_cloud.may_merge(repo, pr, merge_plan(repo, pr, args)[0])
+        except ship_cloud.Stopped as exc:
+            print(render(repo, pr, gates))
+            print(ship_cloud.last_line(repo, pr.get("number"), exc, False))
+            return exc.code
     if verdict(before_ci) == 0 and not args.dry_run:
         ci, seen = wait_for_ci(repo, args.timeout, args.grace, args.allow_no_checks)
+        if rest_only() and seen and seen.get("title") != pr.get("title"):
+            print("STOP: title changed since the release check. Ask the user.")
+            return EXIT_STOP
         pr = seen or pr
         if ci.get("coming"):
             # Only skipped checks on a draft: go on to mark it ready, which
@@ -558,7 +626,8 @@ def cmd_merge(args, repo):
                 print(line)
         print(refusal(gates))
         return code
-    return finish(args, repo, pr, bool(gates[-1].get("coming")))
+    print(full_run(gates))
+    return finish(args, repo, pr, bool(gates[-1].get("coming")), checked)
 
 
 # ---------------------------------------------------------------- entry
@@ -645,6 +714,7 @@ def build_parser():
         help="also merge other people's pull requests (left out by "
         "default: their code runs on this machine)",
     )
+    add_commands(sub, branch_name)
     for cmd in (status, record, green):
         cmd.add_argument(
             "--base",
@@ -804,6 +874,8 @@ COMMANDS = {
     "park": cmd_park,
     "green": cmd_green,
     "combined": cmd_combined,
+    "export": cmd_export,
+    "import": cmd_import,
 }
 
 

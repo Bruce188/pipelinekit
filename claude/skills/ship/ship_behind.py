@@ -29,6 +29,7 @@ from ship_judged import (
     show_branch,
 )
 
+SHALLOW_REPAIR = "this clone is shallow. Run git fetch --unshallow"
 NAME = "up-to-date"
 # What git refuses in a branch name (git check-ref-format), and a leading "-".
 BAD_NAME = re.compile(
@@ -80,9 +81,9 @@ def target_name(repo, base):
 
 def default_base(repo):
     """(the default branch, why it could not be told)."""
-    failed = "gh repo view names no default branch"
     try:
         info = repo.info() or {}
+        failed = f"{gh_name('repo view')} names no default branch"
         ref = info.get("defaultBranchRef") if isinstance(info, dict) else None
         base = ref.get("name") if isinstance(ref, dict) else ""
     except ToolError as exc:
@@ -326,6 +327,8 @@ def check_base(repo, pr, asked="", cmd="status"):
             f"{why(err, rc)}; check the "
             "base and the remote, then run ship.py status again"
         )
+    if repo.try_git("rev-parse", "--is-shallow-repository")[:2] == (0, "true"):
+        return failed(SHALLOW_REPAIR)
     reason, error = shared(repo, pr, base)
     if error:
         name = show_branch(repo.branch)

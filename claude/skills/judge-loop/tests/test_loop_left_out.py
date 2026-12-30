@@ -529,3 +529,10 @@ def test_status_reads_each_loop_state_once(sb):
     run = sb.run("status", "--kind", "plan", "--name", "p1")
     assert "plan p1: judged, not built" in run.out
     assert seen and len(seen) == len(set(seen)), seen
+
+
+def test_cloud_issue_hint(sb, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_REMOTE", "true")
+    sb.start_plan("p1", plan=PLAN)
+    run = sb.judge({"general": 10}, "plan", "p1")
+    assert "gh api" in run.last and "gh issue create" not in run.last
