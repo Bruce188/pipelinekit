@@ -5,8 +5,9 @@ workflow that does not cancel superseded runs, and a job that installs
 dependencies after a setup action without a cache. The files are read, never
 run, by a small reader of the plain YAML that workflows are written in. A file
 in any other form (anchors, tabs, a job in braces) is counted as not read. A
-reusable workflow gives no finding, and a job with a composite action of the
-project or a runner of its own gives none about the cache.
+reusable workflow gives no finding. A job gives none about the cache when its
+runner is not known to be GitHub's, when it uses an action of the project
+(`uses: ./...`), or when an action the scan does not know runs before the install.
 """
 
 from __future__ import annotations
@@ -28,24 +29,67 @@ QUOTED = re.compile(r"""("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s*(?:#.*)?""")
 PLAIN = re.compile(r"[A-Za-z0-9_./$]")  # the start of a text without quotes
 PULL_REQUEST = re.compile(r"(?<![\w-])pull_request(?:_target)?(?![\w-])")
 
-# Setup actions that cache nothing unless told to, and the commands that
-# install what a cache would keep. setup-go caches by itself. A `pip install`
-# of a named tool is left out: it has no lock file to key a cache on.
-FLAGS_ONLY = r"(?:\s+-[^\s;&|]*)*\s*(?:$|[\n;&|#])"
+# Flags with or without a value, and an install that names no package: only
+# flags up to the end of the command. The limit keeps a long line quick to read.
+FLAGS = (
+    r"(?:\s+(?:(?:--(?:prefix|dir|cwd|filter|omit|registry|network-timeout)|-C|-F)"
+    r"\s+[^\s;&|-][^\s;&|]*|-[^\s;&|]*)){0,20}"
+)
+FLAGS_ONLY = FLAGS + r"\s*(?:$|[\n;&|#])"
+NODE = "actions/setup-node"
+# Setup actions that cache nothing unless told to, with the input that turns the
+# cache on and the commands that install what it would keep. A `pip install` of a
+# named tool is left out: it has no lock file to key a cache on.
 INSTALLS = {
-    "actions/setup-node": r"\bnpm\s+ci\b|\b(?:npm|pnpm)\s+(?:install|i)"
-    + FLAGS_ONLY
-    + r"|\byarn\s+(?:install\b|--frozen-lockfile\b|--immutable\b)",
-    "actions/setup-python": r"\bpip3?\s+install\b[^\n;&|]{0,200}?\s(?:-r|--requirement|"
-    r"-e|--editable|[\"']?\.(?=[\s\[\"']|$))|\b(?:poetry\s+install|pipenv\s+(?:install|"
-    r"sync)|uv\s+sync)\b",
-    "actions/setup-dotnet": r"\bdotnet\s+(?:restore|build|test|publish)\b",
-    "actions/setup-java": r"\b(?:mvnw?|gradlew?)\s+(?!-v|--version)\S",
-    "ruby/setup-ruby": r"\bbundle\s+install\b",
+    NODE: (
+        "cache",
+        rf"\bnpm{FLAGS}\s+ci\b|\b(?:npm|pnpm){FLAGS}\s+(?:install|i){FLAGS_ONLY}"
+        rf"|\byarn{FLAGS}\s+install\b"
+        # A bare `yarn` installs too, but only where a command starts:
+        # `npm install -g yarn` does not.
+        r"|(?:^|[\n;&|(])[ \t]*(?:\w+=[^\s;&|]*[ \t]+)*yarn"
+        rf"(?![^\n;&|]*\s-(?:v|h|-version|-help)\b){FLAGS_ONLY}",
+    ),
+    "actions/setup-python": (
+        "cache",
+        r"\bpip3?\s+install\b[^\n;&|]{0,200}?\s(?:-r|--requirement|"
+        r"-e|--editable|[\"']?\.(?=[\s\[\"']|$))|\b(?:poetry\s+install|"
+        r"pipenv\s+(?:install|sync)|uv\s+sync)\b",
+    ),
+    "actions/setup-dotnet": (
+        "cache",
+        r"\bdotnet\s+(?:restore|build|test|publish)\b",
+    ),
+    "actions/setup-java": (
+        "cache",
+        r"\b(?:mvnw?|gradlew?)\s+(?!-v|--version)\S",
+    ),
+    "ruby/setup-ruby": ("bundler-cache", r"\bbundle\s+install\b"),
 }
-INSTALLS = {action: re.compile(rx) for action, rx in INSTALLS.items()}
+INSTALLS = {action: (name, re.compile(rx)) for action, (name, rx) in INSTALLS.items()}
 # Actions that keep a cache; setup-uv and setup-gradle do so without being told.
 CACHING = re.compile(r"cache|setup-uv|setup-gradle|gradle-build-action")
+PNPM = "pnpm/action-setup"  # keeps the pnpm store when its `cache` is on
+# Actions that cache none of the installs above: setup-go keeps Go modules only,
+# the Docker ones image layers. Any other action may cache inside.
+NO_CACHE = {
+    "actions/checkout",
+    "actions/download-artifact",
+    "actions/setup-go",
+    "actions/upload-artifact",
+    "docker/build-push-action",
+    "docker/login-action",
+    "docker/metadata-action",
+    "docker/setup-buildx-action",
+    "docker/setup-qemu-action",
+}
+# The runner names GitHub hosts; any other name may be a runner that keeps files.
+HOSTED = re.compile(
+    r"(?:ubuntu-(?:latest|slim|\d\d\.\d\d)|windows-(?:latest|\d{4}|11)"
+    r"|macos-(?:latest|\d\d(?:\.\d\d)?))(?:-(?:arm|intel|large|xlarge|vs\d{4}))?"
+)
+MATRIX = re.compile(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}")
+CANCEL = re.compile(r"""cancel-in-progress["']?\s*:\s*["']?(\$\{\{|\w*)""")
 
 
 class Unclear(Exception):
@@ -129,13 +173,16 @@ class Reader:
             raise Unclear
         return out
 
-    def deeper(self, indent):
-        """The text of the lines that stand further in than this column."""
+    def deeper(self, indent, glue=" "):
+        """The text of the lines that stand further in than this column.
+
+        YAML joins them with spaces, except in a block after `|`.
+        """
         out = []
         while self.peek()[0] > indent:
             out.append(self.lines[self.i][2])
             self.i += 1
-        return "\n".join(out)
+        return glue.join(out)
 
     def value(self, rest, indent, depth, listed=False):
         if not rest or rest.startswith("#"):
@@ -150,11 +197,11 @@ class Reader:
             return None
         if rest[0] in "&*!%@`" or rest.startswith(("- ", "\t")):
             raise Unclear
-        more = self.deeper(indent)
+        more = self.deeper(indent, "\n" if rest[0] == "|" else " ")
         if BLOCK_TEXT.fullmatch(rest):
             return more
         if more:
-            return f"{rest}\n{more}"
+            return f"{rest} {more}"
         if rest[0] in "\"'":
             m = QUOTED.fullmatch(rest)
             if not m:
@@ -194,32 +241,142 @@ def reruns_on_push(triggers):
     return False
 
 
-def names_cancel(owner):
-    """`cancel-in-progress` is set, whatever it says: off is a choice too."""
-    return "cancel-in-progress" in words(owner.get("concurrency"))
+def cancels(owner):
+    """Whether a workflow or job cancels its older run, or may do so.
+
+    Only `true` cancels; an expression cannot be judged and passes as well.
+    """
+    rule = owner.get("concurrency")
+    if isinstance(rule, Table):
+        value = words(rule.get("cancel-in-progress"))
+    else:
+        named = CANCEL.search(words(rule))
+        value = named.group(1) if named else ""
+    return value.lower() == "true" or "${{" in value
 
 
-def uncached_setup(job, steps):
+def keeps_superseded(top, own):
+    """Whether some job surely goes on after a newer commit."""
+    if cancels(top):
+        return False
+    if any("cancel" in words(s.get("uses")) for _, steps in own for s in steps):
+        return False  # an action that cancels the older runs
+    left = [job for job, _ in own if not cancels(job)]
+    if len(left) < len(own):
+        # Beside jobs that cancel, one with a condition may be for pushes only.
+        left = [job for job in left if "if" not in job]
+    return bool(left)
+
+
+def listed(value):
+    """The entries of a list, also of one in brackets; a scalar is one entry."""
+    if isinstance(value, str) and value.startswith("[") and value.endswith("]"):
+        return [v.strip(" \"'") for v in value[1:-1].split(",")]
+    return value if isinstance(value, list) else [value]
+
+
+def matrix_values(job, name):
+    """The values a matrix gives this name; None among them for an unknown one."""
+    strategy = job.get("strategy")
+    matrix = strategy.get("matrix") if isinstance(strategy, Table) else None
+    if not isinstance(matrix, Table):
+        return [None]
+    out = listed(matrix[name]) if name in matrix else []
+    extra = matrix.get("include") or []
+    if not isinstance(extra, list) or not all(isinstance(e, Table) for e in extra):
+        return [None]
+    return (out + [e[name] for e in extra if name in e]) or [None]
+
+
+def on_github_runner(job):
+    """Whether every runner label is known to be one that GitHub hosts."""
+    labels = []
+    for label in listed(job.get("runs-on")):
+        m = MATRIX.search(label) if isinstance(label, str) else None
+        if not m:
+            labels.append(label)
+            continue
+        for value in matrix_values(job, m.group(1)):
+            known = isinstance(value, str)
+            labels.append(known and label[: m.start()] + value + label[m.end() :])
+    return all(isinstance(x, str) and HOSTED.fullmatch(x.lower()) for x in labels)
+
+
+def turned_on(value):
+    """Whether an input is set to something; an expression may be, so it is."""
+    return value.lower() not in ("", "false", "null", "~")
+
+
+def self_caching_node(package_json):
+    """Whether setup-node caches by itself for this package.json: (v5, v6 and up).
+
+    From the action's source (`getNameFromPackageManagerField` in src/main.ts):
+    v4 never does, v5 does for npm, yarn and pnpm in `packageManager`, and from v6
+    on it does for npm only, in `packageManager` or `devEngines.packageManager`.
+    """
+    try:
+        package = json.loads(package_json or "")
+    except (ValueError, RecursionError):
+        return False, False
+    if not isinstance(package, dict):
+        return False, False
+    engines = package.get("devEngines")
+    engines = engines.get("packageManager") if isinstance(engines, dict) else None
+    engines = engines if isinstance(engines, list) else [engines]
+    named = [e.get("name") for e in engines if isinstance(e, dict)]
+    top = package.get("packageManager")
+    return (
+        isinstance(top, str) and bool(re.match(r"\^?(?:npm|yarn|pnpm)@", top)),
+        any(
+            isinstance(n, str) and re.fullmatch(r"\^?npm(?:@.*)?", n)
+            for n in [*named, top]
+        ),
+    )
+
+
+def caches_by_itself(ref, inputs, node_caches):
+    """Whether this version of setup-node caches, or may cache, without `cache`."""
+    if inputs.get("package-manager-cache", "").lower() == "false":
+        return False
+    version = re.fullmatch(r"v(\d{1,4})(?:\.\d+)*", ref)
+    if not version:  # a commit id or a branch: it may be any version
+        return any(node_caches)
+    major = int(version.group(1))
+    return major >= 5 and node_caches[major > 5]
+
+
+def uncached_setup(job, steps, node_caches):
     """The line of a setup action whose installs nothing caches, or None."""
-    if "self-hosted" in json.dumps([job.get("runs-on"), job.get("strategy")]):
+    if not on_github_runner(job):
         return None
-    commands, setups = [], []
+    setups, cached, installs, unknown = [], set(), [], False
     for step in steps:
-        uses = words(step.get("uses")).split("@")[0].lower()
+        uses, _, ref = words(step.get("uses")).partition("@")
+        uses = uses.lower()
         inputs = step.get("with")
         if inputs is not None and not isinstance(inputs, Table):
             return None
-        named = " ".join([uses, *(inputs or ())]).lower()
-        if uses.startswith(".") or CACHING.search(named):
+        if uses.startswith(".") or CACHING.search(uses):
             return None
-        commands.append(words(step.get("run")))
+        inputs = {k.lower(): words(v) for k, v in (inputs or {}).items()}
         if uses in INSTALLS:
-            setups.append((step.at["uses"], INSTALLS[uses]))
-    text = "\n".join(commands)
-    return next((line for line, rx in setups if rx.search(text)), None)
+            if turned_on(inputs.get(INSTALLS[uses][0], "")) or (
+                uses == NODE and caches_by_itself(ref, inputs, node_caches)
+            ):
+                cached.add(uses)
+            setups.append((step.at["uses"], uses))
+        elif uses == PNPM:
+            unknown = unknown or turned_on(inputs.get("cache", ""))
+        elif uses and uses not in NO_CACHE:
+            unknown = True
+        # A line that ends in a backslash goes on in the next one.
+        run = words(step.get("run")).replace("\\\n", " ")
+        if run and not unknown:
+            installs += [s for s in setups if INSTALLS[s[1]][1].search(run)]
+    return next((line for line, uses in installs if uses not in cached), None)
 
 
-def read_workflow(text, npm_caches):
+def read_workflow(text, node_caches):
     """Jobs counted and the lines found in one workflow; Unclear when in doubt."""
     top = Reader(text).read()
     jobs = mapping(top.get("jobs"))
@@ -232,16 +389,13 @@ def read_workflow(text, npm_caches):
                 raise Unclear
             own[name] = (job, [mapping(s) for s in steps])
     found = {"no_timeout": [], "no_cancel": [], "no_cache": []}
-    cancels = names_cancel(top)
     for name, (job, steps) in own.items():
         if "timeout-minutes" not in job:
             found["no_timeout"].append(jobs.at[name])
-        if names_cancel(job) or any("cancel" in words(s.get("uses")) for s in steps):
-            cancels = True
-        line = uncached_setup(job, steps)
-        if line and not (npm_caches and "setup-node" in text.splitlines()[line - 1]):
+        line = uncached_setup(job, steps, node_caches)
+        if line:
             found["no_cache"].append(line)
-    if own and not cancels and reruns_on_push(top.get("on")):
+    if reruns_on_push(top.get("on")) and keeps_superseded(top, own.values()):
         found["no_cancel"].append(top.at["on"])
     return len(own), found
 
@@ -251,17 +405,12 @@ def scan_workflows(project):
     files = [f for f in project.files() if WORKFLOW.fullmatch(f)]
     if project.files_unavailable:
         return None
-    # setup-node caches by itself when package.json names npm as its manager.
-    npm_caches = bool(
-        re.search(
-            r'"(?:packageManager|devEngines)"', project.read("package.json") or ""
-        )
-    )
+    node_caches = self_caching_node(project.read("package.json"))
     out = {"files": len(files), "unread": 0, "jobs": 0}
     places = {"no_timeout": [], "no_cancel": [], "no_cache": []}
     for rel in files:
         try:
-            jobs, found = read_workflow(project.read(rel) or "", npm_caches)
+            jobs, found = read_workflow(project.read(rel) or "", node_caches)
         except Unclear:
             out["unread"] += 1
             continue
