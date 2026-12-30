@@ -985,7 +985,10 @@ class Hider:
         lines, breaks, bad = split_codes(text, masked, self, runs, sources)
         if not bad:
             return text, bad
-        if runs is not None and len(bad) < len(lines):
+        # A trailing newline can leave an empty row after every word is gone.
+        if runs is not None and any(
+            line and i not in bad for i, line in enumerate(lines)
+        ):
             text = rewrite(text, (), runs)[0]
             self.mark_across(text, names, lines, breaks, bad)
         for i in bad:
