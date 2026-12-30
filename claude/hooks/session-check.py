@@ -57,6 +57,9 @@ import threading
 import time
 from datetime import datetime, timezone
 
+# With PYTHONSAFEPATH set, Python leaves this folder out of sys.path.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
 HOOK = "session-check"
 TIMEOUT = 4  # seconds; settings.json gives the hook 5
 WORK_UNTIL = 4.0  # seconds after the start by which the open-work count ends
@@ -413,9 +416,10 @@ def reminded_recently(root, now):
     }
     seen[key] = int(now)
     try:
-        os.makedirs(folder, mode=0o700, exist_ok=True)
+        kitlog.private_dir(folder)
         tmp = f"{path}.{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(seen, f)
         os.replace(tmp, path)
     except OSError:

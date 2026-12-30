@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -104,14 +105,9 @@ def test_template_shape():
                 assert (HOOKS / script).is_file(), script
                 assert "timeout" in h
     pre = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
-    # The warn-only wait entries refuse nothing, not even when they cannot start.
-    warn = [h for h in pre if h.get("args", [])[:1] == ["wait"]]
-    assert warn and not any("onFailure" in h for h in warn)
-    assert all(h.get("onFailure") == "block" for h in pre if h not in warn)
-    # Each bash-guard.py entry runs only for the commands its `if` matches,
-    # except the merge rule: a merge can hide its words from any pattern.
-    guards = [h for h in pre if h["command"].endswith("bash-guard.py")]
-    assert all(h.get("if") for h in guards if h.get("args") != ["merge"])
+    assert all(h.get("onFailure") == "block" for h in pre)
+    # No entry has an `if`: it would not see a command inside `bash -c`.
+    assert not any("if" in h for h in pre)
     handlers = [json.dumps(h, sort_keys=True) for h in pre]
     assert len(handlers) == len(set(handlers))
 
@@ -164,3 +160,23 @@ def test_input_nested_too_deep_is_refused(tmp_path):
     )
     assert p.returncode == 2 and "Traceback" not in p.stderr
     assert p.stderr.splitlines()[0].endswith("[input.invalid]")
+
+
+@pytest.mark.parametrize(
+    "hook,rule",
+    [
+        ("block-bare-repo-markers.py", "input.invalid"),
+        ("session-check.py", "session-check.failed"),
+    ],
+)
+def test_a_hook_logs_with_a_safe_path(tmp_path, hook, rule):
+    """PYTHONSAFEPATH leaves the folder of the script out of sys.path."""
+    folder = tmp_path / "kit" / "hooks"
+    folder.mkdir(parents=True)  # without check.py, so session-check fails
+    for name in (hook, "kitlog.py"):
+        shutil.copy(HOOKS / name, folder)
+    state = tmp_path / "state"
+    env = dict(os.environ, PIPELINEKIT_STATE_DIR=str(state), PYTHONSAFEPATH="1")
+    given = "[]" if rule == "input.invalid" else '{"source": "startup"}'
+    subprocess.run([str(folder / hook)], input=given, text=True, env=env)
+    assert rule in (state / "events.jsonl").read_text()
