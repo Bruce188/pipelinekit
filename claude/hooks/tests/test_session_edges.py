@@ -99,3 +99,22 @@ def test_append_during_scan_cannot_replay_an_old_restart(
     monkeypatch.setitem(env, "scan", growing_scan)
     hook["main"]()
     assert capsys.readouterr().out == ""
+
+
+def test_timed_out_scan_does_not_consume_first_offer(
+    home, tmp_path, monkeypatch, capsys
+):
+    import runpy
+
+    from test_fresh_session import prompt
+
+    path = transcript(tmp_path, prompt("p"), call(20_000), call(150_000))
+    hook = runpy.run_path(str(home / "fresh-session.py"))
+    env = hook["main"].__globals__
+    payload = {"session_id": "s1", "transcript_path": str(path)}
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setitem(env, "hook_input", lambda: payload)
+    monkeypatch.setitem(env, "SCAN_SECONDS", -1)
+    hook["main"]()
+    assert capsys.readouterr().out == ""
+    assert run(home, path)["decision"] == "block"

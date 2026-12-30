@@ -755,9 +755,6 @@ def main():
         ):
             return
         if result is None:
-            if visit:
-                with contextlib.suppress(OSError):
-                    remember(state, saved, **seen)
             return
         full = no_room(restarts, warned)
         if prefix and not entrypoint and (full or suggest):
