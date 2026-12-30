@@ -554,3 +554,26 @@ def test_leaves_nothing_beside_the_hooks(home):
     run(home, stdin=RESUME)
     names = sorted(f.name for f in (home / "hooks").iterdir())
     assert names == ["kitlog.py", "openwork.py", "session-check.py"]
+
+
+@pytest.mark.parametrize("stage", ["work_deadline", "kit_check"])
+def test_stop_during_setup_skips_checkout(hook, monkeypatch, stage):
+    def stop(*args):
+        raise hook.Stopped("SIGTERM")
+
+    events = []
+    monkeypatch.delenv("PIPELINEKIT_SESSION_CHECK", raising=False)
+    monkeypatch.setattr(hook, "STOP_SIGNALS", ())
+    monkeypatch.setattr(hook, "utf8_io", lambda: None)
+    monkeypatch.setattr(hook, "hook_input", dict)
+    monkeypatch.setattr(hook, "adopt_orphans", lambda: None)
+    monkeypatch.setattr(hook, stage, stop)
+    monkeypatch.setattr(hook, "garden", lambda *_: pytest.fail("checkout after stop"))
+    monkeypatch.setattr(hook, "record", lambda rule, *_: events.append(rule))
+    hook.main()
+    assert events == ["session-check.stopped"]
+
+
+def test_cleanup_docs_distinguish_windows():
+    page = (HOOKS.parents[1] / "docs-source" / "self-check.md").read_text()
+    assert "On Windows only the checker itself is stopped" in page

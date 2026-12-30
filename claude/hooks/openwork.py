@@ -62,7 +62,7 @@ MARK = r"(?:[-*]\s+)?"
 Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*(\S.*)")
 A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*(\S.*)")
 SETTLED_LINE = re.compile(
-    MARK + r"(?:Later[0-9]{0,3}:\s*\S|Issue[0-9]{0,3}:\s*#[0-9]).*"
+    MARK + r"(?:Later[0-9]{0,3}:\s*\S|Issue[0-9]{0,3}:\s*#[0-9]{1,9}\b).*"
 )
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 # A status left while waiting for the question tool is not the owner's reply.
@@ -96,6 +96,7 @@ class OutOfTime(Exception):
 class Budget:
     end = float("inf")
     left = MAX_TOTAL
+    interrupted = False  # time or byte budget exhausted
     late = False  # the last summary() stopped counting early
 
 
@@ -243,6 +244,8 @@ def last_seen(st):
     seen, steps, top = {}, 0, 0
     for rnd in rounds if isinstance(rounds, list) else []:
         steps += 1
+        if steps % CHECK_EVERY == 0:
+            in_time()
         if not isinstance(rnd, dict) or not isinstance(rnd.get("scores"), dict):
             continue
         modes, n = rnd.get("modes"), rnd.get("n")
@@ -446,6 +449,7 @@ def summary(start, deadline=None):
     """(line for the user, note for Claude), or None when nothing is open."""
     Budget.end = float("inf") if deadline is None else deadline
     Budget.left = MAX_TOTAL
+    Budget.interrupted = False
     Budget.late = False
     in_time()
     root = checkout_root(start)
@@ -456,6 +460,7 @@ def summary(start, deadline=None):
         loops(root, tally, named)
         failed_ships(root, tally)
     except OutOfTime:
+        Budget.interrupted = True
         Budget.late = True  # report what was counted rather than nothing
     waiting, held, answers, failed = (
         tally[k] for k in ("waiting", "held", "answers", "failed")
