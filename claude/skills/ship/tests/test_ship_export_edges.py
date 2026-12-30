@@ -70,3 +70,10 @@ def test_adjacent_file_url(hider, prefix):
     assert hider.hide(prefix + "file:///home/zork/x") == prefix + "~/x"
     url = "https://x.example/home/a/b"
     assert hider.hide(url) == url
+
+
+@pytest.mark.parametrize("middle", ["  ", "\t", ">"])
+def test_split_css(hider, middle):
+    text = "it is \\\n" + middle + "\neb here"
+    assert hider.hide(text) == "***\n" + "*" * len(middle) + "\n***"
+    assert [row for _, row, _ in hider.withheld] == [1, 2, 3]

@@ -27,6 +27,7 @@ from functools import lru_cache
 from itertools import accumulate, product
 
 from ship_edits import place, rewrite
+from ship_line_breaks import END, TAIL, css_rows
 from ship_name_views import name_views
 from ship_records import Refused
 from ship_source import (
@@ -90,8 +91,6 @@ PROMPT = re.compile(rf"(?:[;%]|\.\.\.|PS [A-Za-z]:\\>|[0-9]{{1,4}}:){BLANK}")
 LEAD = rf"(?:{MARKER}|{PROMPT.pattern})*"
 LINE_LEAD = re.compile(LEAD)
 WITHOUT_PROMPTS = re.compile(MARKER + "*")
-# And behind them: the end of a quote or of a table row.
-TAIL = " \t\"'|+"
 # A break that is no line of its own in an editor.
 SOFT = r"\v\f\x1c-\x1e\x85\u2028\u2029"
 SOFT_BREAK = re.compile(f"[{SOFT}]+")
@@ -102,10 +101,6 @@ OPEN = (
     r"|`(?:u(?:\{[^{}\r\n]*)?)?|%[0-9a-zA-Z]{0,5}|&[#0-9a-zA-Z]*"
 )
 BYTES = r"[\xc2-\xf4][\x80-\xbf]{0,2}"
-# Anchor the optional tail at its first and last non-space marks. Otherwise
-# every partition of a run of spaces is tried before rejecting the line.
-EDGE = rf"[{TAIL.strip()}]"
-END = rf"[^\S\r\n]*(?:{EDGE}(?:[{TAIL}]*{EDGE})?[^\S\r\n]*)?(?:\r\n?|\n)"
 OPEN_LINE = re.compile(
     rf"(?:{OPEN})(?={END})|{BYTES}(?={END}{LEAD}(?:[\r\n]{LEAD})*[\x80-\xbf])"
 )
@@ -591,6 +586,8 @@ def split_codes(text, masked=True, hider=None, runs=None, sources=False):
     if cut:
         cut = sorted(cut)
         found += cut_codes(lines, cut, sources)
+        if plain := css_rows(lines, LINE_LEAD):
+            found += cut_codes(plain, cut, sources, lambda m: m["css"])
         found += cut_codes(inner(seen), cut, sources, likely)
         if literal or PROMPT.search(views[-1]):
             found += cut_codes(
