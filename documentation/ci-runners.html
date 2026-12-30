@@ -652,7 +652,7 @@ footer {
 <td><code>CI_RUNNER</code></td>
 </tr>
 <tr>
-<td><code>tests (ship and hooks, ubuntu)</code>, <code>tests (kit and judge loop, ubuntu)</code></td>
+<td><code>tests (ship and hooks, ubuntu)</code>, <code>tests (self-check, ubuntu)</code>, <code>tests (kit and judge loop, ubuntu)</code></td>
 <td><code>ubuntu-latest</code></td>
 <td><code>CI_RUNNER_LARGE</code></td>
 </tr>
@@ -734,7 +734,7 @@ footer {
 </tr>
 </tbody>
 </table>
-<p>A full run with the recommended labels should use about 17 of them: about 5 for the small jobs and about 12 for the two jobs on 8 vCPU. The free minutes then cover about 175 full runs a month. This is an estimate from the times on GitHub's runners with 4 cores, so check it against Blacksmith's usage page after the first runs. macOS on Blacksmith would change that: 10 minutes on the 6 vCPU runner already count 200, so the free minutes cover about 15 runs.</p>
+<p>With the recommended labels, add the minutes for the small jobs to four times the combined minutes for the three jobs on 8 vCPU. Check the total against Blacksmith's usage page after the first runs. macOS on Blacksmith would change that: 10 minutes on the 6 vCPU runner already count 200, so the free minutes cover about 15 runs.</p>
 <p>Use above the free minutes is billed. Prices and factors change, so compare them with <a href="https://docs.blacksmith.sh/blacksmith-runners/overview.md">Blacksmith's documentation</a> first.</p>
 <h2 id="switch-to-blacksmith">Switch to Blacksmith</h2>
 <ol>

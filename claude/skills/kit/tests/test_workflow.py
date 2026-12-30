@@ -1,7 +1,10 @@
 """Every skill's tests folder runs in CI."""
 
 import re
+import shlex
 import subprocess
+from collections import Counter
+from fnmatch import fnmatch
 from itertools import product
 from pathlib import Path
 
@@ -188,7 +191,7 @@ HERE = "o/r"
 SET = {"CI_RUNNER": "small", "CI_RUNNER_LARGE": "large", "CI_RUNNER_MACOS": "mac"}
 ON_GITHUB = {
     "lint": ["ubuntu-latest"],
-    "tests": ["ubuntu-latest"] * 4 + ["macos-latest"] * 2,
+    "tests": ["ubuntu-latest"] * 5 + ["macos-latest"] * 2,
     "hooks-python39": ["ubuntu-24.04"],  # no variable: it needs this image
     "install-smoke": ["ubuntu-latest"],
     "report": ["ubuntu-latest"],
@@ -220,27 +223,97 @@ def test_the_variables_pick_the_runners_and_github_is_the_fallback(github):
     assert runners(github) == ON_GITHUB
     assert runners(github, **SET) == {
         "lint": ["small"],
-        "tests": ["small", "small", "large", "large", "mac", "mac"],
+        "tests": ["small", "small", "large", "large", "large", "mac", "mac"],
         "hooks-python39": ["ubuntu-24.04"],
         "install-smoke": ["small"],
         "report": ["small"],
     }
     one = runners(github, CI_RUNNER_LARGE="large")
     tests = ON_GITHUB["tests"]
-    assert one == {**ON_GITHUB, "tests": [*tests[:2], "large", "large", *tests[4:]]}
+    assert one == {**ON_GITHUB, "tests": tests[:2] + ["large"] * 3 + tests[5:]}
+
+
+def matrix_rows(text):
+    for entry in re.split(r"^          - name: ", text, flags=re.M)[1:]:
+        name = entry.splitlines()[0]
+        system = "macos" if "'macos-latest'" in entry else "ubuntu"
+        assert name.endswith(f", {system}")
+        yield name, re.findall(r"^            ([\w-]+): true$", entry, re.M)
 
 
 def test_each_suite_runs_once_on_linux_and_once_on_macos():
     text = jobs()["tests"]
     where = {}
-    for entry in re.split(r"^          - name: ", text, flags=re.M)[1:]:
-        system = "macos" if "'macos-latest'" in entry else "ubuntu"
-        for suite in re.findall(r"^            ([\w-]+): true$", entry, re.M):
+    rows = list(matrix_rows(text))
+    assert rows == [
+        ("installer, ubuntu", ["installer"]),
+        ("docs-writer, ubuntu", ["docs-writer"]),
+        ("ship and hooks, ubuntu", ["ship"]),
+        ("self-check, ubuntu", ["self-check"]),
+        ("kit and judge loop, ubuntu", ["kit"]),
+        ("shell, ship and hooks, macos", ["installer", "docs-writer", "ship"]),
+        ("kit and judge loop, macos", ["self-check", "kit"]),
+    ]
+    for name, suites in rows:
+        system = name.rsplit(", ", 1)[1]
+        for suite in suites:
             where.setdefault(suite, []).append(system)
     # Every suite of the matrix has a step, and every step a suite.
     steps = re.findall(r"^        if: matrix\.([\w-]+) && !cancelled\(\)$", text, re.M)
     assert sorted(steps) == sorted(where)
     assert set(map(tuple, where.values())) == {("ubuntu", "macos")}
+
+
+def pytest_files(command):
+    """Expand the shell's paths, then apply pytest's --ignore-glob."""
+    args = shlex.split(command)
+    assert args[-3:] == ["--numprocesses=logical", "--dist=worksteal", "--durations=40"]
+    ignores = [
+        REPO / arg.removeprefix("--ignore-glob=")
+        for arg in args
+        if arg.startswith("--ignore-glob=")
+    ]
+    for arg in args[:-3]:
+        if arg.startswith("--ignore-glob="):
+            continue
+        assert not arg.startswith("-"), arg
+        for path in REPO.glob(arg):
+            files = path.rglob("test_*.py") if path.is_dir() else [path]
+            for file in files:
+                if not any(fnmatch(file, pattern) for pattern in ignores):
+                    yield file
+
+
+def test_each_kit_and_judge_loop_file_runs_once_per_system():
+    text = jobs()["tests"]
+    commands = dict(
+        re.findall(
+            r"^        if: matrix\.([\w-]+) && !cancelled\(\)\n"
+            r"        run: python -m pytest -q (.*)$",
+            text,
+            re.M,
+        )
+    )
+    pattern = "claude/skills/kit/tests/test_check*.py"
+    assert set(commands) == {"ship", "self-check", "kit"}
+    assert commands["self-check"].startswith(pattern + " ")
+    assert f"--ignore-glob={pattern}" in shlex.split(commands["kit"])
+    expected = {
+        file
+        for skill in ("kit", "judge-loop")
+        for file in (REPO / "claude/skills" / skill / "tests").rglob("test_*.py")
+    }
+    for system in ("ubuntu", "macos"):
+        counts = Counter(
+            file
+            for name, suites in matrix_rows(text)
+            if name.endswith(f", {system}")
+            for suite in suites
+            if suite in commands
+            for file in pytest_files(commands[suite])
+            if file in expected
+        )
+        assert counts == Counter(expected), system
 
 
 def test_every_job_has_a_time_limit():

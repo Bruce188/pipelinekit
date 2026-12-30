@@ -233,6 +233,9 @@ def test_the_suite_is_the_folders_ci_runs():
     ]
     # The hooks run once more, alone, on Python 3.9.
     runs.remove(["claude/hooks/tests"])
+    # Some kit files have a job of their own, and the run of their folder leaves
+    # them out: test_workflow.py checks that each file runs once.
+    runs.remove(["claude/skills/kit/tests/test_check*.py"])
     # In parts, each folder in one of them.
     assert sorted(folder for run in runs for folder in run) == sorted(SUITE)
 

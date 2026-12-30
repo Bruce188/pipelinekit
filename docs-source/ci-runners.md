@@ -11,7 +11,7 @@ The workflow `.github/workflows/ci.yml` runs on GitHub's runners. Repository var
 | Job | Runner without a variable | Variable |
 |-----|---------------------------|----------|
 | `lint`, `install-smoke`, `tests (installer, ubuntu)`, `tests (docs-writer, ubuntu)`, `report` | `ubuntu-latest` | `CI_RUNNER` |
-| `tests (ship and hooks, ubuntu)`, `tests (kit and judge loop, ubuntu)` | `ubuntu-latest` | `CI_RUNNER_LARGE` |
+| `tests (ship and hooks, ubuntu)`, `tests (self-check, ubuntu)`, `tests (kit and judge loop, ubuntu)` | `ubuntu-latest` | `CI_RUNNER_LARGE` |
 | `tests (shell, ship and hooks, macos)`, `tests (kit and judge loop, macos)` | `macos-latest` | `CI_RUNNER_MACOS` |
 | `hooks-python39` | `ubuntu-24.04` | none: it needs an image that has Python 3.9 |
 
@@ -42,7 +42,7 @@ Blacksmith gives an organization 3,000 free minutes a month, counted in minutes 
 | 8 vCPU Linux | 4x | 750 |
 | 6 vCPU macOS | 20x | 150 |
 
-A full run with the recommended labels should use about 17 of them: about 5 for the small jobs and about 12 for the two jobs on 8 vCPU. The free minutes then cover about 175 full runs a month. This is an estimate from the times on GitHub's runners with 4 cores, so check it against Blacksmith's usage page after the first runs. macOS on Blacksmith would change that: 10 minutes on the 6 vCPU runner already count 200, so the free minutes cover about 15 runs.
+With the recommended labels, add the minutes for the small jobs to four times the combined minutes for the three jobs on 8 vCPU. Check the total against Blacksmith's usage page after the first runs. macOS on Blacksmith would change that: 10 minutes on the 6 vCPU runner already count 200, so the free minutes cover about 15 runs.
 
 Use above the free minutes is billed. Prices and factors change, so compare them with [Blacksmith's documentation](https://docs.blacksmith.sh/blacksmith-runners/overview.md) first.
 

@@ -60,7 +60,7 @@ jobs:
         # The whole repo, so a new skill is linted without editing this step.
         run: ruff check . && ruff format --check .
 
-  # Four suites. Each has a Linux job of its own. macOS runs them in two jobs
+  # Five suites. Each has a Linux job of its own. macOS runs them in two jobs
   # that take about as long as each other: a macOS runner is slower, and GitHub
   # runs five macOS jobs at once, so more jobs would wait for one.
   tests:
@@ -78,6 +78,9 @@ jobs:
           - name: ship and hooks, ubuntu
             ship: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
+          - name: self-check, ubuntu
+            self-check: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
           - name: kit and judge loop, ubuntu
             kit: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
@@ -87,6 +90,7 @@ jobs:
             ship: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_MACOS || 'macos-latest' }}
           - name: kit and judge loop, macos
+            self-check: true
             kit: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_MACOS || 'macos-latest' }}
     runs-on: ${{ matrix.runs-on }}
@@ -139,9 +143,13 @@ jobs:
       - name: Run ship, hook and garden tests
         if: matrix.ship && !cancelled()
         run: python -m pytest -q claude/skills/ship/tests claude/hooks/tests claude/skills/garden/tests --numprocesses=logical --dist=worksteal --durations=40
-      - name: Run self-check and judge loop tests
+      # Use the same glob in both steps so each new kit test runs once.
+      - name: Run self-check tests
+        if: matrix.self-check && !cancelled()
+        run: python -m pytest -q claude/skills/kit/tests/test_check*.py --numprocesses=logical --dist=worksteal --durations=40
+      - name: Run remaining kit and judge loop tests
         if: matrix.kit && !cancelled()
-        run: python -m pytest -q claude/skills/kit/tests claude/skills/judge-loop/tests --numprocesses=logical --dist=worksteal --durations=40
+        run: python -m pytest -q claude/skills/kit/tests claude/skills/judge-loop/tests --ignore-glob='claude/skills/kit/tests/test_check*.py' --numprocesses=logical --dist=worksteal --durations=40
 
   hooks-python39:
     name: hooks-python39
