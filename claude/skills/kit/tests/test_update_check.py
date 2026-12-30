@@ -341,9 +341,10 @@ def test_no_answer_says_when_it_was_asked_and_how_to_ask_again(tracked):
     assert "fix: origin is asked again 1 hour after that; to ask now: python3 " in out
     assert "skills/kit/check.py --refresh" in out
     saved = json.loads(cache(kit).read_text())
-    saved["checked_at"] -= 30 * 60
-    cache(kit).write_text(json.dumps(saved))
     git(kit, work, "remote", "set-url", "origin", str(tracked["origin"]))
+    # Counted from now: the first check may have taken a minute on a slow machine.
+    saved["checked_at"] = time.time() - 30 * 60
+    cache(kit).write_text(json.dumps(saved))
     rc, out = check(kit, env=ON)
     assert "did not answer (offline, no access or no such remote), checked 30 " in out
     rc, out = check(kit, "--refresh", env=ON)
