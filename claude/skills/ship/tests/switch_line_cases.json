@@ -1,0 +1,20 @@
+[
+  ["Green base: off", "green base"],
+  ["- Acceptance test: off", "acceptance test"],
+  ["- [ ] Combined test: off", "combined test"],
+  ["**Green base: off**", "green base"],
+  ["**Acceptance test:** off.", "acceptance test"],
+  ["`Combined test: off`", "combined test"],
+  ["## Green base: off", "green base"],
+  ["<!-- Acceptance test: off -->", "acceptance test"],
+  ["> Combined test: off", "combined test"],
+  ["GREEN BASE: Off", "green base"],
+  ["  acceptance TEST:   OFF  ", "acceptance test"],
+  ["Green base: on", null],
+  ["Green base: off for now", null],
+  ["We never write Green base: off here.", null],
+  ["Write `Green base: off` to switch it off.", null],
+  ["Green bases: off", null],
+  ["Judge loop: off", null],
+  ["", null]
+]

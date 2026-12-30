@@ -4,14 +4,14 @@ default branch of the repository in the current directory.
 
 Usage:
   protect.py plan    say what would change; changes nothing
-  protect.py apply   create the ruleset, unless one that does the same is there
+  protect.py apply OWNER/NAME   create the ruleset if still needed
 
 The ruleset targets the default branch, refuses its deletion and any push that
 is not a fast-forward, wants every change through a pull request (no approval
 needed) and lets nobody bypass it. Running `apply` again changes nothing and
 says so. The last line of the output says what happened:
-`Already protected: ...`, `Not protected: ... Apply with: ...`,
-`Created ruleset ...` or `Cannot protect: ...`.
+`Already protected: ...`, `No ruleset doing all of this ... Apply with: ...`,
+`Created ruleset ...`, `Outcome unknown: ...` or `Cannot protect: ...`.
 
 check.py uses state() for its warning about an unprotected default branch.
 Stdlib only; talks to GitHub through `gh`.
@@ -23,6 +23,7 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -74,7 +75,9 @@ def shown(text: object, limit: int = 120) -> str:
 def gh(*args: str, stdin: str | None = None, timeout: int = TIMEOUT) -> object:
     """The JSON gh prints for `gh ARGS`. Refused when it fails."""
     if not shutil.which("gh"):
-        raise Refused("gh is not installed")
+        raise Refused(
+            "gh is not installed. Next: install gh from https://cli.github.com/."
+        )
     env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
     try:
         p = subprocess.run(
@@ -86,20 +89,32 @@ def gh(*args: str, stdin: str | None = None, timeout: int = TIMEOUT) -> object:
             timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise Refused(f"gh did not answer ({type(exc).__name__})") from None
+        raise Refused(
+            f"gh did not answer ({type(exc).__name__}). Next: try again."
+        ) from None
     if p.returncode != 0:
         lines = (p.stderr or p.stdout).strip().splitlines() or ["no message"]
-        raise Refused(f"gh {args[0]} failed: {shown(lines[-1], 200)}")
+        message = f"gh {args[0]} failed: {shown(lines[-1], 200)}"
+        if re.search(r"\bHTTP (403|404)\b", " ".join(lines)):
+            message += (
+                ". Next: run gh auth login as a repository admin or check "
+                "that your plan includes rulesets."
+            )
+        raise Refused(message)
     try:
         return json.loads(p.stdout or "null")
     except ValueError:
         raise Refused(f"gh {args[0]} gave no JSON") from None
 
 
-def repository(timeout: int = TIMEOUT) -> tuple[str, str]:
-    """(owner/name, default branch) of the repository here."""
+def repository(timeout: int = TIMEOUT) -> tuple[str, str, bool]:
+    """(owner/name, default branch, viewer is an admin) of the repository here."""
     data = gh(
-        "repo", "view", "--json", "nameWithOwner,defaultBranchRef", timeout=timeout
+        "repo",
+        "view",
+        "--json",
+        "nameWithOwner,defaultBranchRef,viewerPermission",
+        timeout=timeout,
     )
     if not isinstance(data, dict):
         raise Refused("gh repo view gave no repository")
@@ -109,7 +124,7 @@ def repository(timeout: int = TIMEOUT) -> tuple[str, str]:
         raise Refused("gh repo view gave no repository name")
     if not isinstance(branch, str) or not branch:
         raise Refused("the repository has no default branch yet")
-    return name, branch
+    return name, branch, data.get("viewerPermission") == "ADMIN"
 
 
 def covers(ruleset: object, branch: str) -> bool:
@@ -162,24 +177,40 @@ def existing(name: str, branch: str) -> str:
     return ""
 
 
-def state(timeout: int = TIMEOUT) -> tuple[str, str, str]:
-    """(state, owner/name, default branch) for check.py: `protected` when
-    GitHub refuses force pushes to and deletion of the default branch, `open`
-    when it does not. Refused when gh cannot tell, also when it cannot read
+def state(timeout: int = TIMEOUT) -> tuple[str, str, str, bool]:
+    """(state, owner/name, default branch, viewer is an admin) for check.py.
+    `protected` when GitHub refuses force pushes to and deletion of the branch,
+    `open` when it does not. Refused when gh cannot tell, also when it cannot read
     the branch protection (only admins may)."""
-    name, branch = repository(timeout)
+    name, branch, admin = repository(timeout)
     at = f"repos/{name}/branches/{quote(branch, safe='')}"
     rules = gh(
         "api", f"repos/{name}/rules/branches/{quote(branch, safe='')}", timeout=timeout
     )
-    types = (
-        {r.get("type") for r in rules if isinstance(r, dict)}
-        if isinstance(rules, list)
-        else set()
-    )
-    shown_as = (shown(name), shown(branch))
-    if {"deletion", "non_fast_forward"} <= types:
-        return ("protected", *shown_as)
+    shown_as = (shown(name), shown(branch), admin)
+    needed = {"deletion", "non_fast_forward"}
+    if not isinstance(rules, list):
+        raise Refused("could not read branch rules")
+    # Only the ruleset detail says whether these rules bind the current user.
+    types = {as_dict(rule).get("type") for rule in rules}
+    if needed <= types:
+        checked = {}
+        for rule in rules:
+            kind = as_dict(rule).get("type")
+            if kind not in needed:
+                continue
+            rid = rule.get("ruleset_id")
+            if not isinstance(rid, int) or isinstance(rid, bool):
+                raise Refused("branch rule has no ruleset id")
+            if rid not in checked:
+                detail = gh("api", f"repos/{name}/rulesets/{rid}", timeout=timeout)
+                if not isinstance(detail, dict) or not detail:
+                    raise Refused(f"could not read ruleset {rid}")
+                checked[rid] = detail.get("current_user_can_bypass", "never") == "never"
+            if checked[rid]:
+                needed.remove(kind)
+                if not needed:
+                    return ("protected", *shown_as)
     info = gh("api", at, timeout=timeout)
     if isinstance(info, dict) and info.get("protected") is True:
         try:
@@ -201,7 +232,7 @@ def as_dict(value: object) -> dict:
 
 
 def plan() -> int:
-    name, branch = repository()
+    name, branch, _ = repository()
     found = existing(name, branch)
     if found:
         print(
@@ -209,27 +240,50 @@ def plan() -> int:
         )
         return 0
     print(f"Would create the ruleset {NAME!r} on {name}: it {WHAT}.")
-    print(f"Not protected: {name} ({shown(branch)}). Apply with: protect.py apply")
+    # The branch can still refuse force pushes and deletion: see state().
+    print(
+        f"No ruleset doing all of this on {name} ({shown(branch)}). "
+        f"Apply with: python3 {shlex.quote(os.path.abspath(__file__))} apply {name}"
+    )
     return 0
 
 
-def apply() -> int:
-    name, branch = repository()
+def apply(expected: str) -> int:
+    name, branch, _ = repository()
+    if name != expected:
+        raise Refused(
+            f"expected {shown(expected)}, found {name}. Next: run protect.py plan."
+        )
     found = existing(name, branch)
     if found:
         print(
             f"Already protected: ruleset {found!r} on {name} {WHAT}. Nothing changed."
         )
         return 0
-    made = gh(
-        "api",
-        "--method",
-        "POST",
-        f"repos/{name}/rulesets",
-        "--input",
-        "-",
-        stdin=json.dumps(RULESET),
-    )
+    try:
+        made = gh(
+            "api",
+            "--method",
+            "POST",
+            f"repos/{name}/rulesets",
+            "--input",
+            "-",
+            stdin=json.dumps(RULESET),
+        )
+    except Refused as exc:
+        # A lost response can mean the write succeeded. Never retry the POST.
+        try:
+            found = existing(name, branch)
+        except Refused:
+            found = ""
+        if found:
+            print(f"Created ruleset {found!r} on {name} ({shown(branch)}): it {WHAT}.")
+            return 0
+        if re.search(r"\bHTTP 4\d\d\b", str(exc)):
+            raise  # GitHub said no: nothing was created
+        reason = str(exc).partition(" Next:")[0].rstrip(".")
+        print(f"Outcome unknown: {reason}. Next: run protect.py plan to check {name}.")
+        return 1
     rid = made.get("id") if isinstance(made, dict) else None
     print(
         f"Created ruleset {NAME!r} (id {shown(rid)}) on {name} ({shown(branch)}): "
@@ -239,11 +293,11 @@ def apply() -> int:
 
 
 def main(argv: list[str]) -> int:
-    if argv not in (["plan"], ["apply"]):
-        print("usage: protect.py plan | apply", file=sys.stderr)
+    if argv != ["plan"] and not (len(argv) == 2 and argv[0] == "apply"):
+        print("usage: protect.py plan | apply OWNER/NAME", file=sys.stderr)
         return 2
     try:
-        return plan() if argv == ["plan"] else apply()
+        return plan() if argv == ["plan"] else apply(argv[1])
     except Refused as exc:
         print(f"Cannot protect: {exc}")
         return 1

@@ -45,6 +45,7 @@ def env(tmp_path_factory):
         "docs/planning-notes.md",
         "docs/plan.md",
         "docs/loops/12-x/plan/plan.md",
+        "docs/garden/last.json",
         ".claude/skills/x/SKILL.md",
         ".claude/projects/p/log.jsonl",
         "sub/README.md",
@@ -137,6 +138,7 @@ BLOCK = [
     "git add id_rsa",
     "git add docs/plan.md",
     "git add docs/loops/12-x/plan/plan.md",
+    "git add docs/garden/last.json",
     "git add .claude/projects/p/log.jsonl",
     "git add src/app.ts && git add .env",
     "git add -A",
@@ -385,6 +387,22 @@ def test_block_names_its_rule_and_is_logged(env, tmp_path):
 
 
 @pytest.mark.parametrize(
+    "cmd",
+    [
+        "ALLOW_MAIN_PUSH=1 git push origin main",
+        "ALLOW_PR_MERGE_PUSH=1 git push origin feat",
+        "env ALLOW_PR_MERGE_PUSH=1 git push origin feat",
+        "export ALLOW_PR_MERGE_PUSH=1; git push origin feat",
+        "export PIPELINEKIT_ALLOW_SECRET=1; git commit -m 'feat: x'",
+    ],
+)
+def test_git_hook_overrides_are_for_humans(env, tmp_path, cmd):
+    p = raw(env, cmd, tmp_path / "s", args=["git", "git"])
+    assert p.returncode == 2
+    assert p.stderr.splitlines()[0].endswith("[git.override-variable]"), p.stderr
+
+
+@pytest.mark.parametrize(
     "remote",
     [
         "https://user:token123@h.example/r",
@@ -484,6 +502,8 @@ def test_guard_works_without_the_log_helper(env, tmp_path):
     alone.mkdir()
     shutil.copy(GUARD, alone / "bash-guard.py")
     shutil.copy(HOOKS / "shellwords.py", alone / "shellwords.py")
+    shutil.copy(HOOKS / "shellrun.py", alone / "shellrun.py")
+    shutil.copy(HOOKS / "gitconfigguard.py", alone / "gitconfigguard.py")
     p = raw(
         env, "git commit --no-verify -m x", tmp_path / "s", guard=alone / GUARD.name
     )
@@ -494,26 +514,45 @@ def test_guard_works_without_the_log_helper(env, tmp_path):
     assert not (tmp_path / "s").exists()
 
 
+@pytest.mark.parametrize("how", ["missing", "damaged", "cut short"])
+@pytest.mark.parametrize("name", ["shellrun.py", "shellwords.py", "gitconfigguard.py"])
+def test_a_guard_that_cannot_load_a_helper_says_so(env, tmp_path, name, how):
+    hooks = tmp_path / "kit" / "hooks"
+    hooks.mkdir(parents=True)
+    for file in HOOKS.glob("*.py"):
+        shutil.copy(file, hooks)
+    text = {"missing": None, "damaged": "def (", "cut short": "import re\n"}[how]
+    (hooks / name).unlink()
+    if text:
+        (hooks / name).write_text(text)
+    p = raw(env, "git status", tmp_path / "s", guard=hooks / GUARD.name)
+    assert p.returncode == 2 and not p.stdout
+    assert p.stderr.splitlines() == [
+        f"BLOCKED: bash-guard cannot load {name} [internal.crash]",
+        "Next: run /kit to see what is broken, then run the command again.",
+    ]
+    assert [e["rule"] for e in logged(tmp_path / "s")] == ["internal.crash"]
+
+
 def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    for name in ("bash-guard.py", "kitlog.py", "shellwords.py"):
+    names = ["bash-guard.py", "gitconfigguard.py", "kitlog.py", "shellrun.py"]
+    names.append("shellwords.py")
+    for name in names:
         shutil.copy(HOOKS / name, hooks / name)
     p = raw(
         env, "git commit --no-verify -m x", tmp_path / "s", guard=hooks / GUARD.name
     )
     assert p.returncode == 2 and len(logged(tmp_path / "s")) == 1
-    assert sorted(f.name for f in hooks.iterdir()) == [
-        "bash-guard.py",
-        "kitlog.py",
-        "shellwords.py",
-    ]
+    assert sorted(f.name for f in hooks.iterdir()) == names
 
 
 def guard_rules():
     """(line, rule) for every `raise Block(...)` / `raise Ask(...)` in the guard."""
     found = []
-    text = GUARD.read_text() + "\n" + (HOOKS / "ghguard.py").read_text()
+    names = ("bash-guard.py", "ghguard.py", "mergeguard.py", "gitconfigguard.py")
+    text = "\n".join((HOOKS / n).read_text() for n in names)
     for node in ast.walk(ast.parse(text)):
         if not (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)):
             continue
@@ -529,8 +568,10 @@ def guard_rules():
 
 def git_hook_rules():
     text = "".join((HOOKS.parent / "git-hooks" / n).read_text() for n in GIT_HOOKS)
-    text += (HOOKS / "filesize.py").read_text()  # run by both commit hooks
+    for name in ("filesize.py", "mergecheck.py"):  # run by both commit hooks
+        text += (HOOKS / name).read_text()
     text += GUARD.read_text()  # `bash-guard.py pre-commit`, run by pre-commit
+    text += (HOOKS / "pr_merge_guard.py").read_text()  # run by pre-push
     return set(re.findall(r"\b(?:commit-msg|pre-commit|pre-push)\.[a-z][a-z-]+", text))
 
 
@@ -539,21 +580,35 @@ def test_every_refusal_has_a_rule_id():
     assert len(rules) >= 27
     for line, rule in rules:
         assert RULE.match(rule), f"line {line}: {rule}"
-        assert rule.split(".")[0] in ("git", "docker", "fetch", "sql", "gh", "parse")
-    assert len(git_hook_rules()) == 15, git_hook_rules()
+        assert rule.split(".")[0] in ("git", "docker", "fetch", "sql", "gh", "parse"), (
+            rule
+        )
+    assert len(git_hook_rules()) == 23, git_hook_rules()
 
 
 def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
-    docs = (REPO / "docs-source" / "components.md").read_text()
     rules = {rule for _, rule in guard_rules()} | git_hook_rules()
-    rules |= {"input.invalid", "internal.crash", "bare-repo.marker"}
+    rules |= {"input.invalid", "internal.crash", "wait.poll-loop"}
+    writes = (HOOKS / "block-bare-repo-markers.py").read_text()
+    rules.update(re.findall(r'rule = "([a-z.-]+)"', writes))
     session = (HOOKS / "session-check.py").read_text()
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
-    assert len(found) == 2, found
+    assert len(found) == 4, found
     rules |= found
+    formatter = (HOOKS / "post-edit-format.py").read_text()
+    rules.update(re.findall(r'"(format\.[a-z-]+)"', formatter))
+    listed = {}
+    for page in sorted((REPO / "docs-source").glob("*.md")):
+        for line in page.read_text().splitlines():
+            row = re.match(r"\| `([a-z-]+\.[a-z-]+)` \|", line)
+            if row and row.group(1) in rules:
+                listed.setdefault(row.group(1), []).append(page.name)
+    missing = sorted(rules - set(listed))
+    assert not missing, f"rule ids missing from docs-source/hooks.md: {missing}"
+    twice = {rule: pages for rule, pages in listed.items() if len(pages) != 1}
+    assert not twice, f"rule ids listed more than once: {twice}"
+    assert {pages[0] for pages in listed.values()} == {"hooks.md"}, listed
+    docs = (REPO / "docs-source" / "hooks.md").read_text()
     table = docs[docs.index("| Rule id |") :].split("\n\n", 1)[0]
-    listed = set(re.findall(r"^\| `([^`]+)` \|", table, re.M))
-    missing = sorted(rules - listed)
-    assert not missing, f"rule ids missing from docs-source/components.md: {missing}"
-    stale = sorted(listed - rules)
-    assert not stale, f"rule ids no hook uses in docs-source/components.md: {stale}"
+    stale = sorted(set(re.findall(r"^\| `([^`]+)` \|", table, re.M)) - rules)
+    assert not stale, f"rule ids no hook uses in docs-source/hooks.md: {stale}"

@@ -146,12 +146,15 @@ def refusal(*listed: str) -> list[str]:
     ]
 
 
-def already_over(path: str, size: str, hook: str = "pre-commit") -> str:
+def already_over(
+    path: str, size: str, hook: str = "pre-commit", *, incoming=False
+) -> str:
     """The warning for a file that was over the limit before."""
     what = "merge" if hook == "pre-merge-commit" else "commit"
+    where = "in a merge parent" if incoming else "in HEAD"
     return (
         f"{hook}: warning: {path} is {size}, over the file size limit of "
-        f"{LIMIT}. It was over the limit before this {what}, so the {what} goes "
+        f"{LIMIT}. It was over the limit {where}, so the {what} goes "
         "on. New code goes in a new file; split this one only when asked. "
         "[pre-commit.file-size-over]"
     )
@@ -253,8 +256,15 @@ def test_a_merge_with_a_path_that_is_not_utf8_is_refused(repo):
 
 def test_a_unicode_path_on_an_ascii_terminal_is_refused(repo):
     repo.write("café.py", text(1501))
-    p = repo.commit(PYTHONIOENCODING="ascii")
-    assert p.returncode != 0, p.stderr
+    # The git hooks start it with -I, which takes the terminal's own encoding.
+    p = subprocess.run(
+        [sys.executable, str(HOOKS / "filesize.py"), "pre-commit"],
+        cwd=repo.root,
+        env=dict(repo.env, PYTHONIOENCODING="ascii"),
+        capture_output=True,
+        text=True,
+    )
+    assert p.returncode == 3, p.stderr
     assert "  caf\\xe9.py: 1,501 lines, 15,022 bytes (new file)" in p.stderr
 
 
@@ -339,7 +349,8 @@ def test_a_refusal_leaves_no_bytecode_cache_beside_the_hooks(tmp_path):
     kit = tmp_path / "kit"
     shutil.copytree(GIT_HOOKS, kit / "git-hooks")
     (kit / "hooks").mkdir()
-    for name in ("filesize.py", "kitlog.py", "bash-guard.py", "shellwords.py"):
+    names = ("filesize.py", "kitlog.py", "bash-guard.py", "shellwords.py")
+    for name in (*names, "shellrun.py", "gitconfigguard.py", "mergecheck.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
     copy_never_stage(kit)
     repo = make_repo(tmp_path, kit / "git-hooks")
@@ -516,7 +527,7 @@ def test_concluding_a_merge_warns_for_a_file_over_in_the_other_parent(repo):
     p = repo.commit("feat: merge other")
     assert p.returncode == 0, p.stderr
     assert p.stderr.splitlines() == [
-        already_over("shared.py", "1,650 lines, 16,512 bytes")
+        already_over("shared.py", "1,650 lines, 16,512 bytes", incoming=True)
     ]
 
 
@@ -593,7 +604,7 @@ def test_a_clean_merge_warns_for_a_file_over_in_the_other_parent(repo):
     p = merge(repo)
     assert p.returncode == 0, p.stderr
     assert "pre-merge-commit: warning: shared.py is 1,610 lines" in p.stderr
-    assert "before this merge, so the merge goes on" in p.stderr
+    assert "in a merge parent, so the merge goes on" in p.stderr
     assert "[pre-commit.file-size-over]" in p.stderr
     assert repo.events() == []
 

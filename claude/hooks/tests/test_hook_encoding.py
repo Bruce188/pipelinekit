@@ -152,5 +152,6 @@ def test_session_check_speaks_utf8(tmp_path, env, odd):
     assert p.returncode == 0 and p.stderr == b"", p.stderr
     said = json.loads(p.stdout.decode("utf-8"))
     assert said["systemMessage"] == (
-        "pipelinekit: 1 problem in this install. Run /kit for the report."
+        "pipelinekit: the quick check found 1 problem in this install. "
+        "Run /kit for the report."
     )

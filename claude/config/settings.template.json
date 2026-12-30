@@ -54,7 +54,8 @@
       "Edit(~/.aws/**)",
       "Edit(~/.config/gh/hosts.yml)",
       "Edit(~/.kube/config)",
-      "Edit(~/.git-credentials)"
+      "Edit(~/.git-credentials)",
+      "mcp__serena__serena_repl"
     ],
     "ask": [
       "Edit(~/.claude/settings.json)",
@@ -94,110 +95,7 @@
           {
             "type": "command",
             "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
-            "args": [
-              "git",
-              "git"
-            ],
-            "if": "Bash(git *)",
-            "timeout": 15,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
-            "args": [
-              "docker",
-              "docker"
-            ],
-            "if": "Bash(docker *)",
-            "timeout": 15,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
-            "args": [
-              "docker",
-              "podman"
-            ],
-            "if": "Bash(podman *)",
-            "timeout": 15,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
-            "args": [
-              "fetch",
-              "curl"
-            ],
-            "if": "Bash(curl *)",
-            "timeout": 15,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
-            "args": [
-              "fetch",
-              "wget"
-            ],
-            "if": "Bash(wget *)",
-            "timeout": 15,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
-            "args": [
-              "sql",
-              "psql"
-            ],
-            "if": "Bash(psql *)",
-            "timeout": 15,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
-            "args": [
-              "sql",
-              "mysql"
-            ],
-            "if": "Bash(mysql *)",
-            "timeout": 15,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
-            "args": [
-              "sql",
-              "mariadb"
-            ],
-            "if": "Bash(mariadb *)",
-            "timeout": 15,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
-            "args": [
-              "sql",
-              "sqlite3"
-            ],
-            "if": "Bash(sqlite3 *)",
-            "timeout": 15,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
-            "args": [
-              "gh",
-              "gh"
-            ],
-            "if": "Bash(gh *)",
+            "args": [],
             "timeout": 15,
             "onFailure": "block"
           }
@@ -222,7 +120,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_HOME}/hooks/post-edit-format.sh",
+            "command": "${CLAUDE_HOME}/hooks/post-edit-format.py",
             "args": [],
             "timeout": 15
           }
@@ -231,7 +129,7 @@
     ],
     "SessionStart": [
       {
-        "matcher": "startup",
+        "matcher": "startup|resume",
         "hooks": [
           {
             "type": "command",

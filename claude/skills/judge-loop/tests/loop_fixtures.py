@@ -78,16 +78,62 @@ def item(x, **extra):
     return {
         "id": x,
         "problem": f"problem {x}",
-        "evidence": f"evidence {x}",
+        "evidence": f"evidence {x} at app.py:1",
         "fix": f"fix {x}",
         "check": f"check {x}",
         **extra,
     }
 
 
+def labelled(entries, label):
+    """Items with a label: this one unless an item names its own; an item whose
+    label is None has none."""
+    out = []
+    for x in entries:
+        entry = item(x)
+        if isinstance(entry, dict):
+            entry = dict(entry)
+            entry.setdefault("label", label)
+            if entry["label"] is None:
+                del entry["label"]
+        out.append(entry)
+    return out
+
+
+def with_labels(data):
+    """A judge answer as a dict, with a label on each item that names none and
+    a verdict that follows the labels unless it names one."""
+    entries = []
+    for name, label in (
+        ("blocking", "blocker"),
+        ("improvements", "should"),
+        ("later", "nit"),
+    ):
+        if isinstance(data.get(name), list):
+            for entry in data[name]:
+                if isinstance(entry, dict):
+                    entry.setdefault("label", label)
+                    entries.append(entry)
+    if "verdict" not in data:
+        real = any(e.get("label") in ("blocker", "should") for e in entries)
+        data["verdict"] = "CHANGES" if real else "APPROVE"
+    return data
+
+
+# the tiered review's answer fields, as a judge with nothing to flag gives them
+TIERS = {
+    "win": "H",
+    "risk": "L",
+    "answers": {"win": "w", "risk": "r", "complexity": "c"},
+}
+
+
 def result(overall=10, blocking=(), improvements=(), **extra):
     """A judge answer. A score below 10 with no item gets one improvement; a 10
-    reads the work in full unless `read` is given (None leaves the field out)."""
+    reads the work in full unless `read` is given (None leaves the field out).
+    An item is a blocker in blocking, a should in improvements and a nit in later
+    unless it names its label; the verdict follows the labels unless it is given.
+    Win H, risk L and the three answers by default; None leaves a field out."""
     if overall != 10 and not blocking and not improvements:
         improvements = [item("I1")]
     if overall == 10 and "read" not in extra:
@@ -95,12 +141,26 @@ def result(overall=10, blocking=(), improvements=(), **extra):
     data = {
         "overall": overall,
         "dimensions": {"fit": 10},
-        "blocking": [item(x) for x in blocking],
-        "improvements": [item(x) for x in improvements],
+        "blocking": labelled(blocking, "blocker"),
+        "improvements": labelled(improvements, "should"),
+        **TIERS,
     }
+    if isinstance(extra.get("later"), list):
+        extra["later"] = labelled(extra["later"], "nit")
     data.update(extra)
-    if data.get("read", "") is None:
-        del data["read"]
+    if "verdict" not in data:
+        entries = [
+            e
+            for name in ("blocking", "improvements", "later")
+            if isinstance(data.get(name), list)
+            for e in data[name]
+            if isinstance(e, dict)
+        ]
+        real = any(e.get("label") in ("blocker", "should") for e in entries)
+        data["verdict"] = "CHANGES" if real else "APPROVE"
+    for key in ("read", "verdict", "win", "risk", "answers"):
+        if key in data and data[key] is None:
+            del data[key]
     return json.dumps(data).encode()
 
 
@@ -128,8 +188,14 @@ CANNOT_CHECK = (
     "readable). Next: ask the user: make it a plain, readable file or folder, or "
     "the same command with --agents fallback."
 )
-FIX_BUILD = "Next: have kit-builder fix these items and commit, then loop.py brief."
-FIX_PLAN = "Next: have kit-planner fix these items, then loop.py brief."
+FIX_BUILD = (
+    "Next: have kit-builder fix these items and commit, then loop.py brief "
+    "--usage-left N --usage-reset <time>."
+)
+FIX_PLAN = (
+    "Next: have kit-planner fix these items, then loop.py brief --usage-left "
+    "N --usage-reset <time>."
+)
 
 
 class Sandbox:
@@ -139,6 +205,8 @@ class Sandbox:
         self.tmp = tmp
         self.mp = monkeypatch
         self.capsys = capsys
+        # loops start with --no-sweep unless a test sets this
+        self.sweep = False
         self.home = tmp / "home"
         self.claude_home = tmp / "claude-home"
         self.bin = tmp / "bin"
@@ -164,14 +232,19 @@ class Sandbox:
             )
             (self.agents / f"{name}.md").write_text(text)
         monkeypatch.setattr(loop.loop_state, "agents_dir", lambda: self.agents)
+        monkeypatch.setattr(loop.loop_green, "ci_green", lambda base: (0, ""))
         self.fake_gh(code=1, err="no pull requests found")
         self.gh = None
+        self.codex = None
         real_which = shutil.which
-        monkeypatch.setattr(
-            loop.shutil,
-            "which",
-            lambda cmd, *a, **k: self.gh if cmd == "gh" else real_which(cmd, *a, **k),
-        )
+
+        def which(cmd, *a, **k):
+            if cmd in ("gh", "codex"):
+                return getattr(self, cmd)
+            return real_which(cmd, *a, **k)
+
+        monkeypatch.setattr(loop.shutil, "which", which)
+        self.briefs = []
         self.origin = tmp / "origin.git"
         work = tmp / "work"
         if template is None:
@@ -246,6 +319,8 @@ class Sandbox:
 
     def run(self, *argv):
         self.capsys.readouterr()
+        if argv and argv[0] == "start" and not self.sweep:
+            argv = (*argv, "--no-sweep")
         code = loop.main([str(a) for a in argv])
         captured = self.capsys.readouterr()
         return Run(code, captured.out, captured.err)
@@ -299,6 +374,34 @@ class Sandbox:
     def put_state(self, st, kind="build", name=None):
         (self.loopdir(kind, name) / "state.json").write_text(json.dumps(st))
 
+    def filed(self, kind="build", name=None, number=99):
+        """As with leftovers --file, the owner is assigned to owner rows."""
+        st = self.state(kind, name)
+        for entry in [*st["items"].values(), *(st.get("later") or [])]:
+            entry.setdefault("issue", number)
+        self.put_state(st, kind, name)
+        changes = self.loopdir(kind, name) / "changes.md"
+        if self.gh is None and changes.exists() and "owner:" in changes.read_text():
+            owner = {"login": "owner"}
+            self.fake_gh(json.dumps({**owner, "number": number, "assignees": [owner]}))
+
+    def published(self, body="", branch=None):
+        """Push the branch and list an open pull request for it, as abandon and
+        finish of a build need; the fake gh of test_loop_issues reads gh.prs."""
+        self.git("push", "-q", "-u", "origin", branch or self.branch())
+        prs = json.dumps([{"number": 7, "state": "OPEN", "body": body}])
+        if self.gh and "gh.prs" in Path(self.gh).read_text():
+            (self.bin / "gh.prs").write_text(prs)
+            return
+        # only `gh pr list` answers; every other call fails as with no gh set up
+        path = self.bin / "gh"
+        path.write_text(
+            f"#!/bin/sh\nif [ \"$1 $2\" = 'pr list' ]; then printf '%s' '{prs}'; "
+            "exit 0; fi\necho 'no pull requests found' >&2\nexit 1\n"
+        )
+        path.chmod(0o755)
+        self.gh = str(path)
+
     def rounds(self, kind="build", name=None):
         return len(self.state(kind, name)["rounds"])
 
@@ -348,6 +451,7 @@ class Sandbox:
         """One round: brief, save every result, round. A score is a number or bytes."""
         run = self.run("brief", *which)
         assert run.code == 0, run
+        self.briefs.append(run.out)
         skipped = {line.split(":")[0] for line in run.lines if ": skipped, " in line}
         for role, data in scores.items():
             if role in skipped:
@@ -359,6 +463,13 @@ class Sandbox:
     def two_judges(self, roles="general, tests"):
         self.on_base("CLAUDE.md", f"Judges: {roles}\n")
 
+    def fake_codex(self):
+        path = self.bin / "codex"
+        path.write_text("#!/bin/sh\nexit 0\n")
+        path.chmod(0o755)
+        self.codex = str(path)
+        return path
+
 
 def nine(*ids, blocking=()):
     return result(9, blocking=blocking, improvements=ids)
@@ -369,6 +480,7 @@ def plan_stage(sb, name="p1"):
     sb.start_plan(name)
     run = sb.judge({"general": 10}, "plan", name)
     assert run.code == 0, run
+    assert sb.run("finish", "--kind", "plan", "--name", name).code == 0
     return run
 
 
@@ -390,7 +502,7 @@ def brief_of(run, role, n):
     """The lines above the marker and the prompt of one judge."""
     marker = run.lines.index(f"----- brief {role} r{n} -----")
     end = run.lines.index("----- end -----", marker)
-    return run.lines[marker - 3 : marker], run.lines[marker + 1 : end]
+    return run.lines[marker - 4 : marker], run.lines[marker + 1 : end]
 
 
 def panel_line(run):

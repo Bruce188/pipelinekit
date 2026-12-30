@@ -104,9 +104,49 @@ CASES = [
     ("docker run --privileged x; git push origin main", "block git.push-protected"),
     ("git push -f origin x; docker run -v /etc:/e x", "block docker.mount-sensitive"),
     ("git push -f origin feat; docker run --privileged x", FORCE),
+    # every value of a loop is checked, whichever comes first
+    (
+        "for b in fix/a refs/heads/main; do git push -f origin $b; done",
+        "block git.push-protected",
+    ),
+    (
+        "for b in refs/heads/main fix/a; do git push -f origin $b; done",
+        "block git.push-protected",
+    ),
+    ("for b in fix/a fix/b; do git push -f origin $b; done", FORCE),
+    (
+        "for b in fix/a refs/heads/main; do git pf origin $b; done",
+        "block git.push-protected",
+    ),
+    ("echo feat | xargs git push -f origin feat", "block parse.unparsable"),
+    # a forced refspec set with -c, beside another setting or the arguments
+    ("git -c remote.origin.push=+feat push", FORCE),
+    ("git -c remote.origin.push=+feat push origin feat", FORCE),
+    (
+        "git -c remote.origin.push=+feat push origin main",
+        "block git.push-protected",
+    ),
+    ("git -c remote.origin.push=+feat push other feat", "block git.push-remote"),
+    (
+        "git -c remote.origin.push=+feat -c remote.origin.push=main push",
+        "block git.push-protected",
+    ),
+    (
+        "git -c remote.origin.push=+feat -c remote.origin.mirror=true push",
+        "block git.push-all",
+    ),
+    (
+        "git -c remote.origin.push=+feat -c remote.pushDefault=x push",
+        "block git.push-remote",
+    ),
+    ("git -c remote.origin.push=+ push", "block git.push-all"),
+    ("git -c 'remote.origin.push= +feat' push", "block git.push-all"),
     # a push refspec or mirror set with -c can push main too
     ("git -c remote.origin.mirror=true push", "block git.push-all"),
-    ("git -c remote.origin.push=+refs/heads/*:refs/heads/* push", "block git.push-all"),
+    (
+        "git -c 'remote.origin.push=+refs/heads/*:refs/heads/*' push",
+        "block git.push-all",
+    ),
     ("git -c push.default=matching push", "block git.push-all"),
     # and so can one written to the config
     (
@@ -135,9 +175,12 @@ CASES = [
     ("git -c push.default=simple push origin feat", "allow"),
     ("git config remote.origin.mirror false", "allow"),
     ("git -c remote.origin.mirror=off push origin feat", "allow"),
-    ("git config --add remote.origin.push refs/heads/x", "allow"),
-    ("git config --replace-all remote.origin.push feat:feat", "allow"),
-    ("git -c remote.origin.push=refs/heads/feat:refs/heads/feat push", "allow"),
+    ("git config --add remote.origin.push refs/heads/x", "block git.push-remote"),
+    ("git config --replace-all remote.origin.push feat:feat", "block git.push-remote"),
+    (
+        "git -c remote.origin.push=refs/heads/feat:refs/heads/feat push",
+        "block git.push-remote",
+    ),
     ("git config set remote.origin.mirror true", "block git.push-all"),
     ("git config --get remote.origin.push", "allow"),
     ("git config remote.origin.push", "allow"),
@@ -175,4 +218,11 @@ def test_force_push_and_aliases(env, cmd, want):
 
 # Only the overrides a hook reads are refused; another ALLOW_ name is plain text.
 def test_a_variable_no_hook_reads_is_not_an_override(env):
-    assert verdict(env, "ALLOW_PR_MERGE_PUSH=1 git push origin feat") == "allow"
+    assert verdict(env, "ALLOW_FAST_PUSH=1 git push origin feat") == "allow"
+
+
+# pre-push reads ALLOW_PR_MERGE_PUSH: a push that merges a pull request is the
+# human's call, as Claude merges only through ship.py merge.
+def test_the_pr_merge_push_override_is_human_only(env):
+    want = "block git.override-variable"
+    assert verdict(env, "ALLOW_PR_MERGE_PUSH=1 git push origin feat") == want
