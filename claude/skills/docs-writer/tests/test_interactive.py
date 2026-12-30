@@ -795,12 +795,33 @@ def check_linter(page, settle):
             with clock:
                 action()
                 clock.expect(condition, args, budget=budget, step=120)
+                # Start watching before timers resume. A wrong grade can
+                # recover before the final stability check.
+                watch = grade.evaluate_handle(
+                    """(grade, expected) => {
+                        let wrong = null;
+                        const observer = new MutationObserver(() => {
+                            if (grade.textContent !== expected)
+                                wrong ??= grade.textContent;
+                        });
+                        observer.observe(grade, {
+                            childList: true, characterData: true, subtree: true
+                        });
+                        return () => {
+                            observer.disconnect();
+                            return wrong;
+                        };
+                    }""",
+                    expected,
+                )
             settle(condition, args)
+            wrong = watch.evaluate("read => read()")
         except (AssertionError, PlaywrightTimeoutError) as exc:
             raise AssertionError(
                 f"For {ta.input_value()!r}, expected {expected}, "
                 f"saw grade {grade.text_content()!r} and results {rows.inner_text()!r}"
             ) from exc
+        assert wrong is None, f"For {text!r}, expected {expected}, saw {wrong!r}"
 
     assert grade.text_content() == "no input"
     result(
