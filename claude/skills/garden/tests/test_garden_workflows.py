@@ -213,6 +213,31 @@ def test_a_setup_that_installs_without_a_cache(sb, action, command):
 
 
 @pytest.mark.parametrize(
+    "run, keys",
+    [
+        ("dotnet test --no-build", set()),
+        ("dotnet test --no-restore", set()),
+        ("dotnet build --no-restore", set()),
+        ("dotnet publish --no-build", set()),
+        ("dotnet publish app.csproj -c Release --no-restore -o out", set()),
+        ("dotnet build --no-restore && dotnet test --no-build", set()),
+        ("dotnet restore && dotnet test --no-build", {CACHE}),
+        ("dotnet build && dotnet test --no-build", {CACHE}),
+        ("dotnet test --no-restore; dotnet publish", {CACHE}),
+        ("|\n          dotnet test\n          dotnet publish --no-build", {CACHE}),
+        ("dotnet test --no-build\n      - run: dotnet restore", {CACHE}),
+    ],
+)
+def test_dotnet_only_needs_a_cache_for_commands_that_restore(sb, run, keys):
+    steps = (
+        "      - uses: actions/setup-dotnet@v4\n"
+        "      - uses: actions/download-artifact@v4\n"
+        f"      - run: {run}\n"
+    )
+    assert set(found(sb, job(steps))) == keys
+
+
+@pytest.mark.parametrize(
     "steps",
     [
         # nothing is installed, or only a tool with no lock file
@@ -474,6 +499,9 @@ def test_only_the_workflow_folder_is_read(sb):
 
 
 def test_a_long_line_is_read_in_time(sb):
+    line = "dotnet test " * 20_000 + "--no-build"
+    steps = f"      - uses: actions/setup-dotnet@v4\n      - run: {line}\n"
+    assert found(sb, job(steps)) == {}
     line = "a " * 60_000 + "pip install " * 5_000
     steps = f"      - uses: actions/setup-python@v6\n      - run: {line}\n"
     assert found(sb, job(steps)) == {}

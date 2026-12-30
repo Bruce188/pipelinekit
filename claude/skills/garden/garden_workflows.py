@@ -58,7 +58,11 @@ INSTALLS = {
     ),
     "actions/setup-dotnet": (
         "cache",
-        r"\bdotnet\s+(?:restore|build|test|publish)\b",
+        # Check for flags once per command, even on a line full of "dotnet".
+        # --no-build also skips the implicit restore.
+        r"\bdotnet[ \t]+restore\b|(?:^|[\n;&|])"
+        r"(?![^\n;&|]*[ \t]--no-(?:restore|build)(?=$|[\s;&|]))"
+        r"[^\n;&|]*\bdotnet[ \t]+(?:build|test|publish)\b",
     ),
     "actions/setup-java": (
         "cache",
