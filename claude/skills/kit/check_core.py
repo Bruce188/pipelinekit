@@ -92,6 +92,8 @@ def check_script(c: Check, kind: str, rel: str) -> None:
         with open(c.path(rel), "rb") as f:
             if f.readline().endswith(b"\r\n"):
                 why = f"{kind} has CRLF line endings and cannot start: {name}"
+                if kind == "git hook":
+                    why = f"{name} does not start (CRLF line endings)"
     if why:
         c.broken.add(rel)
         c.add("install", "fail", why)
@@ -147,7 +149,11 @@ def check_settings(c: Check) -> None:
                                 "install",
                                 "warn",
                                 f"settings.json: a hook under {where} "
-                                "cannot start: a folder or program it needs is missing",
+                                "cannot start: "
+                                + (
+                                    call.reason
+                                    or "a folder or program it needs is missing"
+                                ),
                                 fix=REPAIR_FIX,
                             )
                     elif not call and any(
@@ -197,9 +203,14 @@ def check_settings(c: Check) -> None:
                         )
     if hook_command:
         hooks = c.settings.get("hooks")
-        for event, name, n in hook_command.wired_twice(
-            hooks, c.path("hooks"), HOOKS, require_type=True
-        ):
+        try:
+            duplicates = hook_command.wired_twice(
+                hooks, c.path("hooks"), HOOKS, require_type=True
+            )
+        except (OSError, RuntimeError):
+            bad.append("cannot resolve the hooks folder to check for duplicate entries")
+            duplicates = []
+        for event, name, n in duplicates:
             c.add(
                 "install",
                 "warn",
@@ -243,7 +254,9 @@ def check_serena(c: Check) -> None:
     args = as_dict(servers.get("serena")).get("args")
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
         return
-    if any(args[i : i + 2] == ["--agent-interface", "tools"] for i in range(len(args))):
+    if "--agent-interface=tools" in args or any(
+        args[i : i + 2] == ["--agent-interface", "tools"] for i in range(len(args))
+    ):
         return
     c.add(
         "install",
@@ -674,7 +687,7 @@ PROBE_BIG = "kit-probe-big.txt"
 PROBE_BIG_TEXT = "x = 1  # a line of the kit's file size probe\n" * 2000
 # A path on the never-stage list, which the pre-commit probe stages too.
 PROBE_LISTED = ".env"
-# Seconds a probe that stages a file may take per hook.
+# Seconds each git hook probe may take.
 SIZE_PROBE_TIMEOUT = 10
 
 
@@ -844,8 +857,7 @@ def probe_results(c: Check, name: str, results: list[tuple[str, str, str]]) -> b
             c.add(
                 "probe",
                 "fail",
-                f"{name} timed out after {SIZE_PROBE_TIMEOUT} seconds "
-                f"with {label} staged",
+                f"{name} timed out after {SIZE_PROBE_TIMEOUT} seconds with {label}",
             )
             continue
         c.add("probe", "fail", f"{name}: {label} gave '{got}', expected '{want}'")
@@ -1080,7 +1092,11 @@ def probe(c: Check) -> None:
 
         def git_hook(rel: str, args: list[str], stdin: str = "", path: str = "") -> str:
             at = dict(env, PATH=path) if path else env
-            rc, _, _ = run([c.path(rel), *args], stdin=stdin, env=at, cwd=repo)
+            rc, _, late = run_hook(
+                [c.path(rel), *args], stdin, at, repo, SIZE_PROBE_TIMEOUT
+            )
+            if late:
+                return "timed out"
             return "cannot start" if rc is None else "accept" if rc == 0 else "reject"
 
         def refusing_hook(rel: str, rule: str) -> str:
@@ -1164,7 +1180,9 @@ def probe(c: Check) -> None:
                 continue
             probed.append(rule)
             for n, results in staged.items():
-                results.append((label, "reject", refusing_hook(f"git-hooks/{n}", rule)))
+                got = refusing_hook(f"git-hooks/{n}", rule)
+                label_for_report = f"{label} staged" if got == "timed out" else label
+                results.append((label_for_report, "reject", got))
         for n, results in staged.items():
             if probe_results(c, n, results):
                 expected.extend((n, rule) for rule in probed)

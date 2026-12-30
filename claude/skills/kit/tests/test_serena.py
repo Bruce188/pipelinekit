@@ -34,6 +34,7 @@ def test_serena_without_tools_warns_once_and_keeps_config_private(kit):
             True,
             ["start-mcp-server", "--agent-interface", "tools", "--project-from-cwd"],
         ),
+        (True, ["start-mcp-server", "--agent-interface=tools"]),
         (False, ["start-mcp-server"]),
         ("true", ["start-mcp-server"]),
     ],

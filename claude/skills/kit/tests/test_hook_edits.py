@@ -81,6 +81,18 @@ class Edits(unittest.TestCase):
         edited = dict(other, command=self.command, args=["git", "git"])
         self.assertEqual(self.report([other, edited])[0]["fix"], core.KEPT_ARGS_FIX)
 
+    def test_time_needs_shell_support_or_program(self):
+        (self.root / "sh").symlink_to("/bin/sh")
+        with mock.patch.dict(os.environ, PATH=str(self.root)):
+            line = "time " + self.command
+            result = subprocess.run(
+                ["sh", "-c", line], input=b"input\n", capture_output=True
+            )
+            entry = {"command": line, "type": "command"}
+            self.assertEqual(check_runs.invocation(entry).runs, result.returncode == 23)
+            (self.root / "time").symlink_to("/usr/bin/env")
+            self.assertTrue(check_runs.invocation(entry).runs)
+
     def test_wrappers(self):
         path = path_with(self.root / "bin", "timeout")
         patched = mock.patch.dict(os.environ, PATH=path)

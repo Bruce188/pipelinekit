@@ -305,7 +305,7 @@ def test_equivalent_duplicate(kit, form):
 
 
 @pytest.mark.parametrize(
-    "form", ["timeout 5 {}", "cd /nonexistent && {}", "env -C /nonexistent {}"]
+    "form", ["({})", "timeout 5 {}", "cd /nonexistent && {}", "env -C /nonexistent {}"]
 )
 @pytest.mark.usefixtures("timeout_program")
 def test_repair_replaces_wrapper(kit, form):
@@ -320,6 +320,9 @@ def test_repair_replaces_wrapper(kit, form):
     edit_json(kit, "settings.json", edit)
     if "nonexistent" in form:
         assert "no longer wired" in check(kit, "--quick")[1]
+    if form == "({})":
+        rc, out = check(kit, "--quick")
+        assert rc == 0 and "edited and still runs" in out, out
     reinstall(kit)
     assert json.loads(path.read_text())["hooks"] == original
 
@@ -385,8 +388,10 @@ def reinstall(kit):
 
 
 @pytest.mark.usefixtures("timeout_program")
-def test_seeded_repair(kit):
+def test_seeded_repair(kit, tmp_path):
     import random
+
+    (tmp_path / "bin" / "time").symlink_to("/usr/bin/env")
 
     rng = random.Random(484)
     forms = [
@@ -571,3 +576,35 @@ def test_repair_stops_before_changing_user_surrogate(kit, kind):
     for word in ("Custom", "entry 1", "invalid Unicode", "settings.json", "fix"):
         assert word in result.stderr, result.stderr
     assert before == {p: p.stat().st_mtime_ns for p in home.rglob("*")}
+
+
+def test_symlinked_home_duplicate_and_repair(kit):
+    home = kit["home"]
+    target = home.rename(home.with_name("physical"))
+    home.symlink_to(target, target_is_directory=True)
+    path = home / "settings.json"
+    original = json.loads(path.read_text())["hooks"]
+
+    def edit(data):
+        hooks = guard_group(data)
+        h = next(h for h in hooks if h["command"].endswith("/bash-guard.py"))
+        hooks.append(dict(h, command=str(target / "hooks/bash-guard.py")))
+
+    edit_json(kit, "settings.json", edit)
+    assert "bash-guard.py is wired 2 times" in check(kit, "--quick")[1]
+    reinstall(kit)
+    assert json.loads(path.read_text())["hooks"] == original
+
+
+@pytest.mark.parametrize(
+    "prefix", ["PYTHONHOME=/nope", "env PYTHONINSPECT=1", "nice --adjustment=5"]
+)
+def test_broken_guard_prefix(kit, tmp_path, prefix):
+    def edit(data):
+        hooks = guard_group(data)
+        h = next(h for h in hooks if h["command"].endswith("/bash-guard.py"))
+        hooks[hooks.index(h)] = wrapped(h, prefix + " {}")
+
+    edit_json(kit, "settings.json", edit)
+    rc, out = check(kit, "--quick", env={"PATH": path_with(tmp_path / "bin", "nice")})
+    assert rc == 1 and "no longer wired" in out, out

@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shlex
+from pathlib import Path
 
 import check_runs
 
@@ -131,7 +132,12 @@ def wired_twice(
     `*` or `.*` meets every other.
     """
     seen: dict[tuple[str, str, str], list[frozenset[str] | None]] = {}
-    where = os.path.normpath(hooks_dir)
+    where = {os.path.normpath(hooks_dir)}
+    try:
+        where.add(str(Path(hooks_dir).resolve(strict=True)))
+    except FileNotFoundError:
+        if require_type:  # standalone records need no installed hooks
+            raise
     for event, groups in hooks.items() if isinstance(hooks, dict) else ():
         for g in groups if isinstance(groups, list) else ():
             entries = g.get("hooks") if isinstance(g, dict) else None
@@ -144,7 +150,7 @@ def wired_twice(
                 if not call or not call.runs:
                     continue
                 folder, name = os.path.split(call.script)
-                if folder != where or name not in names:
+                if folder not in where or name not in names:
                     continue
                 how = json.dumps([call.args, call.condition], default=str)
                 key = (call.event, name, how)

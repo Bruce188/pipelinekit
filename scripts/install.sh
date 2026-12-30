@@ -602,12 +602,17 @@ import json, os, sys
 sys.dont_write_bytecode = True  # no __pycache__ left in the checkout
 sys.path.insert(0, sys.argv[3])
 from check import home_rules  # as the self-check reads rules
+from pathlib import Path
 from check_runs import invocation
 from hook_command import malformed_kit_hooks, read_settings, render_settings
 
 path = sys.argv[1]
 home = os.environ["CLAUDE_HOME"]
-hooks_dir = os.path.join(home, "hooks")
+hooks_dir = os.path.normpath(os.path.join(home, "hooks"))
+try:
+    resolved_hooks = str(Path(hooks_dir).resolve(strict=True))
+except (OSError, RuntimeError):
+    sys.exit("[install][error] cannot resolve the hooks folder to compare settings.json entries")
 if os.path.exists(path):
     try:
         with open(path, encoding="utf-8", newline="") as source:
@@ -643,13 +648,13 @@ for event in list(hooks):
             if id(h) in malformed:
                 continue
             call = invocation(h, event, g.get("matcher"))
-            if call and os.path.dirname(call.script) == os.path.normpath(hooks_dir):
-                name = os.path.basename(call.script)
-                if name in KIT_SCRIPTS and h.get("type") == "command":
+            if call:
+                folder, name = os.path.split(call.script)
+                if folder in (hooks_dir, resolved_hooks) and name in KIT_SCRIPTS and h.get("type") == "command":
                     if call.around or ("args" not in h and call.args):
                         removed.append(h["command"])
                     continue
-                if name in REMOVED or (name not in KIT_SCRIPTS and not os.path.isfile(call.script)):
+                if folder == hooks_dir and (name in REMOVED or (name not in KIT_SCRIPTS and not os.path.isfile(call.script))):
                     removed.append(h["command"])
                     continue
             kept.append(h)

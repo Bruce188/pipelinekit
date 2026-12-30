@@ -7,7 +7,7 @@ that surely starts the kit's script with the kit's arguments: directly or
 through python3, env, exec, command, nohup or `bash -c`, after NAME=value or a
 `cd` to a full path. Anything this cannot read (a condition, another program, a
 variable set on the way) counts as not running it, so a guard that may be off
-stays a problem. Nothing is started. Stdlib only.
+stays a problem. Only fixed platform checks run, never the hook. Stdlib only.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import re
 import shlex
 import shutil
 import signal
+import subprocess
 from typing import NamedTuple
 
 PYTHON = re.compile(r"python(3(\.\d+)?)?")
@@ -122,6 +123,7 @@ class Started(NamedTuple):
     folder: str = ""  # the one a `cd` or `env -C` went to
     assignments: tuple[str, ...] = ()
     limit: float = float("inf")
+    reason: str = ""
     blocked: bool = False
     around: bool = False  # a redirection or another command around it
 
@@ -136,13 +138,16 @@ def accessible(folder: str) -> bool:
     )
 
 
-def of_line(line: str, depth: int) -> Started | None:
+def of_line(line: str, depth: int, shell: str = "sh") -> Started | None:
     """What a line for `sh` starts; None when this cannot tell."""
     if len(line) > MAX_COMMAND:
         return None
     group = re.fullmatch(r"[ \t]*\{[ \t]+(.+);[ \t]+\}[ \t]*", line)
     parts, folder = commands(line), ""
     blocked = False
+    if len(parts) == 2 and parts[0] == ([], False, "(") and parts[1][2] == ")":
+        words, moved, _ = parts[1]
+        parts = [(words, moved, "")]
     if group:
         # Require literal reserved words and a real terminating semicolon.
         if len(parts) != 2 or parts[-1] != (["}"], False, "") or parts[0][2] != ";":
@@ -161,7 +166,12 @@ def of_line(line: str, depth: int) -> Started | None:
             blocked |= after == "&&" and not accessible(words[1])
             folder = words[1]
             continue
-        found = of_words(words, depth, in_shell=True)
+        if words[:1] == ["time"] and (
+            shell == "bash" or supports(["sh", "-c", "command -v time"])
+        ):
+            found = through("time", words[1:], depth)
+        else:
+            found = of_words(words, depth, in_shell=True)
         if found is None:
             return None
         more = moved or after not in ("", ";", "\n") or i + 1 < len(parts)
@@ -238,13 +248,29 @@ def wrapper(name: str, rest: list[str]) -> list[str]:
     return [] if rest and rest[0].startswith("-") else rest
 
 
+def supports(argv: list[str]) -> bool:
+    """Probe only fixed arguments, never a program path or command from settings."""
+    try:
+        subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=1,
+            check=True,
+        )
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def program(words: list[str], depth: int, in_shell: bool) -> Started | None:
     """What these words start; blocked when a wrapper is not installed here."""
     if not words or UNKNOWN in words[0] or depth > MAX_DEPTH:
         return None
     first, rest = words[0], words[1:]
     name = os.path.basename(first)
-    if in_shell and first in ("exec", "command", "time"):
+    if in_shell and first in ("exec", "command"):
         return of_words(wrapper(name, rest), depth + 1, in_shell=False)
     if name not in WRAPPERS and not PYTHON.fullmatch(name):
         # A name without a slash is looked up on PATH, where no kit hook is.
@@ -254,6 +280,17 @@ def program(words: list[str], depth: int, in_shell: bool) -> Started | None:
     # tell it is the kit's and replace it, but it starts nothing.
     if found and not shutil.which(first):
         return found._replace(blocked=True)
+    if (
+        found
+        and name == "nice"
+        and rest
+        and rest[0].startswith("--adjustment=")
+        and (
+            shutil.which(first) != shutil.which("nice")
+            or not supports(["nice", "--adjustment=5", "/usr/bin/true"])
+        )
+    ):
+        return found._replace(reason="cannot verify nice --adjustment support")
     return found
 
 
@@ -267,7 +304,7 @@ def through(name: str, rest: list[str], depth: int) -> Started | None:
         return of_env(rest, depth)
     if name in ("bash", "sh"):
         if len(rest) > 1 and SHELL_COMMAND.fullmatch(rest[0]):
-            return of_line(rest[1], depth + 1)
+            return of_line(rest[1], depth + 1, name)
         return None  # a kit hook is a Python file
     while rest and rest[0].startswith("-"):
         if rest[0] in ("-W", "-X"):
@@ -367,6 +404,7 @@ class Invocation(NamedTuple):
     runs: bool
     around: bool
     limit: float
+    reason: str
 
 
 def invocation(
@@ -385,15 +423,21 @@ def invocation(
         or any(UNKNOWN in a for a in found.args)
     ):
         return None
+    reason = found.reason
+    values = dict(item.split("=", 1) for item in found.assignments)
+    for key in ("PYTHONHOME", "PYTHONINSPECT"):
+        if values.get(key):
+            reason = f"{key} can prevent the guard from running"
     return Invocation(
         event,
         matcher,
         hook.get("if"),
         os.path.normpath(path),
         tuple(found.args),
-        not found.blocked and hook.get("type") == "command",
+        not reason and not found.blocked and hook.get("type") == "command",
         found.around,
         found.limit,
+        reason,
     )
 
 
