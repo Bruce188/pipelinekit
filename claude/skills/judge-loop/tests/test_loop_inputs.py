@@ -379,3 +379,118 @@ def test_test_files_are_told_apart(path, test):
 def test_the_judges_that_cover_tests():
     covering = [j for j in loop.JUDGES if loop.covers_tests(j)]
     assert covering == ["general", "tests", "correctness+tests"]
+
+
+def test_existing_tests_in_the_build_hunks(sb):
+    moved = "def test_move(): assert ok()\n"
+    old = (
+        "def test_edit(): assert value == 4\n"
+        "def test_remove(): assert present\n"
+        "def test_old(): assert valid\n"
+        "def test_skip(): assert ready\n"
+        "def test_same(): pass\n"
+    )
+    sb.on_base("tests/a.py", old + moved)
+    sb.on_base("tests/gone.py", "def test_gone(): pass\n")
+    sb.on_base("spec/check.xyz", "check 1\n")
+    sb.git("merge", "-q", "--no-edit", "main")
+    sb.write(
+        "tests/a.py",
+        "def test_edit(): assert value\n"
+        "def test_new_name(): assert valid\n"
+        "@pytest.mark.skip(reason='later')\n"
+        "def test_skip(): assert ready\n"
+        "def test_same(): pass\n"
+        "def test_added(): pass\n",
+    )
+    sb.write("tests/b.py", moved)
+    sb.git("rm", "tests/gone.py")
+    sb.write("spec/check.xyz", "check 2\n")
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    header = (sb.loopdir() / "hunks.patch").read_text().split("diff --git")[0]
+    assert "edited tests/a.py::test_edit" in header
+    assert "deleted tests/a.py::test_remove" in header
+    assert "renamed tests/a.py::test_old -> tests/a.py::test_new_name" in header
+    assert "skipped tests/a.py::test_skip" in header
+    assert "deleted tests/gone.py::test_gone" in header
+    assert "moved tests/a.py::test_move -> tests/b.py::test_move" in header
+    assert "edited spec/check.xyz (whole file)" in header
+    assert "test_added" not in header and "test_same" not in header
+
+
+def test_only_added_tests_have_an_explicit_empty_list(sb):
+    sb.write("tests/new.py", "def test_added(): pass\n")
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    header = (sb.loopdir() / "hunks.patch").read_text().split("diff --git")[0]
+    assert "no existing tests changed" in header
+    assert "test_added" not in header
+
+
+@pytest.mark.parametrize(
+    "before, after, reason",
+    [
+        ("def test_x(): pass", "def test_x(:", "SyntaxError"),
+        ("def test_x(:", "def test_x(): pass", "SyntaxError"),
+        ("def test_x(): pass", "def test_x(): pass\n" * 2, "duplicate"),
+        ("def test_x(:", None, "SyntaxError"),
+        ("def test_x(): pass", "#" * (loop.MAX_DIFF + 1), "too large"),
+    ],
+    ids=["broken", "repaired", "duplicate", "deleted", "oversized"],
+)
+def test_whole_file_when_tests_cannot_be_compared(sb, before, after, reason):
+    sb.on_base("test_x.py", before)
+    mixed = after is None
+    if mixed:
+        sb.on_base("test_y.py", "def test_y(): assert ok\n")
+    sb.git("merge", "-q", "--no-edit", "main")
+    if after is None:
+        sb.git("rm", "test_x.py")
+    else:
+        sb.write("test_x.py", after)
+    if mixed:
+        sb.write("test_y.py", "def test_y(): pass\n")
+        sb.write("test_added.py", "def test_added(:\n")
+    sb.start_build()
+    run = sb.run("brief")
+    assert run.code == 0, run
+    header = (sb.loopdir() / "hunks.patch").read_text().split("diff --git")[0]
+    action = "deleted" if after is None else "edited"
+    line = f"# {action} test_x.py (whole file; cannot be compared per test: "
+    [entry] = [row for row in header.splitlines() if row.startswith(line)]
+    assert reason in entry and entry.endswith(")") and entry.isprintable()
+    assert "test_x.py::" not in header and "test_added.py" not in header
+    if mixed:
+        assert "edited test_y.py::test_y" in header
+    assert "no existing tests changed" not in header
+
+
+def test_reordered_methods_and_class_skip(sb):
+    first = "    def test_one(self): pass\n"
+    second = "    def test_two(self): pass\n"
+    group = "class TestGroup:\n    async def test_async(self): pass\n"
+    sb.on_base("test_x.py", "class TestOrder:\n" + first + second + group)
+    sb.git("merge", "-q", "--no-edit", "main")
+    sb.write(
+        "test_x.py",
+        "class TestOrder:\n" + second + first + "@unittest.skip('later')\n" + group,
+    )
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    header = (sb.loopdir() / "hunks.patch").read_text().split("diff --git")[0]
+    assert "moved test_x.py::TestOrder::test_" in header
+    assert "skipped test_x.py::TestGroup::test_async" in header
+
+
+def test_module_and_runtime_skips(sb):
+    sb.on_base("test_mod.py", "def test_mod(): pass\n")
+    sb.on_base("test_run.py", "def test_run(): assert ok\n")
+    sb.git("merge", "-q", "--no-edit", "main")
+    sb.write("test_mod.py", "pytestmark = pytest.mark.skip\ndef test_mod(): pass\n")
+    sb.write("test_run.py", "def test_run(): pytest.skip('later')\n")
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    header = (sb.loopdir() / "hunks.patch").read_text().split("diff --git")[0]
+    assert "skipped test_mod.py::test_mod" in header
+    assert "skipped test_run.py::test_run" in header

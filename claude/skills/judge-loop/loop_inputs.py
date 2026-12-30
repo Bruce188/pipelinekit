@@ -5,6 +5,7 @@ judges of the tests; and the check of the branch heads they were built for."""
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
+import ast
 import difflib
 import os
 import re
@@ -67,7 +68,7 @@ TEST_NAME = re.compile(
 FILE_START = re.compile(rb"^diff --git ", re.M)
 NAMES_SHOWN = 20
 HUNKS_HEAD = (
-    "# Moved lines are left out: {kept} of {total} changed lines kept. "
+    "# Moved lines are left out: {kept} of {total} changed lines kept. {status}"
     "The full diff: {full}"
 )
 GENERATED_LINE = "# Generated files left out (rendered from {source}/): {names}"
@@ -93,6 +94,144 @@ def is_test(path):
     if any(part.lower() in TEST_FOLDERS for part in parts[:-1]):
         return True
     return bool(TEST_NAME.fullmatch(parts[-1]))
+
+
+def python_tests(ctx, blob, path):
+    """Qualified names, source including decorators, and skip markers."""
+    data = ctx.git.capped("cat-file", "blob", blob, limit=MAX_DIFF)
+    if len(data) > MAX_DIFF:
+        raise ValueError(f"file too large (over {size_text(MAX_DIFF)})")
+    source = data.decode("utf-8-sig")
+    tree = ast.parse(source)
+    lines = source.split("\n")
+    found = {}
+
+    def has_skip(node):
+        for part in ast.walk(node):
+            if isinstance(part, (ast.Name, ast.Attribute)):
+                name = part.id if isinstance(part, ast.Name) else part.attr
+                if name in {
+                    "skip",
+                    "skipif",
+                    "skipIf",
+                    "skipUnless",
+                    "skipTest",
+                    "SkipTest",
+                }:
+                    return True
+        return False
+
+    def collect(nodes, prefix, marks):
+        marks = marks + [
+            stmt
+            for stmt in nodes
+            if (
+                isinstance(stmt, ast.Assign)
+                and any(
+                    isinstance(t, ast.Name) and t.id == "pytestmark"
+                    for t in stmt.targets
+                )
+            )
+            or (isinstance(stmt, (ast.Expr, ast.Raise)) and has_skip(stmt))
+        ]
+        for node in nodes:
+            if isinstance(node, ast.ClassDef):
+                collect(
+                    node.body, prefix + node.name + "::", marks + node.decorator_list
+                )
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if not node.name.startswith("test"):
+                    continue
+                key = prefix + node.name
+                if key in found:
+                    raise ValueError(f"duplicate test name {node.name}")
+                skipped = has_skip(node) or any(map(has_skip, marks))
+                start = (node.decorator_list or [node])[0].lineno
+                body = "\n".join(lines[start - 1 : node.end_lineno])
+                found[key] = (body, tuple(map(ast.dump, marks)), skipped)
+
+    collect(tree.body, path + "::", [])
+    return found
+
+
+def changed_tests(ctx, base, head):
+    """Compare complete blobs before generated files or moved lines are removed."""
+    raw = ctx.git.run(
+        "diff", "--raw", "--no-abbrev", "-z", *MEASURE_FLAGS, base, head, "--"
+    ).stdout
+    fields = iter(os.fsdecode(raw).split("\0")[:-1])
+    files = []
+    for record in fields:
+        path = next(fields)
+        if is_test(path):
+            _, _, before, after, status = record.split()
+            files.append((ascii(path)[1:-1], before, after, status))
+    if all(status == "A" for _, _, _, status in files):
+        return []
+
+    changes = []
+    old, new = {}, {}
+    for path, before, after, status in files:
+        if not path.endswith(".py"):
+            key = path + " (whole file)"
+            if status != "A":
+                old[key] = (before, (), False)
+            if status != "D":
+                new[key] = (after, (), False)
+            continue
+
+        # Keep neither side's individual tests if either side fails to parse.
+        try:
+            left = {} if status == "A" else python_tests(ctx, before, path)
+            right = {} if status == "D" else python_tests(ctx, after, path)
+        except (ValueError, SyntaxError, RecursionError, OverflowError) as exc:
+            if status != "A":
+                action = "deleted" if status == "D" else "edited"
+                reason = clean(f"{type(exc).__name__}: {exc}", 120)
+                changes.append(
+                    f"{action} {path} (whole file; "
+                    f"cannot be compared per test: {reason})"
+                )
+            continue
+        old.update(left)
+        new.update(right)
+
+    # Compare relative positions only among tests present on both sides.
+    common = old.keys() & new.keys()
+    before = [key for key in old if key in common]
+    after = [key for key in new if key in common]
+    reordered = {key for i, key in enumerate(before) if key != after[i]}
+    added = {key: value for key, value in new.items() if key not in old}
+    for key, value in old.items():
+        name = key.split("::")[-1]
+        if key in new:
+            if value != new[key]:
+                action = "skipped" if new[key][2] and not value[2] else "edited"
+                changes.append(f"{action} {key}")
+            elif key in reordered:
+                changes.append(f"moved {key}")
+            continue
+        for other, candidate in added.items():
+            if value == candidate:
+                action = "moved"
+            elif (
+                "::" in key
+                and key.rpartition("::")[0] == other.rpartition("::")[0]
+                and value[1:] == candidate[1:]
+                and (
+                    value[0].replace("def " + name, "def " + other.split("::")[-1], 1)
+                    == candidate[0]
+                )
+            ):
+                action = "renamed"
+            else:
+                continue
+            changes.append(f"{action} {key} -> {other}")
+            del added[other]
+            break
+        else:
+            changes.append(f"deleted {key}")
+    return changes
 
 
 def covers_tests(judge):
@@ -182,6 +321,7 @@ class Hunks:
 
     def __init__(self, ctx, base, head, full, attrs=None):
         self.full = full
+        self.tests = changed_tests(ctx, base, head) if full else []
         self.pages, self.marked = generated_names(ctx, base, head, attrs)
         specs = kept_specs(ctx, base, head, (self.pages, self.marked))
         body = ctx.git.capped(
@@ -212,7 +352,15 @@ class Hunks:
         ]
 
     def head(self, *notes):
-        lines = [HUNKS_HEAD.format(kept=self.kept, total=self.total, full=self.full)]
+        status = (
+            "Existing tests changed. " if self.tests else "no existing tests changed. "
+        )
+        lines = [
+            HUNKS_HEAD.format(
+                kept=self.kept, total=self.total, full=self.full, status=status
+            )
+        ]
+        lines.extend("# " + change for change in self.tests)
         if self.pages:
             names = names_text(self.pages)
             lines.append(GENERATED_LINE.format(source=DOCS_SOURCE, names=names))
@@ -232,6 +380,8 @@ class Hunks:
         line names every file passed over."""
         out, left = bytearray(self.head(*notes)), []
         room = HUNKS_CAP - CUT_ROOM
+        if len(out) > room:
+            raise Exit(2, "Refused: the hunks header exceeds the judge input limit")
         for group in (blocks, then):
             if left:
                 left += group
