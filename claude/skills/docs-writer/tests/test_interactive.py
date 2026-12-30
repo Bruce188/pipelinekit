@@ -21,7 +21,8 @@ import traceback
 from pathlib import Path
 
 try:
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+    from playwright.sync_api import expect, sync_playwright
 except ImportError:
     print(
         "SKIP  test_interactive: python playwright not installed "
@@ -437,6 +438,24 @@ def check_slider(page):
     )
     left = page.evaluate("document.querySelector('.pkit-bas__handle').style.left")
     assert left == f"{v}%", left
+    # Compare the drawn handle center with the split inside the viewport border.
+    try:
+        page.wait_for_function(
+            """value => {
+                const track = document.querySelector('.pkit-bas__viewport');
+                const handle = track.querySelector('.pkit-bas__handle')
+                    .getBoundingClientRect();
+                const start = track.getBoundingClientRect().left + track.clientLeft;
+                const target = start + track.clientWidth * value / 100;
+                return track.clientWidth > 0 && handle.width > 0
+                    && handle.height > 0
+                    && Math.abs(handle.left + handle.width / 2 - target) <= 1;
+            }""",
+            arg=v,
+            timeout=3000,
+        )
+    except PlaywrightTimeoutError as exc:
+        raise AssertionError(f"slider handle not drawn at {v}% within 3s") from exc
 
 
 def check_quiz(page):
@@ -611,18 +630,20 @@ def check_diagram(page):
     )
     d.locator(".pkit-ad-layer-btn", has_text="All").click()
     assert dimmed.count() == 0
-    tip_opacity = (
-        "getComputedStyle(document.querySelectorAll('.pkit-ad-tooltip')[2]).opacity"
-    )
-    page.wait_for_function(f"{tip_opacity} === '0'")
-    d.locator(".pkit-ad-chip", has_text="gateway").hover()
-    page.wait_for_function(f"{tip_opacity} === '1'")
+    gateway = d.locator(".pkit-ad-chip", has_text="gateway")
+    postgres = d.locator(".pkit-ad-chip", has_text="postgres")
+    expect(gateway.locator(".pkit-ad-tooltip")).to_have_css("opacity", "0")
+    gateway.hover()
+    expect(
+        gateway.locator(".pkit-ad-tooltip:visible"),
+        "gateway tooltip did not become fully visible on hover within 3s",
+    ).to_have_css("opacity", "1", timeout=3000)
     page.mouse.move(0, 0)
-    d.locator(".pkit-ad-chip", has_text="postgres").focus()  # keyboard users
-    page.wait_for_function(
-        "getComputedStyle(document.querySelectorAll('.pkit-ad-tooltip')[3]).opacity"
-        " === '1'"
-    )
+    postgres.focus()  # keyboard users
+    expect(
+        postgres.locator(".pkit-ad-tooltip:visible"),
+        "postgres tooltip did not become fully visible on focus within 3s",
+    ).to_have_css("opacity", "1", timeout=3000)
 
 
 def check_toc(page):
