@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 
+import pytest
 from check_fixtures import KIT, REPO, check, check_py
 
 
@@ -31,15 +32,14 @@ def test_without_installer_options_the_repair_command_names_the_choices(kit, tmp
     ), p.stdout
 
 
-def test_missing_hook_helper_points_to_repair(kit):
-    (kit["home"] / "hooks" / "shellwords.py").unlink()
+@pytest.mark.parametrize("name", ["shellwords.py", "shellrun.py", "gitconfigguard.py"])
+def test_missing_hook_helper_points_to_repair(kit, name):
+    (kit["home"] / "hooks" / name).unlink()
     rc, out = check(kit, "--quick")
     assert rc != 0
     lines = out.splitlines()
     i = next(
-        i
-        for i, line in enumerate(lines)
-        if "hook helper missing: shellwords.py" in line
+        i for i, line in enumerate(lines) if f"hook helper missing: {name}" in line
     )
     assert (
         lines[i + 1].strip() == "fix: run the repair command at the end of the report"
