@@ -5,11 +5,12 @@ or branch protection is refused: those keep a force push or a deletion off the
 default branch, and they are the user's to change. A path counts as GitHub
 reads it, %-encoded or with doubled slashes too. Reads pass. A GraphQL
 mutation that changes the same things is refused too. A call the guard cannot
-read in full is refused as unparsable: a flag before `api`, an endpoint,
-method or GraphQL query known only at run time, and words xargs adds.
+read in full is refused as unparsable: a flag before `api`, a write whose
+endpoint or method is known only at run time, a GraphQL query known only at
+run time, and words xargs adds.
 
-bash-guard.py imports this file only for a `gh` command and hands it its
-Block class. Stdlib only.
+bash-guard.py calls check() for a `gh` command and hands it its Block class.
+mergeguard.py imports this file for every command it checks. Stdlib only.
 """
 
 from __future__ import annotations

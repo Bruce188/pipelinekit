@@ -863,6 +863,7 @@ def mount_source(flag: str, val: str) -> str:
 # ---------------------------------------------------------------- fetch / sql
 
 
+# A merge needs one of these words, or text the shell fills in at run time.
 MERGE_TEXT = re.compile(r"(?i)gh|merge|graphql|enqueue")
 
 
@@ -1114,7 +1115,7 @@ def walk(
             elif name in ("docker", "podman") and "docker" in groups:
                 later(ctx, check_docker, argv, run_cwd)
             elif name in ("gh", "gh.exe") and groups & MERGES:
-                import ghguard  # beside this file; only a gh command loads it
+                import ghguard  # beside this file; mergeguard.py loads it too
                 import mergeguard
 
                 mergeguard.check("gh", argv, Block, cmd.wrappers)
@@ -1200,7 +1201,7 @@ def say(text: str) -> None:
 
 
 def polls(cmd: str) -> str:
-    """waitloop.polls(): the entry owning a waiting loop; "" without waitloop.py."""
+    """waitloop.polls(): the keyword of a waiting loop; "" without waitloop.py."""
     try:
         import waitloop
 

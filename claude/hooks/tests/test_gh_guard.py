@@ -153,7 +153,7 @@ def verdict(cmd: str, groups: list[str], cwd: Path) -> str:
 
 @pytest.mark.parametrize("cmd,expected", CASES, ids=[c for c, _ in CASES])
 def test_gh_api_writes(cmd, expected, tmp_path):
-    # as settings.json runs it for `gh *`, and with every group
+    # the group on its own, and every group, as settings.json runs it
     assert verdict(cmd, ["gh", "gh"], tmp_path) == expected
     assert verdict(cmd, [], tmp_path) == expected
 
