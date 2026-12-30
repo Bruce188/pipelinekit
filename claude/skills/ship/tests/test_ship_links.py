@@ -5,6 +5,7 @@ import os
 import tempfile
 from types import SimpleNamespace
 
+import parser_cases
 import pytest
 import ship_links
 from ship_fixtures import BRANCH, gates, last_line, ref, refused, ship
@@ -73,6 +74,18 @@ def states(sb):
     return [row for row in sb.calls("issue view") if row[-1] == "state"]
 
 
+def response(data):
+    return json.dumps(
+        dict(
+            body=data["body"],
+            bodyHTML="<p>Closes #1</p>",
+            closingIssuesReferences=dict(
+                nodes=data["closingIssuesReferences"], pageInfo=dict(hasNextPage=False)
+            ),
+        )
+    )
+
+
 def fake_repo(answer=(0, "{}", ""), default="main", user="me"):
     info = {"nameWithOwner": "o/r", "defaultBranchRef": {"name": default}}
     return SimpleNamespace(
@@ -84,7 +97,7 @@ def fake_repo(answer=(0, "{}", ""), default="main", user="me"):
 
 
 def test_named_tells_closing_listed_and_misspelt_issues_apart():
-    found = ship_links.named(
+    found = parser_cases.named(
         "Fixes #3 and #4\nCloses: #5\nResolves #6, #7 & #8\nClosing #9\n"
         "Refs #10, see issue #11, part of #12\n<!-- Closes #13 -->\nfixs #14"
     )
@@ -98,14 +111,14 @@ def test_named_tells_closing_listed_and_misspelt_issues_apart():
         9: ("word", "Closing #9"),
         14: ("word", "fixs #14"),
     }
-    assert ship_links.closed_by("Closes #1, #2\nfixed #3") == {1, 3}
+    assert parser_cases.closed_by("Closes #1, #2\nfixed #3") == {1, 3}
 
 
 def test_the_issue_of_the_branch_comes_first():
-    assert ship_links.wanted("feat/260-issue-links", "Closes #4")[0] == [260, 4]
-    assert ship_links.wanted("fix/12", "Closes #12")[0] == [12]
+    assert parser_cases.wanted("feat/260-issue-links", "Closes #4")[0] == [260, 4]
+    assert parser_cases.wanted("fix/12", "Closes #12")[0] == [12]
     for head in ("release/2.0", "feat/v2-thing", "260-thing", "main"):
-        assert ship_links.wanted(head, "")[0] == []
+        assert parser_cases.wanted(head, "")[0] == []
 
 
 # ------------------------------------------------------------ into the default branch
@@ -194,17 +207,17 @@ def test_linked_fails_with_the_reason_when_gh_cannot_answer(sb):
         "fail",
         "cannot read the issues #7 closes: HTTP 502: Bad Gateway",
     )
-    asked = [row for row in sb.calls("pr view") if "7" in row]
-    assert asked
-    assert all(r == ["pr", "view", "7", "--json", "body,closingIssuesReferences"]
-               for r in asked)  # fmt: skip
+    asked = sb.calls("api graphql")
+    assert asked and all(
+        "number=7" in row and "bodyHTML" in " ".join(row) for row in asked
+    )
 
 
 def test_linked_fails_on_an_unreadable_answer():
     found = ship_links.linked_gate(fake_repo((0, "[]", "")), {"number": 7})
     assert (
         found["detail"]
-        == "cannot read the issues #7 closes: unreadable answer from gh pr view"
+        == "cannot read the issues #7 closes: unreadable answer from gh api graphql"
     )
 
 
@@ -229,10 +242,8 @@ def test_linked_names_the_release_pull_request_that_closes_the_issue(sb):
         "request #12 (feat/2-base -> main) will: ship adds the `Closes` lines to it "
         "after the merge",
     )
-    asked = [row for row in sb.calls("pr list") if "--head" in row][-1]
-    assert "--base" not in asked
-    assert asked[asked.index("--head") + 1] == TEAM
-    assert asked[asked.index("--state") + 1] == "open"
+    asked = sb.calls("api graphql")[-1]
+    assert "branch=" + TEAM in asked and "states:OPEN" in " ".join(asked)
 
 
 def test_linked_says_when_someone_else_opened_the_release_pull_request(sb):
@@ -331,7 +342,12 @@ def test_merge_into_another_branch_adds_the_lines_to_the_release_pull_request(sb
     edit = sb.calls("pr edit")[0]
     assert edit[:4] == ["pr", "edit", "12", "--body-file"]
     assert edit[4].startswith(str(sb.tmp / "tmpdir" / "ship-body-"))
-    assert ["pr", "view", "12", "--json", "body"] in sb.all_calls()
+    assert [
+        "api",
+        "repos/{owner}/{repo}/pulls/12",
+        "-H",
+        "Accept: application/vnd.github.full+json",
+    ] in sb.all_calls()
 
 
 def test_merge_adds_only_the_lines_the_release_pull_request_lacks(sb):
@@ -424,7 +440,8 @@ def test_after_merge_never_raises():
 
 
 def test_after_merge_says_when_it_cannot_find_the_release_pull_request():
-    answers = iter([(0, json.dumps({"body": "Closes #1"}), ""), (1, "", "HTTP 502")])
+    data = {"body": "Closes #1", "closingIssuesReferences": []}
+    answers = iter([(0, response(data), ""), (1, "", "HTTP 502")])
     repo = fake_repo()
     repo.gh = lambda *args, **more: next(answers)
     pr = {"number": 7, "baseRefName": TEAM, "headRefName": BRANCH}
@@ -452,15 +469,15 @@ def test_named_skips_keywords_quoted_in_code():
         "```sh\nCloses #6\n",
         "<!-- Closes #7",
     ):
-        assert ship_links.named(body) == {}, body
-        assert ship_links.closed_by(body) == set(), body
+        assert parser_cases.named(body) == {}, body
+        assert parser_cases.closed_by(body) == set(), body
     for body in (
         "```\nx\n```\nCloses #8 and `y`",
         "`<!--` stays\nCloses #8",
         "a ` tick\n\nCloses #8 then `x`",
         "```\r\nFixes #3\r\n```\r\nCloses #8\r\n",
     ):
-        assert ship_links.named(body) == {8: ("closes", "Closes")}, body
+        assert parser_cases.named(body) == {8: ("closes", "Closes")}, body
 
 
 def test_linked_ignores_keywords_quoted_in_code(sb):
@@ -501,14 +518,14 @@ PART = "part of #1: this merge does not close it"
 
 
 def test_the_body_can_say_it_does_part_of_the_branch_issue():
-    assert ship_links.wanted("feat/1-x", "Part of #1") == ([], {}, 1)
-    assert ship_links.wanted("feat/1-x", "Refs: #1\nCloses #1")[::2] == ([1], None)
-    assert ship_links.wanted("feat/1-x", "Part of #2")[::2] == ([1], None)
-    assert ship_links.wanted("feat/1-x", "`Part of #1`")[::2] == ([1], None)
+    assert parser_cases.wanted("feat/1-x", "Part of #1") == ([], {}, 1)
+    assert parser_cases.wanted("feat/1-x", "Refs: #1\nCloses #1")[::2] == ([1], None)
+    assert parser_cases.wanted("feat/1-x", "Part of #2")[::2] == ([1], 2)
+    assert parser_cases.wanted("feat/1-x", "`Part of #1`")[::2] == ([1], None)
 
 
 def test_linked_passes_for_part_of_the_branch_issue(sb):
-    for body in ("Part of #1", "Refs #1", "refs: #1\n`Closes #1`"):
+    for body in ("Part of #1", "Part of: #1\n`Closes #1`"):
         pr = {"body": body, "closingIssuesReferences": []}
         assert linked(sb, pr) == ("pass", PART), body
 
@@ -531,7 +548,9 @@ def test_linked_into_another_branch_for_part_of_the_issue(sb):
 
 
 def test_merge_carries_no_line_for_part_of_the_issue(sb):
-    out = merged(sb, {"body": "Part of #1"}, base=TEAM, release_prs=[release()])
+    out = merged(
+        sb, {"body": "Part of #1\nCovers: it works"}, base=TEAM, release_prs=[release()]
+    )
     assert sb.calls("pr edit") == [] and states(sb) == []
     assert not [line for line in out if "Closes" in line]
 
@@ -550,20 +569,21 @@ def test_linked_fails_when_github_names_no_default_branch():
 
 
 def test_linked_fails_on_an_unreadable_list_of_release_pull_requests():
-    answers = iter([(0, json.dumps({"body": "Closes #1"}), ""), (0, "{}", "")])
+    data = {"body": "Closes #1", "closingIssuesReferences": []}
+    answers = iter([(0, response(data), ""), (0, "{}", "")])
     repo = fake_repo()
     repo.gh = lambda *args, **more: next(answers)
     found = ship_links.linked_gate(repo, {"number": 7, "baseRefName": TEAM})
     assert (found["state"], found["detail"]) == (
         "fail",
         "GitHub does not close #1 on a merge into feat/2-base, and cannot find the "
-        "pull request from feat/2-base: unreadable answer from gh pr list",
+        "pull request from feat/2-base: unreadable answer from gh api graphql",
     )
 
 
 def test_linked_cleans_the_name_of_the_default_branch():
     body = {"body": "Closes #1", "closingIssuesReferences": [ref(1)]}
-    repo = fake_repo((0, json.dumps(body), ""), default="main\x9b2J")
+    repo = fake_repo((0, response(body), ""), default="main\x9b2J")
     found = ship_links.linked_gate(repo, {"number": 7, "baseRefName": "main\x9b2J"})
     assert found["detail"] == "closes #1 on the merge into main 2J"
 
@@ -627,11 +647,10 @@ def listing(entries):
     return answering((0, json.dumps(entries), ""))
 
 
-def test_release_pr_passes_over_malformed_entries():
-    assert ship_links.release_pr(listing(MALFORMED), TEAM, "main") == (None, "")
+def test_release_pr_refuses_malformed_entries():
     for bad in MALFORMED:
         found = ship_links.release_pr(listing([bad, release()]), TEAM, "main")
-        assert found == (release(), ""), bad
+        assert found == (None, "unreadable answer from gh api graphql"), bad
 
 
 def no_room(*args, **more):
@@ -650,7 +669,8 @@ def test_merge_prints_the_lines_when_it_cannot_write_the_new_body(
     pr = {"number": 7, "baseRefName": TEAM}
     for where, broken in ((tempfile, no_room), (os, full)):
         repo = answering(
-            (0, json.dumps({"body": "Closes #1"}), ""), (0, json.dumps([release()]), "")
+            (0, response({"body": "Closes #1", "closingIssuesReferences": []}), ""),
+            (0, json.dumps([release()]), ""),
         )
         name = "mkstemp" if where is tempfile else "fdopen"
         with monkeypatch.context() as patch:
@@ -672,7 +692,7 @@ def test_merge_prints_the_lines_when_it_cannot_write_the_new_body(
     "word", ["Closing", "fixs", "Resolving", "closs", "fixd", "resloves", "Fixing"]
 )
 def test_a_misspelt_keyword_is_flagged(word):
-    assert ship_links.named(f"{word} #4") == {4: ("word", f"{word} #4")}
+    assert parser_cases.named(f"{word} #4") == {4: ("word", f"{word} #4")}
 
 
 @pytest.mark.parametrize(
@@ -680,13 +700,13 @@ def test_a_misspelt_keyword_is_flagged(word):
     ["fixture", "fixup", "closure", "resolution", "files", "clone", "mixed", "loses"],
 )
 def test_a_word_that_only_starts_like_a_keyword_is_not(word):
-    assert ship_links.named(f"{word} #4") == {}
+    assert parser_cases.named(f"{word} #4") == {}
 
 
 # ---------------------------------------------------------------- odd answers from gh
 
 
-def test_merge_survives_odd_types_in_the_answer(sb):
+def test_merge_refuses_odd_types_even_with_acceptance_off(sb):
     odd = [{"number": 4, "repository": {"owner": "x"}}]
     pr = {"body": 5, "closingIssuesReferences": odd}
     sb.on_main("CLAUDE.md", "Acceptance test: off\n")  # the branch names no issue
@@ -697,13 +717,9 @@ def test_merge_survives_odd_types_in_the_answer(sb):
     )
     sb.passed()
     done = sb.ship("merge", "--stay")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "Traceback" not in done.stderr
-    assert last_line(done).startswith("Merged #7 ")
-    lines = done.stdout.strip().splitlines()
-    first = next(i for i, x in enumerate(lines) if x.startswith("Merged #7 "))
-    assert lines[first].endswith("; checking its issues...")
-    assert lines[first + 1 :] == ["Closed: #4.", last_line(done)]
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "cannot read the pull request body" in done.stdout
+    assert not sb.calls("pr merge")
 
 
 @pytest.mark.parametrize(
@@ -861,10 +877,10 @@ def test_check_closed_reads_an_unreadable_issue_again(monkeypatch):
     ("reply", "why"),
     [
         ((1, "", "HTTP 502"), "HTTP 502"),
-        ((0, "not json", ""), "unreadable answer from gh pr view"),
-        ((0, '{"body": null}', ""), "unreadable answer from gh pr view"),
-        ((0, "[]", ""), "unreadable answer from gh pr view"),
-        ((0, "null", ""), "unreadable answer from gh pr view"),
+        ((0, "not json", ""), "unreadable answer from gh api"),
+        ((0, '{"body": null}', ""), "unreadable answer from gh api"),
+        ((0, "[]", ""), "unreadable answer from gh api"),
+        ((0, "null", ""), "unreadable answer from gh api"),
     ],
     ids=[
         "read_back_fails",
@@ -884,3 +900,19 @@ def test_carry_says_when_it_cannot_read_back(monkeypatch, reply, why):
         "any of these that are missing:",
         "  Closes #1",
     ]
+
+
+def test_keywords_share_container_boundaries():
+    body = "- ```sh\n  Closes #2\n\nCloses #1\n\n> Part of #3\n\n    Closes #4"
+    assert parser_cases.closed_by(body) == {1}
+    assert parser_cases.partial_issues(body) == []
+
+
+def test_merge_ignores_image_attribute(sb):
+    merged(
+        sb,
+        {"body": 'text <img alt="Closes #4">'},
+        base="release/1",
+        release_prs=[release(body="")],
+    )
+    assert sb.edits() == [{"number": "12", "body": "Closes #1\n"}]

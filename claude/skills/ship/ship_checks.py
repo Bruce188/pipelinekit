@@ -6,10 +6,17 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 
 from ship_base import *
 from ship_judged import MAX_TEXT_FILE, base_blob, show_branch
-from ship_links import links, prose, wanted
+from ship_links import (
+    BRANCH_ISSUE,
+    closing_issues,
+    links,
+    prose,
+    source_name,
+)
 
 # `Green base: off`, `Acceptance test: off`, `Combined test: off`: on its own
 # line, after the same lead `Release files:` may have. A sentence that only
@@ -19,7 +26,7 @@ SWITCH = re.compile(
     r"[*_.\s]*(?:-->)?\s*$",
     re.I,
 )
-CRITERION = re.compile(r"^\s*[-*+]\s+\[[ xX]\]\s+(.+?)\s*$")
+CRITERION = re.compile(r"^\s*[-*+]\s+\[([ xX])\]\s+(.+?)\s*$")
 MARKS = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 SHOWN_CRITERIA = 5
 CRITERION_WIDTH = 80
@@ -168,48 +175,104 @@ def green_gate(repo, base, head_branch="", head_sha=""):
 # ---------------------------------------------------------------- acceptance
 
 
-def issue_checklist(repo, n):
+def issue_checklist(repo, name, n):
     """(the checklist items of issue `n`, error)."""
-    rc, out, err = repo.gh("issue", "view", str(n), "--json", "body")
+    project = ("--repo", name) if name else ()
+    rc, out, err = repo.gh("issue", "view", str(n), *project, "--json", "body")
     if rc:
-        return [], f"cannot read issue #{n}: {said(err or out, rc)}"
+        return [], f"cannot read issue {name}#{n}: {said(err or out, rc)}"
     try:
         body = json.loads(out).get("body")
     except (ValueError, AttributeError):
         body = None
     if not isinstance(body, str):
-        return [], f"cannot read issue #{n}: unreadable answer from gh issue view"
+        return [], f"cannot read issue {name}#{n}: unreadable answer from gh issue view"
+    items = checklist_items(body)
+    # The tested gate reads the issue again after the criteria gate.
+    # An untick changes no criterion text, so a recorded pass cannot see it.
+    earlier = repo.criteria_bodies.get((name, n))
+    if earlier is not None and earlier != body:
+        before = Counter(text for text, open_ in checklist_items(earlier) if not open_)
+        after = Counter(text for text, open_ in items if not open_)
+        if any(open_ and before[text] > after[text] for text, open_ in items):
+            return [], f"criterion unticked in {name}#{n} during the merge"
+    return items, ""
+
+
+def checklist_items(body):
     found = []
-    for line in prose(body).splitlines():
+    for line in prose(body, keep_inline=True).splitlines():
         m = CRITERION.match(line)
         if m:
-            found.append(m.group(1))
-    return found, ""
+            found.append((m[2], m[1] == " "))
+    return found
 
 
 def current_criteria(repo, pr):
-    """(["#<issue> <criterion>", ...], error) for the issues the work is for."""
-    body = ""
+    """Return required items, an error and an optional (partial issue, count left)."""
+    head = (pr or {}).get("headRefName") or repo.branch
+    closing = set()
     if pr:
         data, error = links(repo, pr.get("number"))
         if error:
-            return [], f"cannot read the pull request body: {error}"
-        body = data.get("body") or ""
-    head = (pr or {}).get("headRefName") or repo.branch
-    issues, _, part = wanted(head, body)
-    if part and part not in issues:
-        issues.append(part)  # part of an issue is tested against that issue
+            return [], f"cannot read the PR body and closing issues: {error}", None
+        found_pr = data["declarations"]
+        problem = found_pr.partial_problem()
+        if problem:
+            return [], problem, None
+        closing = closing_issues(data, repo.info().get("nameWithOwner") or "")
+        if closing is None:
+            return [], "cannot read GitHub's closing issues list", None
+        numbers, _, part = found_pr.wanted(head)
+    else:
+        branch = BRANCH_ISSUE.match(head or "")
+        numbers, part = [int(branch[1])] if branch else [], None
+    issues = [("", n) for n in numbers]
+    issues += sorted(closing.difference(issues))
+    if ("", part) in closing:
+        part = None
+    elif part:
+        issues.append(("", part))
     if not issues:
-        return [], NO_ISSUE
+        return [], NO_ISSUE, None
+    left = None
     out = []
-    for n in issues:
-        found, error = issue_checklist(repo, n)
+    for name, n in issues:
+        items, error = issue_checklist(repo, name, n)
         if error:
-            return [], error
+            return [], error, None
+        found = [text for text, _ in items]
         if not found:
-            return [], f"issue #{n} has no acceptance criteria checklist"
-        out += [f"#{n} {text}" for text in found]
-    return out, ""
+            return [], f"issue {name}#{n} has no acceptance criteria checklist", None
+        if not name and n == part:
+            if len(set(map(source_name, found))) != len(found):
+                return (
+                    [],
+                    f"give duplicate criteria in #{n} distinct wording",
+                    None,
+                )
+            errors = []
+            names = set(found_pr.covered_names(found, errors))
+            if errors:
+                fix = (
+                    "put Covers: lines after a blank line outside quotes, code and HTML"
+                )
+                return [], f"{'; '.join(errors)}. {fix}", None
+            hint = f"add 'Covers: <criterion text>' for each tested item of #{n}"
+            if not names or "" in names:
+                return [], hint, None
+            unknown = names.difference(found)
+            if unknown:
+                why = f"no matching criterion in #{n}: {min(unknown)}"
+                return [], f"{why}; {hint}", None
+            selected = [item for item in found if item in names]
+            left = (
+                n,
+                sum(open_item and text not in names for text, open_item in items),
+            )
+            found = selected
+        out += [f"{name}#{n} {text}" for text in found]
+    return out, "", left
 
 
 def clip(text):
@@ -229,19 +292,23 @@ def show_criteria(items):
     return f"{shown}; and {more} more" if more > 0 else shown
 
 
-# An issue number written on a criterion line, as the criteria gate asks for a
-# follow-up: it does not change what the criterion asks.
-ISSUE_REF = re.compile(r"(?<![\w&])#\d{1,9}\b")
-
-
-def criterion_key(text):
-    """A stored criterion "#<issue> <text>" without the issue numbers in its text."""
-    head, _, rest = str(text).partition(" ")
-    return f"{head} {' '.join(ISSUE_REF.sub(' ', rest).split())}"
-
-
-def missing_criteria(stored, current):
-    """The current criteria a passed round did not cover."""
+def missing_criteria(stored, current, *, partial=None):
+    """Match each recorded item once. A closing issue can add a follow-up."""
     stored = stored if isinstance(stored, list) else []
-    covered = {criterion_key(c) for c in stored}
-    return [c for c in current if criterion_key(c) not in covered]
+    covered = Counter(c for c in stored if isinstance(c, str))
+    # A follow-up suffix is optional only for a unique criterion stem.
+    suffix = re.compile(r"\s+#\d{1,9}$")
+    stems = Counter(suffix.sub("", item) for item in current)
+    recorded = Counter(suffix.sub("", item) for item in covered.elements())
+    missing = []
+    for item in current:
+        key = item
+        if not item.startswith(f"#{partial} ") and not covered[key]:
+            stem = suffix.sub("", item)
+            if stems[stem] == recorded[stem] == 1:
+                key = stem
+        if covered[key]:
+            covered[key] -= 1
+        else:
+            missing.append(item)
+    return missing

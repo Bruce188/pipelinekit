@@ -928,7 +928,8 @@ def judged_gate(repo, head, base, pr_number=None):
             "files under docs/loops are tracked by git; the judge record must be a "
             "local file: git rm -r --cached docs/loops, then judge again",
         )
-    data = read_plain(repo.root / record, MAX_STATE)
+    repo.judge_record = repo.root / record
+    data = read_plain(repo.judge_record, MAX_STATE)
     if data is None:
         return judged(
             "fail",

@@ -37,23 +37,53 @@ with open(os.path.join(d, "calls.jsonl"), "a") as f:
 with open(os.path.join(d, "state.json")) as f:
     state = json.load(f)
 kind = args[:2]
-if kind == ["pr", "view"] and "body,closingIssuesReferences" in args:
+
+def rendering(pr):
+    if "bodyHTML" in pr:
+        return pr["bodyHTML"]
+    body = pr.get("body")
+    if not isinstance(body, str):
+        return None
+    import re
+    import html
+    with open(os.path.join(d, "renderings.json")) as f:
+        pairs = json.load(f)
+    if body in pairs:
+        host = os.environ.get("GH_HOST") or "github.com"
+        return pairs[body].replace("github.com/Bruce188/pipelinekit/", host + "/o/r/")
+    lines = []
+    for line in body.splitlines():
+        if not re.fullmatch(r"(?:- )?[\w #.,:/!?—-]*", line) or re.match(
+                r"    | *#| *[-= ]+$| *\d+\. |.*_|.*://", line):
+            raise ValueError(f"record a GitHub pair for {body!r}")
+        if line.startswith("- "):
+            lines.append("<ul><li>" + html.escape(line[2:]) + "</li></ul>")
+        elif line:
+            lines.append("<p>" + html.escape(line) + "</p>")
+    return "".join(lines)
+
+if kind == ["api", "graphql"] and "pullRequests.nodes" in args[-1]:
+    if state.get("release_error"):
+        sys.exit(state["release_error"])
+    prs = state.get("release_prs", [])
+    print(json.dumps([dict(p, bodyHTML=rendering(p)) for p in prs]))
+elif kind == ["api", "graphql"]:
     if state.get("links_error"):
         sys.exit(state["links_error"])
     seq = state.get("pr_sequence")
     pr = state.get("links") or (seq[-1] if seq else state.get("pr")) or {}
-    keys = ("body", "closingIssuesReferences")
-    print(json.dumps({k: pr.get(k) for k in keys if k in pr}))
-elif kind == ["pr", "view"] and args[-2:] == ["--json", "body"]:
-    if "reread" in state:
-        print(json.dumps({"body": state["reread"]}))
-        sys.exit()
+    refs = {"nodes": pr.get("closingIssuesReferences"),
+            "pageInfo": {"hasNextPage": False}}
+    print(json.dumps(dict(body=pr.get("body"), bodyHTML=rendering(pr),
+                          closingIssuesReferences=refs)))
+elif args[0] == "api" and "/pulls/" in args[1]:
     bodies = [{"body": "none"}]
     log = os.path.join(d, "edits.jsonl")
     if os.path.exists(log):
         rows = [json.loads(x) for x in open(log)]
-        bodies += [row for row in rows if row["number"] == args[2]]
-    print(json.dumps({"body": bodies[-1]["body"]}))
+        bodies += [row for row in rows if row["number"] == args[1].split("/")[-1]]
+    body = state.get("reread", bodies[-1]["body"])
+    print(json.dumps(dict(body=body, body_html=rendering({"body": body}))))
 elif kind == ["pr", "view"] and "pr_raw" in state:
     print(state["pr_raw"])
 elif kind == ["pr", "view"]:
@@ -96,7 +126,13 @@ elif kind == ["repo", "view"]:
 elif kind == ["pr", "ready"]:
     if state.get("ready_error"):
         sys.exit(state["ready_error"])
-    open(os.path.join(d, "ready"), "w").close()
+    ready = os.path.join(d, "ready")
+    if "--undo" in args:
+        if state.get("undo_error"):
+            sys.exit(state["undo_error"])
+        os.unlink(ready)
+    else:
+        open(ready, "w").close()
 elif kind == ["pr", "merge"]:
     if state.get("merge_error"):
         sys.exit(state["merge_error"])
@@ -106,14 +142,14 @@ elif kind == ["pr", "merge"]:
 elif kind == ["pr", "list"] and "--head" in args and "all" in args:
     pr = state.get("pr")
     print(json.dumps([pr] if pr and pr["headRefName"] in args else []))
-elif kind == ["pr", "list"] and "--head" in args:
-    if state.get("release_error"):
-        sys.exit(state["release_error"])
-    print(json.dumps(state.get("release_prs", [])))
-elif kind == ["issue", "view"] and args[-2:] == ["--jq", ".body"]:  # criteria
+elif kind == ["issue", "view"] and args[-2:] == ["--json", "body,state"]:  # criteria
     if state.get("criteria_error"):
         sys.exit(state["criteria_error"])
-    print(state.get("criteria", {}).get(args[2], {}).get("body", ""))
+    project = args[args.index("--repo") + 1] + "#" if "--repo" in args else ""
+    key = project + args[2]
+    body = state.get("criteria", {}).get(key, {}).get("body", "")
+    status = state.get("issue_states", {}).get(key, "OPEN")
+    print(json.dumps({"body": body, "state": status}))
 elif kind == ["issue", "view"] and "body,comments" in args:  # an owner issue
     texts = state.get("owner_texts", {}).get(args[2]) or [""]
     print(json.dumps({"body": texts[0],
@@ -274,6 +310,8 @@ class Sandbox:
         bindir = tmp / "bin"
         for d in (self.fake, bindir, tmp / "home", tmp / "tmpdir"):
             d.mkdir()
+        pairs = Path(__file__).with_name("renderings.json")
+        (self.fake / pairs.name).write_bytes(pairs.read_bytes())
         gh = bindir / "gh"
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)

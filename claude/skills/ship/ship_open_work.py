@@ -26,14 +26,13 @@ import re
 from ship_base import *
 from ship_judged import clean, read_plain
 from ship_links import (
-    PART,
     answer,
+    closing_issues,
     default_of,
     github_closes,
     links,
     numbers,
     prose,
-    wanted,
 )
 
 UNTICKED = re.compile(r"[ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[ \][ \t]+(\S.*)")
@@ -76,12 +75,23 @@ def criteria(state, detail, hints=()):
     return gate("criteria", state, detail, hints=hints)
 
 
-def issue_body(repo, n):
+def issue_body(repo, name, n):
     """(body, error) of issue `n`: the checklist the tested gate reads too."""
-    rc, out, err = repo.gh("issue", "view", str(n), "--json", "body", "--jq", ".body")
+    project = ("--repo", name) if name else ()
+    rc, out, err = repo.gh("issue", "view", str(n), *project, "--json", "body,state")
     if rc:
         return "", answer(err or out, rc)
-    return out, ""
+    try:
+        data = json.loads(out)
+        body, state = data.get("body"), data.get("state")
+    except (ValueError, AttributeError):
+        body = state = None
+    if not isinstance(body, str) or state not in ("OPEN", "CLOSED"):
+        return "", "unreadable answer from gh issue view"
+    previous = repo.issue_states.setdefault((name, n), state)
+    if previous != state:
+        return "", f"issue {name}#{n} changed from {previous} to {state}"
+    return body, ""
 
 
 def unticked(texts, own=()):
@@ -97,14 +107,16 @@ def unticked(texts, own=()):
             m = UNTICKED.fullmatch(line.rstrip())
             # Keep the list marker so literal fence characters stay inline.
             if m:
-                out.append((m.group(1), set(FOLLOW_UP.findall(prose(line))) - own))
+                visible = prose(line, declarations=False)
+                out.append((m.group(1), set(FOLLOW_UP.findall(visible)) - own))
     return out
 
 
-def follow_up_state(repo, m):
+def follow_up_state(repo, name, m):
     """(state, error) of follow-up #m as gh reports it; 'NOT FOUND' when there
     is no issue or pull request of that number."""
-    rc, out, err = repo.gh("issue", "view", m, "--json", "state")
+    project = ("--repo", name) if name else ()
+    rc, out, err = repo.gh("issue", "view", m, *project, "--json", "state")
     if rc:
         why = answer(err or out, rc)
         missing = "could not resolve to an issue or pull request" in why.lower()
@@ -113,7 +125,7 @@ def follow_up_state(repo, m):
         state = json.loads(out).get("state")
     except (ValueError, AttributeError):
         state = None
-    if not isinstance(state, str):
+    if not isinstance(state, str) or state.upper() not in ("OPEN", "CLOSED", "MERGED"):
         return "", "unreadable answer from gh issue view"
     return state.upper(), ""
 
@@ -125,42 +137,69 @@ def criteria_gate(repo, pr):
     data, error = links(repo, number)
     if error:
         return criteria("fail", f"cannot read the body of #{number}: {error}")
-    if pr.get("baseRefName") == default_of(repo):
-        issues = github_closes(data, repo.info().get("nameWithOwner") or "")
-        part = [m["n"] for m in PART.finditer(prose(data.get("body")))]
-        if not issues and part:
+    here = repo.info().get("nameWithOwner") or ""
+    closing = closing_issues(data, here)
+    parts = data["declarations"].parts
+    for n in parts:
+        if repo.merge_pr and ("", n) not in closing:
+            _, error = issue_body(repo, "", n)
+            if error:
+                return criteria("fail", f"cannot read partial issue #{n}: {error}")
+    into_default = pr.get("baseRefName") == default_of(repo)
+    if into_default:
+        issues = github_closes(data, here)
+        if not issues and parts:
             return criteria(
                 "fail",
-                f"the pull request does part of #{part[0]}, and a merge into the "
+                f"the pull request does part of #{parts[0]}, and a merge into the "
                 "default branch must close an issue: open an issue for this part "
                 f"with its criteria, close that one (`Closes #M`) and keep "
-                f"#{part[0]} open with `Part of #{part[0]}`",
+                f"#{parts[0]} open with `Part of #{parts[0]}`",
             )
     else:
         # A later pull request into the default branch carries the closing lines.
-        issues, _, part = wanted(pr.get("headRefName"), data.get("body"))
-        if not issues and part:
+        issues, _, part = data["declarations"].wanted(pr.get("headRefName"))
+        issues.extend(n for name, n in sorted(closing) if not name and n not in issues)
+        if not issues and part and not closing:
             return criteria("pass", f"part of #{part}: its criteria stay open with it")
-    if not issues:
+    if not issues and (into_default or not closing):
         return criteria(
             "fail",
             "the pull request closes no issue: add `Closes #N` for the issue "
             "that holds the criteria",
         )
+    # Keep follow-up numbers scoped to the repository of each checklist.
+    groups = {"": issues} if issues else {}
+    for name, n in sorted(closing):
+        if name:
+            groups.setdefault(name, []).append(n)
+    details = []
+    for name, group in groups.items():
+        result = checklist_gate(repo, name, group, number)
+        if result["state"] != "pass":
+            return result
+        details.append(result["detail"])
+    return criteria("pass", "; ".join(details))
+
+
+def checklist_gate(repo, name, issues, number):
+    own = issues if name else (*issues, number)
     lines = []
     for n in issues:
-        body, error = issue_body(repo, n)
+        body, error = issue_body(repo, name, n)
         if error:
-            return criteria("fail", f"cannot read the criteria of #{n}: {error}")
+            return criteria("fail", f"cannot read the criteria of {name}#{n}: {error}")
+        if repo.merge_pr:
+            repo.criteria_bodies[name, n] = body
         # A follow-up this merge closes as well is no follow-up.
-        lines += [(n, *line) for line in unticked([body], (*issues, number))]
+        lines += [(n, *line) for line in unticked([body], own)]
     # Each number once: a closed issue, or a merged pull request, holds nothing.
     states = {}
     for m in sorted({m for *_, nums in lines for m in nums}, key=int):
-        states[m], error = follow_up_state(repo, m)
+        states[m], error = follow_up_state(repo, name, m)
         if error:
             return criteria(
-                "fail", f"cannot tell whether follow-up #{m} is open: {error}"
+                "fail", f"cannot tell whether follow-up {name}#{m} is open: {error}"
             )
     missing = [
         (n, text, nums)
@@ -168,18 +207,19 @@ def criteria_gate(repo, pr):
         if not any(states[m] == "OPEN" for m in nums)
     ]
     if not missing:
+        labels = numbers(issues).replace("#", f"{name}#")
         return criteria(
-            "pass", f"every criterion of {numbers(issues)} is ticked or has an issue"
+            "pass", f"every criterion of {labels} is ticked or has an issue"
         )
     n, line, nums = missing[0]
     more = f" (and {len(missing) - 1} more)" if len(missing) > 1 else ""
     why = "; ".join(f"#{m} is {states[m].lower()}" for m in sorted(nums, key=int))
     detail = (
-        f'#{n} has an unticked criterion: "{clean(line, 120)}"'
+        f'{name}#{n} has an unticked criterion: "{clean(line, 120)}"'
         f"{': ' + why if why else ''}{more}: tick it once it is built, or write the "
         "number of an open follow-up issue (#M) on the line"
     )
-    hints = [f"#{k}: - [ ] {clean(text, 120)}" for k, text, _ in missing[1:SHOWN]]
+    hints = [f"{name}#{k}: - [ ] {clean(text, 120)}" for k, text, _ in missing[1:SHOWN]]
     return criteria("fail", detail, hints)
 
 

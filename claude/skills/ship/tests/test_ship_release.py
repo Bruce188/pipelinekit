@@ -837,14 +837,58 @@ def test_merge_refuses_what_the_record_calls_a_release(sb):
     )
 
 
-def test_a_release_answer_stays_until_a_new_commit(sb):
+@pytest.mark.parametrize("merge_base", [False, True])
+def test_same_content_keeps_release_stop(sb, merge_base):
+    sb.passed("yes")
+    if merge_base:
+        sb.git("checkout", "-q", "main")
+        sb.commit("chore: base")
+        sb.git("push", "-q")
+        sb.git("checkout", "-q", BRANCH)
+        sb.git("merge", "--no-ff", "--no-edit", "main")
+    else:
+        sb.commit("chore: empty")
+    sb.git("push", "-q")
+    sb.state()
+    found = gates(sb.ship("status", "--json"))
+    assert found["tested"]["state"] == "pass"
+    assert found["release"]["state"] == "fail"
+    assert found["combined"]["state"] == "fail"
+    refused(sb, "release", 3)
+
+
+def test_damaged_tree_cannot_lift_release_on_exact_commit(sb):
+    sb.passed("yes")
+    path = sb.work / "docs/uat/feat-1-thing.json"
+    data = json.loads(path.read_text())
+    data["rounds"][-1]["tree"] = "broken"
+    path.write_text(json.dumps(data))
+    sb.passed("no")
+    refused(sb, "release", 3)
+
+
+def test_later_no_on_same_tree_replaces_yes(sb):
+    sb.passed("yes")
+    sb.commit("chore: empty")
+    sb.git("push", "-q")
+    sb.state()
+    done = sb.ship("record", "--result", "pass", "--release", "no")
+    assert done.returncode == 0, done.stderr
+    assert "says this is a release" not in done.stdout
+    assert gates(sb.ship("status", "--json"))["release"]["state"] == "pass"
+
+
+def test_a_release_answer_stays_until_content_changes(sb):
     sb.passed("yes")
     done = sb.ship("record", "--result", "pass", "--release", "no")
     assert done.returncode == 0, done.stderr
-    assert "says this is a release; that stays until a new commit" in done.stdout
-    assert gates(sb.ship("status", "--json"))["release"]["state"] == "fail"
-    refused(sb, "release", 3)
+    assert gates(sb.ship("status", "--json"))["release"]["state"] == "pass"
+    sb.passed("yes")
+    (sb.work / "fix").write_text("fixed")
+    sb.git("add", "fix")
     sb.commit("fix: the last finding")
+    sb.git("push", "-q")
+    sb.state()
     sb.passed("no")
     assert gates(sb.ship("status", "--json"))["release"]["state"] == "pass"
 
@@ -1035,3 +1079,29 @@ def test_wait_does_not_sleep_past_its_timeout(sb):
     done = sb.ship("wait", "--timeout", "1", SHIP_POLL_SECONDS="15")
     assert done.returncode == 1 and "still running after 1 s" in done.stdout
     assert time.monotonic() - start < 6
+
+
+@pytest.mark.parametrize("target", [{"number": 8}, {"baseRefName": "develop"}])
+def test_release_answer_belongs_to_its_target(sb, target):
+    sb.git("push", "-q", "origin", "main:develop")
+    sb.passed("yes")
+    sb.state(pr=sb.pr(**target))
+    found = gates(sb.ship("status", "--json"))
+    assert "test record says this is a release" not in found["release"]["detail"]
+    assert found["release"]["state"] == "fail"
+    assert "--release" in found["release"]["detail"]
+    sb.passed("no")
+    assert gates(sb.ship("status", "--json"))["release"]["state"] == "pass"
+
+
+def test_missing_answer_does_not_cancel_an_earlier_yes(sb):
+    sb.passed("yes")
+    sb.commit("chore: empty")
+    sb.git("push", "-q")
+    sb.state()
+    sb.passed("yes")
+    path = sb.work / "docs/uat/feat-1-thing.json"
+    data = json.loads(path.read_text())
+    del data["rounds"][-1]["release"]
+    path.write_text(json.dumps(data))
+    refused(sb, "release", 3)

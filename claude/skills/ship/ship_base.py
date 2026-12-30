@@ -14,7 +14,7 @@ from ship_ci import runs_for, runs_on_prs, starts_when_ready
 
 SCHEMA = 1
 PR_FIELDS = (
-    "number,url,title,state,isDraft,isCrossRepository,baseRefName,headRefName,"
+    "number,url,title,body,state,isDraft,isCrossRepository,baseRefName,headRefName,"
     "headRefOid,author,reviewDecision,reviewRequests,mergeable,mergeStateStatus,"
     "statusCheckRollup,labels"
 )
@@ -473,6 +473,11 @@ class Repo:
         self.head = self.git("rev-parse", "HEAD")
         remote = self.try_git("config", f"branch.{self.branch}.remote")[1]
         self.remote = remote if remote and remote != "." else "origin"
+        self.issue_states = {}
+        self.criteria_bodies = {}
+        self.judge_record = None
+        self.merge_pr = None
+        self.pr_change = ""
         self._info = None
         self._user = None
         self._workflows = None
@@ -515,6 +520,23 @@ class Repo:
             raise ToolError("gh pr view: unreadable answer") from exc
         if not isinstance(data, dict):
             raise ToolError("gh pr view: unreadable answer")
+        # Remember edits visible in a CI poll even if reverted before the
+        # next gate check. Draft and check status are expected to change.
+        if self.merge_pr:
+            if type(data.get("number")) is not int or not all(
+                isinstance(data.get(field), str)
+                for field in ("baseRefName", "headRefName", "body")
+            ):
+                raise ToolError("gh pr view: unreadable pull request or body")
+            for field, label in (
+                ("number", "number"),
+                ("baseRefName", "base branch"),
+                ("headRefName", "head branch"),
+                ("body", "body"),
+            ):
+                if data.get(field) != self.merge_pr.get(field):
+                    self.pr_change = f"pull request {label} changed during the wait"
+                    break
         return data
 
     def default_branch(self):
@@ -676,12 +698,43 @@ def stop_reason(rounds):
     return ""
 
 
+def commit_tree(repo, commit):
+    """Read the root tree, including file modes and submodule commits."""
+    rc, row, _ = repo.try_git("log", "-1", "--format=%H %T", commit, "--")
+    oid, _, tree = row.partition(" ")
+    if rc or oid != commit or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", tree):
+        raise ToolError(f"cannot read the tree of {short(commit)}")
+    return tree
+
+
+def record_mismatch(repo, entry, head):
+    """Why a round does not cover head, or '' for a verified match."""
+    retry = "test again and run ship.py record"
+    commit = entry.get("commit")
+    if not isinstance(commit, str) or not re.fullmatch(
+        r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit
+    ):
+        return f"cannot read the tested commit: {retry}"
+    if "tree" in entry:
+        try:
+            if entry["tree"] != commit_tree(repo, commit):
+                return f"recorded tree does not match the tested commit: {retry}"
+            if commit == head or entry["tree"] == commit_tree(repo, head):
+                return ""
+        except ToolError as exc:
+            return f"{exc}: fetch the missing history or {retry}"
+    # Older records have no tree to verify, so only the exact commit counts.
+    if commit != head:
+        return f"passed on {short(commit)}, the head is now {short(head)}: test again"
+    return ""
+
+
 def cmd_record(args, repo, behind=None, green=None, criteria=None):
     """Store one round. `behind`: returns why a pass cannot be recorded (the
     branch is not up to date with its base, or that could not be checked), or
     ''; a pass is not recorded while it says something. `green`: the same for
     CI on the base. `criteria`: (the acceptance criteria the pass covers,
-    why there are none to test against)."""
+    why there are none to test against, base branch and PR number)."""
     if repo.branch in {repo.default_branch(), "main", "master"}:
         raise ToolError(
             f"{repo.branch} is not the branch of a pull request: record the test "
@@ -695,23 +748,22 @@ def cmd_record(args, repo, behind=None, green=None, criteria=None):
         )
         return EXIT_FAIL
     covered = []
+    base, number = "", None
     if args.result == "pass":
         reason = (behind and behind()) or (green and green()) or ""
         if not reason and criteria:
-            covered, reason = criteria()
+            covered, reason, base, number = criteria()
         if reason:
             print(f"ship: not recorded: {reason}", file=sys.stderr)
             return EXIT_FAIL
     path = repo.record_file
     data = load_record(path)
     rounds = data["rounds"]
-    said_yes = any(
-        r.get("commit") == repo.head and r.get("release") == "yes" for r in rounds
-    )
     rounds.append(
         {
             "round": len(rounds) + 1,
             "commit": repo.head,
+            "tree": commit_tree(repo, repo.head),
             "result": args.result,
             "tester": args.tester,
             "open": args.open,
@@ -720,6 +772,8 @@ def cmd_record(args, repo, behind=None, green=None, criteria=None):
             "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
     )
+    if base:
+        rounds[-1].update(base=base, pr=number)
     if covered:
         rounds[-1]["criteria"] = covered
     data.update(schema=SCHEMA, branch=repo.branch)
@@ -732,11 +786,6 @@ def cmd_record(args, repo, behind=None, green=None, criteria=None):
         f"({args.tester}){left}"
     )
     print(f"Record: {path.relative_to(repo.root).as_posix()}")
-    if said_yes and args.release != "yes":
-        print(
-            f"Note: an earlier round on {short(repo.head)} says this is a release; "
-            "that stays until a new commit."
-        )
     reason = stop_reason(rounds)
     if reason:
         print(f"STOP: {reason}. Tell the user what is stuck instead of trying again.")

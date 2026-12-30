@@ -818,23 +818,48 @@ def promoted(repo, head):
     return "", ""
 
 
-def recorded_release(repo, head):
-    """What the passed round on `head` says: 'yes', 'no', '' or None for no round.
+def recorded_release(repo, pr):
+    """The last pass answers for its own target and content."""
+    head = pr.get("headRefOid") or ""
 
-    A `yes` from any round on `head` stands until a new commit: a later `no`
-    on the same commit does not lift it.
-    """
+    def applies(entry):
+        # Older records lack a target. A pre-PR pass only knows its base.
+        return entry.get("base", pr.get("baseRefName")) == pr.get("baseRefName") and (
+            entry.get("pr") is None or entry["pr"] == pr.get("number")
+        )
+
     try:
         rounds = load_record(repo.record_file)["rounds"]
     except RecordError:
         return None
     last = rounds[-1] if rounds else {}
-    if last.get("result") != "pass" or last.get("commit") != head:
+    if last.get("result") != "pass" or record_mismatch(repo, last, head):
         return None
-    if any(r.get("commit") == head and r.get("release") == "yes" for r in rounds):
-        return "yes"
+    if not applies(last):
+        return ""
     answer = last.get("release")
-    return answer if answer in ("yes", "no") else ""
+    if answer == "yes":
+        return "yes"
+    for entry in reversed(rounds[:-1]):
+        if not applies(entry) or entry.get("result") != "pass":
+            continue
+        earlier = entry.get("release")
+        # A damaged release record on this very commit still requires review.
+        if (
+            earlier == "yes"
+            and entry.get("commit") == head
+            and entry.get("tree", last.get("tree")) != last.get("tree")
+        ):
+            return "yes"
+        # Only an explicit answer can replace a release stop. Never infer
+        # permission to merge from an incomplete record.
+        if (
+            answer != "no"
+            and earlier in ("yes", "no")
+            and not record_mismatch(repo, entry, head)
+        ):
+            return "yes" if earlier == "yes" else ""
+    return "no" if answer == "no" else ""
 
 
 def release_gate(repo, pr):
@@ -869,15 +894,15 @@ def release_gate(repo, pr):
         return gate("release", "fail", why, hints=hints)
     if why:
         return stop(why)
-    answer = recorded_release(repo, pr.get("headRefOid") or "")
+    answer = recorded_release(repo, pr)
     if answer == "yes":
         return stop("the test record says this is a release")
     if answer == "":
         return gate(
             "release",
             "fail",
-            "the test record does not say whether this is a release: record the "
-            "round again with --release yes or no",
+            "no release answer for this pull request and base branch: "
+            "record the round again with --release yes or no",
             hints=hints,
         )
     return gate("release", "pass", "not a release", hints=hints)
@@ -922,19 +947,20 @@ def tested_gate(repo, head, pr=None, base=""):
     acceptance criterion the issue has now."""
     where = off_checks(repo, base).get("acceptance test")
     failed, last, n = record_problem(repo, head)
-    if failed and where:
-        return failed
-    if where:  # off: no checklist and no tester rule, the record still counts
-        return gate(
-            "tested", "pass", f"round {n} passed on {short(head)}; off: {where}"
-        )
     if failed:
-        criteria, error = current_criteria(repo, pr)
+        if where:
+            return failed
+        criteria, error, _ = current_criteria(repo, pr)
         if criteria:
             failed["detail"] += f"; not yet accepted: {show_criteria(criteria)}"
         elif error:
             failed["detail"] += f"; {error}"
         return failed
+    summary = f"round {n} passed on {short(last['commit'])}"
+    if last["commit"] != head:
+        summary += f", commit differs from head {short(head)} but has the same content"
+    if where:
+        return gate("tested", "pass", f"{summary}; off: {where}")
     if (last.get("tester") or "agent") == "session":
         return gate(
             "tested",
@@ -942,17 +968,19 @@ def tested_gate(repo, head, pr=None, base=""):
             f"round {n} was a session test; an acceptance result comes from a "
             "fresh tester agent",
         )
-    criteria, error = current_criteria(repo, pr)
+    criteria, error, scope = current_criteria(repo, pr)
     if error:
         return gate("tested", "fail", error)
-    missing = missing_criteria(last.get("criteria"), criteria)
+    partial, left = scope or (None, None)
+    missing = missing_criteria(last.get("criteria"), criteria, partial=partial)
     if missing:
         detail = f"no passing acceptance result for: {show_criteria(missing)}"
         return gate("tested", "fail", detail)
     word = "criterion" if len(criteria) == 1 else "criteria"
-    return gate(
-        "tested", "pass", f"round {n} passed on {short(head)} ({len(criteria)} {word})"
-    )
+    detail = f"{summary} ({len(criteria)} {word})"
+    if left is not None:
+        detail += f", {left} left for later"
+    return gate("tested", "pass", detail)
 
 
 def record_problem(repo, head):
@@ -982,12 +1010,9 @@ def record_problem(repo, head):
             return gate("tested", "fail", why, stop=True), last, n
         left = ", ".join(open_ids(last).values()) or "not named"
         return gate("tested", "fail", f"round {n} failed, still open: {left}"), last, n
-    if last.get("commit") != head:
-        why = (
-            f"round {n} passed on {short(last.get('commit'))}, the head is now "
-            f"{short(head)}: test again"
-        )
-        return gate("tested", "fail", why), last, n
+    why = record_mismatch(repo, last, head)
+    if why:
+        return gate("tested", "fail", f"round {n} {why}"), last, n
     return None, last, n
 
 

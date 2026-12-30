@@ -599,7 +599,7 @@ def test_a_pull_request_behind_after_marking_ready_is_told_to_merge(sb, later, d
     sb.state(after_ready_sequence=[{}, later])
     done = sb.ship("merge", "--settle", "20")
     assert done.returncode == 1 and sb.calls("pr merge") == []
-    assert last_line(done) == f"Not merged: {detail}. #7 is no longer a draft."
+    assert last_line(done) == f"Not merged: up-to-date: {detail}."
 
 
 def test_merge_checks_the_base_again_after_the_ci_wait(sb):
@@ -636,7 +636,7 @@ def test_merge_checks_the_base_again_after_marking_ready(sb):
     assert sb.calls("pr merge") == []
     assert sb.calls("pr ready") != []
     assert last_line(done) == (
-        f"Not merged: 1 commit behind origin/main: {PR_MERGE}. #7 is no longer a draft."
+        f"Not merged: up-to-date: 1 commit behind origin/main: {PR_MERGE}."
     )
 
 
@@ -653,7 +653,10 @@ def test_merge_checks_the_base_again_after_watching_a_ready_pull_request(sb):
     done = sb.ship("merge", "--settle", "0.2")
     assert done.returncode == 1, done.stdout + done.stderr
     assert sb.calls("pr merge") == []
-    assert last_line(done) == f"Not merged: 1 commit behind origin/main: {PR_MERGE}."
+    assert (
+        last_line(done)
+        == f"Not merged: up-to-date: 1 commit behind origin/main: {PR_MERGE}."
+    )
 
 
 # ---------------------------------------------------------------- hostile names
