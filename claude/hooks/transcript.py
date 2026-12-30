@@ -102,6 +102,8 @@ def context_of(entry):
 def epoch(value):
     """Seconds since 1970 for a transcript timestamp; None if it has none."""
     try:
+        if not re.search(r"[Tt ]\d{2}:?\d{2}", value):
+            return None
         return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
     except (AttributeError, TypeError, ValueError, OverflowError, OSError):
         return None

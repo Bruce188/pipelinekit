@@ -1,6 +1,7 @@
 """Regression cases for restart reports and Stop hook state."""
 
-from test_fresh_session import call, transcript
+from test_fresh_session import call, run, transcript
+from test_fresh_session import home as home
 from test_restart_size import boundary, kit_lines, summary
 
 
@@ -13,3 +14,8 @@ def test_no_parts_without_both_sizes(tmp_path):
     ):
         transcript(folder, start, summary(), end)
         assert kit_lines(tmp_path) == []
+
+
+def test_date_without_time_cannot_establish_a_half_hour_gap(home, tmp_path):
+    rows = [boundary(at="2026-01-05"), call(40_000)] * 2
+    assert run(home, transcript(tmp_path, *rows)) is None
