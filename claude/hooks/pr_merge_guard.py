@@ -290,7 +290,17 @@ def check(argv: list[str], stdin: str) -> int:
         except Skip as err:
             failures.setdefault(str(err), []).append(plain(branch))
             continue
-        found = [(branch, pr) for pr in prs if holds(tip, pr.get("headRefOid"))]
+        found = []
+        for pr in prs:
+            try:
+                if holds(tip, pr.get("headRefOid")):
+                    found.append((branch, pr))
+            except (OSError, subprocess.TimeoutExpired) as err:
+                skips.append(
+                    f"git could not check all pull requests into {plain(branch)} "
+                    f"({type(err).__name__})"
+                )
+                break
         if not found and len(prs) >= LIMIT:
             skips.append(
                 f"{plain(branch)} has {LIMIT} or more open pull requests into "

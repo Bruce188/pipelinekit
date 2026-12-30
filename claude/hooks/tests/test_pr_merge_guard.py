@@ -467,3 +467,26 @@ def test_a_hit_within_the_limit_still_refuses(repo, capsys, monkeypatch):
     )
     rc, _ = push(capsys, [ref("feat/base", repo.top)])
     assert rc == guard.REFUSE
+
+
+def test_later_comparison_timeout_keeps_a_refusal(repo, capsys, monkeypatch):
+    repo.mode("fail:feat/other")
+    repo.prs(
+        {
+            "feat/base": [open_pr(7, "feat/top", repo.top)],
+            "feat/last": [open_pr(8, "feat/x", repo.base)],
+        }
+    )
+    run = subprocess.run
+
+    def timeout(cmd, **kwargs):
+        if cmd[:3] == ["git", "merge-base", "--is-ancestor"] and repo.base in cmd:
+            raise subprocess.TimeoutExpired(cmd, 60)
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", timeout)
+    branches = ("feat/base", "feat/other", "feat/last")
+    rc, out = push(capsys, [ref(b, repo.top) for b in branches])
+    assert rc == guard.REFUSE, out
+    assert "#7" in out and "the push goes on" not in out
+    assert "feat/other" in out and "feat/last" in out
