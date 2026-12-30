@@ -5,12 +5,15 @@ import json
 import random
 import re
 import unicodedata
+from collections import Counter
+from itertools import product
 from time import monotonic
 
 import pytest
 import ship_private
 from records_fixtures import Two
 from ship_fixtures import gates
+from ship_withheld import report
 
 LOGIN = "quen.tavrik"
 TOKEN = "ghp_" + "a1" * 18
@@ -99,8 +102,10 @@ def test_a_code_across_a_line_break(hider, end):
             assert hider.hide(f"one{end}{text}{end}two") == (
                 f"one{end}{GONE}{end}{GONE}{end}two"
             ), code
-    # Two lines that make no code, and one empty line between the halves.
-    for pair in ("of 100%", "it is"), ("see &", "zip"), (r"a \d", "zip"), ("%", ""):
+    assert hider.hide(end.join(["one", "%", "", "69 end"])) == end.join(
+        ["one", "*", "", "***"]
+    )
+    for pair in ("of 100%", "it is"), ("see &", "zip"), (r"a \d", "zip"):
         text = end.join(["one", *pair, "69 end"])
         assert hider.hide(text) == text
 
@@ -118,8 +123,129 @@ def test_a_code_cut_over_many_lines(hider):
         # The end of a code can be left out: the character is whole without it.
         assert lines[:2] == ["one", GONE] and set(lines[2:4]) == {"*"}, code
         assert lines[-2:] == ["", "two"]
-    text = "of 100%\n\n2\n\ne end"
+    assert hider.hide("of 100%\n\n2\n\ne end") == "***\n\n*\n\n***"
+    assert hider.hide("| value % |\n\n| 2e end |") == f"{GONE}\n\n{GONE}"
+    assert hider.hide("of 100%\n\nnext") == "of 100%\n\nnext"
+
+
+def test_blank_lines_count_in_export(two):
+    two.cloud.judged(notes=["value %\n\n\n2e end"])
+    assert "Withheld from state.json: 4 lines" in two.export().stdout
+    assert json.loads(two.files()["state.json"])["notes"] == ["***\n\n\n***"]
+
+
+def test_source_examples(hider):
+    text = r'prefix "file://" and \band\b and \n@pytest.mark.skip'
     assert hider.hide(text) == text
+    assert not ship_private.left("note", text.encode(), hider=hider)
+    for private in (r"\ba ", r"\nuser@example.org", f"file:///home/{LOGIN}/src"):
+        assert hider.hide(private) != private
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"file://" */home/zork/src*',
+        "file:// */home/zork/src",
+        "1. file:// */home/zork/src*",
+        '> "file://" */home/zork/src*',
+        '- "file://"#/home/zork/src',
+        f"file:// {LOGIN}-/home/zork/src",
+        r"\band\b */home/zork/src",
+        r"\band\b https://x.example/a|file:///home/zork/x",
+        r"1. be it/x+file:///home/zork/x) \band\b",
+    ],
+)
+def test_home_beside_source(hider, text):
+    hidden = hider.hide(text)
+    assert "zork" not in hidden
+    if "file://" in text and "file:///" not in text and hidden != GONE:
+        assert "file://" in hidden
+    assert hider.hide(hidden) == hidden
+
+
+def test_source_prefix_hides_like_slashes(hider):
+    marks = "*#!+-<>|"
+    runs = [a + b for a in marks for b in ["", *marks]]
+    paths = ("/home/zork/src", "/Users/zork/src", r"C:\Users\zork\src")
+    for parts in product(
+        ("", "> ", "- ", "1. "), ('"file://"', "file://"), ("", " "), runs, paths
+    ):
+        text = "".join(parts)
+        hidden = hider.hide(text)
+        expected = hider.hide(text.replace("file://", "//"))
+        assert hidden.replace("file://", "//") == expected, text
+
+
+@pytest.mark.parametrize(
+    "source", ['"file://"', "file://", r"\band\b", r"\n@pytest.mark.skip"]
+)
+def test_source_stays_beside_hidden_path(hider, source):
+    assert hider.hide(source) == source
+    assert hider.hide(f"{source} /home/zork/src") == f"{source} ~/src"
+
+
+BAD_SOURCE = (
+    "//home/zork is a file:// path",
+    "n@p.file://",
+    r'"\n@pytest.mark.skip.file://"',
+)
+
+
+@pytest.mark.parametrize("line", BAD_SOURCE)
+def test_source_never_stops_an_export(hider, line):
+    for text in (line, f"before\n{line}\nafter"):
+        assert not ship_private.left("note", hider.hide(text).encode(), hider=hider)
+
+
+def test_only_the_source_line_that_failed_changes(hider):
+    first, last = 'if url.startswith("file://"):', r're.compile(r"\band\b")'
+    text = f"{first}\r\n{BAD_SOURCE[0]}\n{last}"
+    assert hider.hide(text) == f"{first}\r\n//home/zork is a // path\n{last}"
+    assert not hider.withheld
+
+
+def test_random_source_lines(hider, monkeypatch):
+    rng = random.Random(589)
+    sources = ("file://", r"\band\b", r"\n@pytest.mark.skip")
+    pieces = (
+        *sources, "n@p.", "//home/zork", "/home/zork/src", r"C:\Users\zork\src",
+        LOGIN, "*", "#", "|", ">", '"', "'", " ", "word", "is", "%", "2e",
+    )  # fmt: skip
+    never = re.compile(r"(?!)")
+    # Inside a longer word a login is no login: such a text is sent as it is.
+    private = re.compile(rf"zork|(?<!\w){re.escape(LOGIN)}(?!\w)")
+    for _ in range(2500):
+        end = rng.choice(("\n", "\r\n", "\r"))
+        text = end.join(
+            "".join(rng.choices(pieces, k=rng.randint(1, 5)))
+            for _ in range(rng.randint(1, 4))
+        )
+        hider.withheld.clear()
+        with monkeypatch.context() as patch:
+            patch.setattr(ship_private, "SOURCE", never)
+            old = hider.hide(text)
+        entries = hider.withheld.copy()
+        hider.withheld.clear()
+        new = hider.hide(text)
+        if not hider.check(old, sources=False)[0]:
+            assert not ship_private.left("note", new.encode(), hider=hider), text
+        changed = set()
+        rows = zip(old.split(end), new.split(end), strict=True)
+        for i, (before, after) in enumerate(rows, 1):
+            shown = Counter(private.findall(after))
+            assert not shown - Counter(private.findall(before)), text
+            if before != after:
+                assert any(source in after for source in sources), text
+                changed.add(i)
+        assert hider.withheld == [row for row in entries if row[1] not in changed], text
+
+
+def test_changed_or_unreadable_export(hider):
+    sent = hider.hide("ordinary text\n" * 5000).encode()
+    assert not ship_private.left("note", sent, hider=hider)
+    assert ship_private.left("note", sent + LOGIN.encode(), hider=hider)
+    assert "UTF-8" in ship_private.left("note", sent + b"\xff", hider=hider)
 
 
 def test_a_java_code_with_more_than_one_u(hider):
@@ -381,7 +507,7 @@ def test_export_counts_the_withheld_lines(two):
 
 def test_a_long_report_is_cut_short():
     rows = [("notes.md", n, "a coded character") for n in range(1, 401, 2)]
-    (line,) = ship_private.report(rows, ["notes.md", "other.md"])
+    (line,) = report(rows, ["notes.md", "other.md"])
     assert line.startswith("Withheld from notes.md: 200 lines, a coded character in ")
     assert line.endswith("line 199 and 100 more places")
 

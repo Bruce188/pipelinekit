@@ -33,7 +33,7 @@ from ship_base import *
 from ship_behind import is_branch_name, pick_base
 from ship_judged import clean as show
 from ship_judged import show_branch, tracked_loops
-from ship_private import Hider, left, report
+from ship_private import Hider, left
 from ship_records import (
     COMBINED,
     COMMIT,
@@ -59,6 +59,7 @@ from ship_records import (
     stamp_of,
     unpack,
 )
+from ship_withheld import report
 
 GUARD = Path(__file__).resolve().parents[2] / "hooks" / "pr_merge_guard.py"
 LOOP = Path(__file__).resolve().parents[1] / "judge-loop" / "loop.py"

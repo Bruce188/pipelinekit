@@ -11,6 +11,7 @@ GONE = "[withheld]"
 LOGIN = "jan.kwist"
 LEADS = ["+", "-", "> ", "# ", "// ", '"', "* ", "| ", "1. ", "12) ", "   ", "- [x] "]
 LEADS += ["+  # ", "> > ", "| - ", "-# > ", "+//", "\t* - ", "<!-- ", "$ "]
+LEADS += ["; ", "% ", "... ", "PS C:\\> ", "12: "]
 
 
 @pytest.fixture
@@ -54,7 +55,6 @@ def test_a_code_cut_before_a_prefix(two):
         for at in (1, len(code) - 1)
         for lead in LEADS
     ]
-    # An empty line between two blocks: no code goes on over it.
     shown = sent(two, "\n\n".join(blocks)).split("\n\n")
     assert len(shown) == len(blocks)
     for block, was in zip(shown, blocks, strict=True):
@@ -108,6 +108,125 @@ def test_a_name_with_a_space_over_prefixed_lines(two, lead):
     shown = sent(two, text, login)
     assert "Zoë" not in shown and "wistelaar" not in shown
     assert shown == f"{lead}by *** and\n\n~/src".strip()
+
+
+def test_a_name_on_a_line_left_out(two):
+    cases = [
+        ("by Zoe\nKwistelaar 100%\n\n2d end", f"by ***\n{GONE}\n\n***"),
+        ("by Zoe\nKwistelaar 100%\n; 2d end", f"by ***\n{GONE}\n***"),
+        ("by Zoe\nKwistelaar grew 5 %\n\nadded later", f"by ***\n{GONE}\n\n{GONE}"),
+        ("by Zoe\nKwistelaar uses \\\n\n20 files", f"by ***\n{GONE}\n\n***"),
+        ("by Zoe\nKwistelaar 100%\n2d end", f"by ***\n{GONE}\n***"),
+        ("by Zoe\nKwistelaar %2d end", f"by ***\n{GONE}"),
+        ("see %2d Zoe\nKwistelaar said", f"{GONE}\n*** said"),
+    ]
+    text = "\n\n".join(before for before, _ in cases)
+    assert sent(two, text, "Zoe Kwistelaar") == "\n\n".join(after for _, after in cases)
+
+
+@pytest.mark.parametrize("lead", ["", "\n", "\n\n", *LEADS])
+def test_either_half_of_a_name_beside_a_cut_code(hide, lead):
+    for code in ("%2d", r"\u002d", "&#45;", r"\055"):
+        for at in range(1, len(code)):
+            cut = code[:at] + "\n" + lead + code[at:]
+            for block in (
+                f"by Zoe\nKwistelaar {cut} end",
+                f"see {cut} Zoe\nKwistelaar said",
+            ):
+                shown = hide(f"before\n{block}\nafter", "Zoe Kwistelaar")
+                assert shown.startswith("before\n") and shown.endswith("\nafter")
+                assert "Zoe" not in shown and "Kwistelaar" not in shown, block
+
+
+def test_all_pieces_of_a_name_across_a_line_left_out(hide):
+    gap = "\n\n> \n; \n\n"
+    text = f"by Jan{gap}van{gap}Kwistelaar 100%\n2d end"
+    assert (
+        hide(text, "Jan van Kwistelaar")
+        == f"by ***\n\n**\n**\n\n***\n\n**\n**\n\n{GONE}\n***"
+    )
+    text = "by Z\x1b[32moe\u0308\r\n> Kwistelaar %2d"
+    assert hide(text, "Zoë Kwistelaar") == f"by ***\r\n{GONE}"
+    assert hide("in /home/Zoe\nKwistelaar %2d", "Zoe Kwistelaar") == f"in ~\n{GONE}"
+    assert hide("by Jo\n12: Doe %2d", "Jo 12: Doe") == f"by **\n{GONE}"
+    text = "by Z\u200boe\u2011Ann\nKwistelaar %2d"
+    assert hide(text, "Zoe-Ann Kwistelaar") == f"by ***\n{GONE}"
+    assert hide("by\\nZoe\nKwistelaar %2d", "Zoe Kwistelaar") == f"by\\n***\n{GONE}"
+
+
+@pytest.mark.parametrize(
+    "line, shown",
+    [
+        ("Kwistelaar@corp.example on", "[mail] on"),
+        ("> Kwistelaar@corp.example on", "*** on"),
+        ("Kwistelaar on /tmp/run/x, a@corp.example", "*** on [path], [mail]"),
+    ],
+)
+def test_other_private_text_on_the_line_that_stays(hide, line, shown):
+    assert hide(f"see %2d Zoe\n{line}", "Zoe Kwistelaar") == f"{GONE}\n{shown}"
+    text = "see %2d Jan\nvan Kwistelaar@corp.example on"
+    assert "corp" not in hide(text, "Jan van Kwistelaar")
+
+
+def test_a_path_right_behind_a_test_decorator(hide):
+    shown = hide(r"\n@pytest.mark.skip/mnt/c/Users/zork/x on")
+    assert "zork" not in shown
+    text = r"\n@pytest.mark.skip\ndef test_x():"
+    assert hide(text) == text
+
+
+def test_distant_pieces_in_a_large_text(hide):
+    prose = "ordinary words here\n" * 1500
+    gap = "\n> \n\n; " * 200 + "\n"
+    covered = "\n**\n\n**" * 200 + "\n"
+    first = f"by Jan{gap}van\nKwistelaar %2d"
+    last = f"see %2d Jan\nvan{gap}Kwistelaar said"
+    text = f"{prose}{first}\n{prose}{last}\n{prose}"
+    expected = f"{prose}by ***{covered}***\n{GONE}\n{prose}"
+    expected += f"{GONE}\n***{covered}*** said\n{prose}"
+    assert hide(text, "Jan van Kwistelaar") == expected
+
+
+@pytest.mark.parametrize(
+    "text, shown",
+    [
+        ("zo\\e\nbkwist 100%\n2d on", f"***\n{GONE}\n***"),
+        ("zo\\e\nbkwist 100%\n\n2d on", f"***\n{GONE}\n\n***"),
+        ("zo\\e\n\n> bkwist %2d", f"***\n\n{GONE}"),
+        ("one\nzo\\e\nbkwist\\e\nb %2d", "one\n***\n***\n***"),
+        ("%2d zo\\e\nbkwist said\ntwo", f"***\n{GONE}\ntwo"),
+        ("run\\e\nbig words\n\nsee %2d now", f"***\n***\n\n{GONE}"),
+    ],
+)
+def test_a_letter_code_cut_beside_a_line_left_out(hide, text, shown):
+    assert hide(text, "zo\u00ebkwist") == shown
+
+
+def test_a_name_keeps_the_line_numbers_and_reasons():
+    hider = ship_private.Hider(names=["Zoe Kwistelaar"])
+    text = "by Zoe\nKwistelaar 100%\n\n2d end"
+    assert hider.hide(text) == f"by ***\n{GONE}\n\n***"
+    assert hider.withheld == [("text", i, "a coded character") for i in (2, 3, 4)]
+    assert hider.hide(text, names=False) == f"by Zoe\n{GONE}\n\n***"
+
+
+def test_a_name_away_from_a_line_left_out(hide):
+    gap = "\nordinary line" * 100
+    text = f"by Zoe\nKwistelaar said{gap}\nsee %2d now\nZoe\nalone"
+    assert hide(text, "Zoe Kwistelaar") == f"by *** said{gap}\n{GONE}\nZoe\nalone"
+
+
+def test_a_name_on_a_line_with_too_many_marks(monkeypatch, hide):
+    run = "\u0308" * (ship_private.MARKS + 1)
+    comparable = ship_private.comparable
+
+    def checked(text, *args, **kwargs):
+        assert run not in text
+        return comparable(text, *args, **kwargs)
+
+    monkeypatch.setattr(ship_private, "comparable", checked)
+    text = f"by Zoe\nKwistelaar {run}\nby Zoe\nKwistelaar %2d {run}"
+    assert hide(text, "Zoe Kwistelaar") == f"by ***\n{GONE}\nby ***\n{GONE}"
 
 
 @pytest.mark.parametrize(
@@ -234,6 +353,7 @@ def test_the_final_scan_knows_the_same_rules(monkeypatch):
     hider = ship_private.Hider(names=[LOGIN, "Zoë Kwistelaar"])
     for text in (
         "jan%\n+2ekwist", "jan%\u20282ekwist", "# Zoë\n# Kwistelaar",
+        "value %\u202841: word", "value %\n+ 41: word", "value %\u202812: 2e",
         "zoë@corp.example", "+/home/zork/src", r"C:\dev\jan\2ekwist\a.py",
     ):  # fmt: skip
         assert ship_private.left("note", text.encode(), hider=hider), text
