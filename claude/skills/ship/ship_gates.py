@@ -138,7 +138,11 @@ def opts_out(text):
             for cell in line.split("|")
         ]
         # `| Merges | ask first |`: two cells of a table row read as one line.
-        pairs = [f"{a}: {b}" for a, b in zip(cells, cells[1:], strict=False) if a and b]
+        pairs = [
+            f"{cells[i - 1]}: {cells[i]}"
+            for i in range(1, len(cells))
+            if cells[i - 1] and cells[i]
+        ]
         if any(OPT_OUT.match(cell) for cell in cells + pairs):
             return True
     return False
@@ -586,7 +590,8 @@ def changed_files(repo, base):
         return [], said(err or out, rc)
     parts = [part for part in out.split("\0") if part]
     files = []
-    for meta, path in zip(parts[::2], parts[1::2], strict=False):
+    for i in range(0, len(parts) - 1, 2):
+        meta, path = parts[i : i + 2]
         fields = meta.lstrip(":").split()
         if len(fields) >= 5:
             files.append((*fields[:4], path))

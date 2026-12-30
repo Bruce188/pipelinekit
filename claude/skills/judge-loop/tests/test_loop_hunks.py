@@ -187,15 +187,15 @@ def test_random_rebuilt_programs(sb):
         assert execute(shown) == execute(new)
 
 
-def test_a_function_moved_unchanged_is_left_out(tmp_path):
+def test_a_function_moved_between_files_stays(tmp_path):
     text, kept, total = unmoved(
         tmp_path,
         {"a.py": HEAD + ALPHA + "\n\n" + BETA, "b.py": HEAD + GAMMA},
         {"a.py": HEAD + ALPHA, "b.py": HEAD + GAMMA + "\n\n" + BETA},
     )
-    assert kept == 0 and total > 10
-    assert "beta" not in text and "joined_names" not in text
-    assert changed(text) == []
+    assert kept == total > 10
+    assert "-def beta" in text and "+def beta" in text
+    assert "+    joined_names" in text
 
 
 def test_a_changed_line_inside_a_moved_block_stays(tmp_path):
@@ -205,12 +205,10 @@ def test_a_changed_line_inside_a_moved_block_stays(tmp_path):
         {"a.py": HEAD + ALPHA + "\n\n" + BETA, "b.py": HEAD + GAMMA},
         {"a.py": HEAD + ALPHA, "b.py": HEAD + GAMMA + "\n\n" + moved},
     )
-    assert changed(text) == [
-        "-    message_text = 'names: ' + joined_names",
-        "+    message_text = 'all names: ' + joined_names",
-    ]
-    assert kept == 2
-    assert "def beta" not in text and "print_to_screen" not in text
+    assert "-    message_text = 'names: ' + joined_names" in changed(text)
+    assert "+    message_text = 'all names: ' + joined_names" in changed(text)
+    assert kept == len(changed(text)) > 2
+    assert "-def beta" in text and "+    print_to_screen" in text
     headers_hold(text)
 
 
@@ -306,9 +304,9 @@ def test_a_file_whose_lines_all_moved_keeps_its_header(tmp_path):
         {"g.py": BETA, "h.py": HEAD + GAMMA},
         {"h.py": HEAD + GAMMA + "\n\n" + BETA},
     )
-    assert kept == 0 and changed(text) == []
+    assert kept == len(changed(text)) > 0
     assert "g.py" in text and "deleted file mode" in text
-    assert "joined_names" not in text
+    assert "-    joined_names" in text and "+    joined_names" in text
 
 
 def test_a_long_run_is_filtered_in_linear_time():
@@ -609,3 +607,76 @@ def test_read_cap_after_round_one(sb, closed, mode):
     delta = closed and mode == "changes"
     assert ("The whole read before a 10 has no cap." in text) == (not delta)
     assert ("a read that is not full" in text) == (not delta)
+
+
+def test_methods_with_literal_defaults_can_move(sb):
+    first = "    def first(self, x=1):\n        return x\n"
+    second = "    def second(self):\n        return 2\n"
+    cls = "class Example:\n"
+    patch, _ = rebuild(sb, cls + first + second, cls + second + first + "    Y = 4\n")
+    assert "# Moved unchanged" in patch
+    assert "+    Y = 4" in patch
+
+
+def test_a_cross_file_move_stays_visible(sb):
+    sb.write("old.py", BETA)
+    base = sb.commit()
+    sb.git("mv", "old.py", "new.py")
+    head = sb.commit()
+    patch = loop.Hunks(loop.Ctx(), base, head, "full.diff").whole()
+    assert b"-def beta" in patch and b"+def beta" in patch
+
+
+def test_move_across_two_blocks_lists_both_functions(sb):
+    last = "def last():\n    return 3\n"
+    old = LOAD + ROWS + last + "E = 5\nF = 6\nG = 7\n"
+    new = ROWS + LOAD + "E = 5\nF = 6\nG = 7\n" + last + "H = 8\n"
+    patch, _ = rebuild(sb, old, new)
+    for name in ("load", "last"):
+        assert f"# Moved unchanged, not shown: {name} " in patch
+    assert changed(patch) == ["+H = 8"]
+
+
+def test_decorator_using_a_moved_function_stays_visible(sb):
+    added = "@load\ndef other(): pass\n"
+    patch, shown = rebuild(sb, LOAD + ROWS, added + ROWS + LOAD)
+    assert "-def load" in patch and "+def load" in patch
+    assert shown == added + ROWS + LOAD
+
+
+def test_move_rules_are_documented():
+    folder = Path(__file__).resolve().parents[1]
+    page = (folder.parents[2] / "docs-source" / "skills.md").read_text()
+    assert "builtin exception" in page and "literal defaults" in page
+    assert "no existing tests changed" in page
+    assert "after at least one judged round" in page
+    assert "after at least one judged round" in (folder / "SKILL.md").read_text()
+
+
+@pytest.mark.parametrize(
+    "tail,allowed",
+    [
+        ("class Error(ValueError): pass\n", True),
+        ("class C(Base): pass\n", False),
+        ("class C(metaclass=Meta): pass\n", False),
+        ("class C:\n    def __x(self): pass\n", False),
+        ("CONST: int = 2\n", False),
+    ],
+)
+def test_plain_tail_limits(sb, tail, allowed):
+    patch, _ = rebuild(sb, LOAD + ROWS + tail, ROWS + LOAD + "Y = 2\n" + tail)
+    assert ("# Moved unchanged" in patch) == allowed
+
+
+def test_pure_move_with_unrelated_edit_is_applicable(sb):
+    sb.write("sample.py", LOAD + ROWS)
+    sb.write("notes", "old\n")
+    base = sb.commit()
+    sb.write("sample.py", ROWS + LOAD)
+    sb.write("notes", "new\n")
+    head = sb.commit()
+    patch = loop.Hunks(loop.Ctx(), base, head, "full.diff").whole()
+    assert b"# Moved unchanged" in patch
+    sb.write("sample.py", LOAD + ROWS)
+    sb.write("notes", "old\n")
+    subprocess.run(["git", "apply", "--check"], input=patch, check=True)

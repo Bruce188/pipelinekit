@@ -281,13 +281,14 @@ def test_a_rise_of_exactly_two_tenths_is_a_gain(sb):
 
 
 def a_round(n, scores, modes, tokens, fix=None, items=(0, 0, 0)):
+    opened, closed, new = items
     rnd = {
         "n": n,
         "scores": scores,
         "average": sum(scores.values()) / len(scores),
         "modes": modes,
         "tokens": tokens,
-        "items": dict(zip(("open", "closed", "new"), items, strict=True)),
+        "items": {"open": opened, "closed": closed, "new": new},
     }
     if fix is not None:
         rnd["fix_tokens"] = fix

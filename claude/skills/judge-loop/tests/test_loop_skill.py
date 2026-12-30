@@ -256,7 +256,8 @@ def test_each_option_names_its_commands(start):
     (row,) = [r for r in asking_rows() if r.startswith(f"| {start}")]
     options = options_of(row)
     assert len(options) == len(ROWS[start]), options
-    for segment, commands in zip(options, ROWS[start], strict=True):
+    for index, segment in enumerate(options):
+        commands = ROWS[start][index]
         for command in commands:
             literal = command.startswith("(") or "`" in command[:-1]
             want = command if literal else f"{LOOP} {command}"
@@ -563,7 +564,7 @@ def test_what_a_judge_reads():
         'stops at about 30 tool calls and answers `"read": "part"`',
         "In the final round the brief asks for that read up front",
         "The whole read before a 10 is not capped.",
-        "removed in one hunk and added unchanged in another",
+        "plain Python functions and methods moved within a file",
     ):
         assert words in text, words
 

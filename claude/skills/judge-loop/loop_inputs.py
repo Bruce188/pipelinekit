@@ -132,6 +132,11 @@ def python_tests(ctx, blob, path):
                     for t in stmt.targets
                 )
             )
+            or (
+                isinstance(stmt, ast.AnnAssign)
+                and isinstance(stmt.target, ast.Name)
+                and stmt.target.id == "pytestmark"
+            )
             or (isinstance(stmt, (ast.Expr, ast.Raise)) and has_skip(stmt))
         ]
         for node in nodes:
@@ -321,7 +326,7 @@ class Hunks:
 
     def __init__(self, ctx, base, head, full, attrs=None):
         self.full = full
-        self.tests = changed_tests(ctx, base, head) if full else []
+        self.tests = changed_tests(ctx, base, head)
         self.pages, self.marked = generated_names(ctx, base, head, attrs)
         specs = kept_specs(ctx, base, head, (self.pages, self.marked))
         body = ctx.git.capped(
@@ -441,9 +446,9 @@ def write_kinds(loop, name, kinds):
     return len(kinds) > 1
 
 
-def hunks_size(ctx, base, head):
+def hunks_size(ctx, base, head, full):
     """The bytes of hunks one judge reads in a round before the final one."""
-    return min(len(Hunks(ctx, base, head, "").whole()), HUNKS_CAP)
+    return min(len(Hunks(ctx, base, head, full).whole()), HUNKS_CAP)
 
 
 def hunks_text(ctx, base, head, full):

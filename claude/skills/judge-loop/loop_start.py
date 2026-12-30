@@ -945,17 +945,27 @@ def new_state(**fields):
     return st
 
 
-def input_size(ctx, kind, base_sha, plan):
+def input_size(loop, base_sha, plan):
     """(the bytes the judges read, assumed): the diff of a build and the plan it
     follows; the plan of a plan loop is not written when the loop starts."""
-    if kind == "plan":
+    if loop.kind == "plan":
         return PLAN_BYTES, True
     from loop_inputs import hunks_size
 
-    size = hunks_size(ctx, base_sha, "HEAD")
+    size = hunks_size(loop.ctx, base_sha, "HEAD", f"{loop.rel}/judge/r1.diff")
     if plan:
         size += len(plan[0]) + len(plan[1])
     return size, False
+
+
+def job_text(data):
+    if not data or not data.strip() or b"\0" in data:
+        return False
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def job_input(ctx, name):
@@ -974,7 +984,7 @@ def job_input(ctx, name):
     except Exit:
         raise refused from None
     data = read_plain(source, MAX_TEXT_FILE) if source.is_file() else None
-    if not data or not data.strip():
+    if not job_text(data):
         raise refused
     return data
 
@@ -1048,9 +1058,7 @@ def cmd_start(args):
     if stack:
         budget = min(budget, loop_stack.STACK_BUDGET)
     job = job_input(ctx, args.input) if kind == "job" else None
-    nbytes, assumed = (
-        (len(job), False) if job else input_size(ctx, kind, base_sha, plan)
-    )
+    nbytes, assumed = (len(job), False) if job else input_size(loop, base_sha, plan)
     fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, full_final, reason)
     rounds, budget = budget, fit["cap"]
     moved = move_aside(loop) if old else ""

@@ -229,11 +229,11 @@ def test_changed_job_with_a_saved_answer_and_a_usage_wait(sb, restore):
         assert run.code == 0 and "1 of 2 results kept" in run.out, run
     else:
         resume = sb.run("resume", "--tokens", "1M", "--note", "continue")
-        assert resume.code == 0 and "about 720k" in resume.out, resume
+        assert resume.code == 0 and "about 820k" in resume.out, resume
         before = json.loads(sb.run("status", "--json").out)["cost"]
-        assert before["next_round"] == 720000
+        assert before["next_round"] == 820000
         run = sb.run("brief", *flags, "2M")
-        assert run.code == 0 and "wave needs about 720k" in run.out, run
+        assert run.code == 0 and "wave needs about 820k" in run.out, run
         assert json.loads(sb.run("status", "--json").out)["cost"] == before
 
 
@@ -268,3 +268,51 @@ def test_resume_prices_the_current_job_and_requires_readable_input(sb):
     assert "about 260k" in sb.run("status").out
     run = sb.run("brief", "--usage-left", "1M", "--usage-reset", "2099-01-01T18:00Z")
     assert "wave needs about 260k" in run.out
+
+
+def test_unfiled_job_followup_does_not_hold_a_plan(sb):
+    start_job(sb)
+    assert sb.run("brief").code == 0
+    assert sb.save("general", 10, *JOB).code == 0
+    changes = sb.loopdir(*JOB) / "changes.md"
+    changes.write_text("- followup: blank rows vanish\n")
+    refused = sb.run("round")
+    assert refused.code == 2 and "changes.md" in refused.last
+    changes.write_text("- followup: blank rows vanish (#4)\n")
+    assert sb.run("round").code == 0
+
+
+def test_rebrief_checks_cost_of_saved_answers(sb):
+    sb.two_judges()
+    start_job(sb, "--tokens", "150k")
+    assert sb.run("brief").code == 0
+    assert sb.save("general", 9, *JOB, which=("--tokens", "100000")).code == 0
+    stopped = sb.run("brief")
+    assert stopped.code == 3 and "100k of 150k" in stopped.last
+    assert "resume --tokens" in sb.run("status", "--json").out
+    assert sb.run("resume", "--tokens", "100k", "--note", "continue").code == 0
+    assert "1 of 2 results kept" in sb.run("brief").out
+
+
+def test_job_does_not_apply_build_owner_rules(sb):
+    sb.on_base("CLAUDE.md", "Owner decides: money\n")
+    start_job(sb)
+    assert "owner_kind" not in sb.run("brief").out
+    assert sb.save("general", scored(9), *JOB).code == 0
+
+
+def test_job_refuses_non_text_input(sb):
+    sb.write("study.md", "a\x00b")
+    assert sb.run(*START).code == 2
+
+
+def test_job_prices_input_beyond_surrounding_context(sb):
+    sb.write("study.md", "more" * 250000)
+    run = sb.run(*START, "--tokens", "400k")
+    assert run.code == 2 and "does not cover one round" in run.last
+
+
+def test_revised_job_must_still_be_text(sb):
+    start_job(sb)
+    (sb.loopdir(*JOB) / "input.md").write_bytes(b"\xff")
+    assert sb.run("brief").code == 2

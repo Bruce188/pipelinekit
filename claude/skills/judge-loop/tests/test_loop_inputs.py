@@ -494,3 +494,14 @@ def test_module_and_runtime_skips(sb):
     header = (sb.loopdir() / "hunks.patch").read_text().split("diff --git")[0]
     assert "skipped test_mod.py::test_mod" in header
     assert "skipped test_run.py::test_run" in header
+
+
+def test_annotated_module_skip_lists_existing_tests(sb):
+    body = "def test_ready(): assert ready\n"
+    sb.on_base("test_mod.py", body)
+    sb.git("merge", "-q", "--no-edit", "main")
+    sb.write("test_mod.py", "pytestmark: object = pytest.mark.skip\n" + body)
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    header = (sb.loopdir() / "hunks.patch").read_text().split("diff --git")[0]
+    assert "skipped test_mod.py::test_ready" in header
