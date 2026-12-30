@@ -59,3 +59,15 @@ def test_copied_plan_must_fit_the_budget(sb, plan):
     assert run.code == 2, run
     assert "does not cover one round" in run.last
     assert sb.state("plan", "p1")["outcome"] == "done"
+
+
+def test_plan_restart_instructions():
+    from pathlib import Path
+
+    skill = Path(__file__).resolve().parents[1]
+    text = (skill / "SKILL.md").read_text(encoding="utf-8")
+    assert "Keep a copied plan" in text
+    docs = (skill.parents[2] / "docs-source/skills.md").read_text(encoding="utf-8")
+    for source in (text, docs):
+        assert "cannot compare" in source
+        assert "indentation" in source
