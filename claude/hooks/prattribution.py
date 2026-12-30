@@ -183,7 +183,7 @@ def api_texts(args: list[str], cwd: str) -> Iterator[str]:
     rest = iter(args)
     for arg in rest:
         if arg == "--":
-            return
+            break
         name, value, given = arg, "", False
         if arg.startswith("--"):
             name, eq, value = arg.partition("=")

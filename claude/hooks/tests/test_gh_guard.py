@@ -213,6 +213,8 @@ def test_other_groups_leave_gh_alone(tmp_path):
         "gh api graphql -f 'query=mutation($text:String!){addComment(input:{"
         "subjectId:\"x\",body:$text}){clientMutationId}}' -f 'text=Codex'",
         "gh pr edit 2 -b 'Author: Claude Opus (high effort (default))'",
+        "gh api -f 'query=mutation{addComment(input:{"
+        'subjectId:"x",body:"Built by: Claude"}){clientMutationId}}\' -- graphql',
     ],
 )
 def test_attribution_in_title_or_body(cmd, tmp_path):
