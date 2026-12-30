@@ -104,6 +104,43 @@ CASES = [
     ("docker run --privileged x; git push origin main", "block git.push-protected"),
     ("git push -f origin x; docker run -v /etc:/e x", "block docker.mount-sensitive"),
     ("git push -f origin feat; docker run --privileged x", FORCE),
+    # every value of a loop is checked, whichever comes first
+    (
+        "for b in fix/a refs/heads/main; do git push -f origin $b; done",
+        "block git.push-protected",
+    ),
+    (
+        "for b in refs/heads/main fix/a; do git push -f origin $b; done",
+        "block git.push-protected",
+    ),
+    ("for b in fix/a fix/b; do git push -f origin $b; done", FORCE),
+    (
+        "for b in fix/a refs/heads/main; do git pf origin $b; done",
+        "block git.push-protected",
+    ),
+    ("echo feat | xargs git push -f origin feat", "block parse.unparsable"),
+    # a forced refspec set with -c, beside another setting or the arguments
+    ("git -c remote.origin.push=+feat push", FORCE),
+    ("git -c remote.origin.push=+feat push origin feat", FORCE),
+    (
+        "git -c remote.origin.push=+feat push origin main",
+        "block git.push-protected",
+    ),
+    ("git -c remote.origin.push=+feat push other feat", "block git.push-remote"),
+    (
+        "git -c remote.origin.push=+feat -c remote.origin.push=main push",
+        "block git.push-protected",
+    ),
+    (
+        "git -c remote.origin.push=+feat -c remote.origin.mirror=true push",
+        "block git.push-all",
+    ),
+    (
+        "git -c remote.origin.push=+feat -c remote.pushDefault=x push",
+        "block git.push-remote",
+    ),
+    ("git -c remote.origin.push=+ push", "block git.push-all"),
+    ("git -c 'remote.origin.push= +feat' push", "block git.push-all"),
     # a push refspec or mirror set with -c can push main too
     ("git -c remote.origin.mirror=true push", "block git.push-all"),
     (

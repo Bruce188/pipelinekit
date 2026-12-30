@@ -473,8 +473,14 @@ def check_git(
     defs = dict(ctx["defs"]) if defs is None else defs
     sub, args, gcwd = split_git(argv, cwd, ctx, defs, check_setting)
     calls = git_fields(args, ctx, cwd, sub)
+    held = None  # a refusal of a later loop value wins over a question
     for fields in calls:
-        check_args(argv, sub, fields, gcwd, ctx, defs)
+        try:
+            check_args(argv, sub, fields, gcwd, ctx, defs)
+        except Ask as exc:
+            held = held or exc
+    if held:
+        raise held
 
 
 def check_args(
@@ -498,7 +504,8 @@ def check_args(
     if arg is not None:
         if isinstance(arg, Filled):  # name what the written words break first
             known = [a for a in args if not isinstance(a, Filled)]
-            check_subcommand(sub, known, gcwd, ctx, defs)
+            with contextlib.suppress(Ask):  # the refusal below wins
+                check_subcommand(sub, known, gcwd, ctx, defs)
         raise Block(
             f"a git {sub} argument known only at run time cannot be checked",
             "parse.unparsable",

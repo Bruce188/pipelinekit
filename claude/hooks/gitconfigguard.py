@@ -179,13 +179,25 @@ def check_push_write(key: str, value: str, Block: type) -> None:
         )
 
 
-def check_push_settings(settings: list, more: tuple) -> None:
-    """The `-c` settings of a `git push` that change where or what it sends."""
-    Block = more[4]
+def check_push_settings(settings: list, more: tuple) -> Exception | None:
+    """The `-c` settings of a `git push` that change where or what it sends.
+    Returns the question a forced refspec raises, for check_push to ask once
+    nothing else is refused."""
+    Block, Ask = more[4:]
+    held = None
     for key, value in settings:
         if key.endswith(".push"):
-            check_push_args(["origin", "--", value], *more)
-    if any(push_setting_is_risky(k, v, more[3]) for k, v in settings):
+            try:
+                check_push_args(["origin", "--", value], *more)
+            except Ask as exc:
+                held = held or exc
+    # The + of a refspec is that question; the rest of it can still be refused.
+    if any(
+        push_setting_is_risky(
+            k, v.lstrip("+") if k.endswith(".push") and runtime(v) < 0 else v, more[3]
+        )
+        for k, v in settings
+    ):
         raise Block("git config may push multiple branches", "git.push-all")
     if any(
         v not in PUSH_ONE if k == "push.default" else not harmless(k, v)
@@ -193,6 +205,7 @@ def check_push_settings(settings: list, more: tuple) -> None:
         if not re.fullmatch(r"remote\..+\.(?:push|mirror)", k)
     ):
         raise Block("git config overrides the push destination", "git.push-remote")
+    return held
 
 
 REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -209,8 +222,10 @@ def check_push(
 ) -> None:
     """A git push: its `-c` settings, its remote and each branch it reaches."""
     more = (cwd, ctx, run_git, protected, Block, Ask)
-    check_push_settings(ctx.get("push_settings", []), more)
+    held = check_push_settings(ctx.get("push_settings", []), more)
     check_push_args(args, *more)
+    if held:
+        raise held
 
 
 def check_push_args(
