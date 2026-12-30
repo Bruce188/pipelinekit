@@ -235,34 +235,33 @@ assert p.returncode == 0 and p.stdout == "", (p.returncode, p.stdout, p.stderr)
 PY
   fail "the hooks in a HOME with a space are wired wrong"
 
-# The kit's env entries: an older Opus is replaced and named, the subprocess
-# scrub is removed and named without its value, the user's other entries stay,
-# and a second install leaves settings.json byte for byte and names neither.
-seed env; H="$T/env"
-echo '{"env": {"MINE": "1", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "scrub-value", "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-4-1"}}' \
-  >"$H/.claude/settings.json"
-install env
-[ "$RC" -eq 0 ] || fail "the install over an env block failed" "$H/err"
-python3 -I - "$H/.claude" "$REPO_ROOT/claude/config/settings.template.json" <<'PY' || fail "the env block is wrong"
+# The kit's env entries: an older Opus is replaced and named, the user's
+# other entries stay, and a second install leaves settings.json byte for byte.
+for scrub in 1 scrub-value; do
+  seed "env-$scrub"
+  printf '{"env": {"MINE": "1", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "%s", "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-4-1"}}\n' \
+    "$scrub" >"$T/env-$scrub/.claude/settings.json"
+  install "env-$scrub"
+  [ "$RC" -eq 0 ] || fail "the install over an env block failed" "$H/err"
+  python3 -I - "$H/.claude" "$REPO_ROOT/claude/config/settings.template.json" "$scrub" <<'PY' || fail "the env block is wrong"
 import json, sys
-home, tmpl = sys.argv[1:]
+home, tmpl, scrub = sys.argv[1:]
 env = json.load(open(f"{home}/settings.json"))["env"]
 want = json.load(open(tmpl))["env"]
 assert want["ANTHROPIC_DEFAULT_OPUS_MODEL"].startswith("claude-opus-"), want
-assert env == {"MINE": "1", **want}, env
+assert env == {**want, "MINE": "1", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": scrub}, env
 assert json.load(open(f"{home}/pipelinekit/manifest.json"))["settings"]["env"] == want
 PY
-grep -qF 'replaced: env ANTHROPIC_DEFAULT_OPUS_MODEL claude-opus-4-1 -> ' "$H/out" ||
-  fail "the replaced Opus version is not named" "$H/out"
-grep -qF 'removed: env CLAUDE_CODE_SUBPROCESS_ENV_SCRUB ' "$H/out" ||
-  fail "the removed env entry is not named" "$H/out"
-! grep -qF 'scrub-value' "$H/out" "$H/err" || fail "the value of the removed env entry is shown" "$H/out"
-cp "$H/.claude/settings.json" "$T/env-first"
-install env
-[ "$RC" -eq 0 ] || fail "the second install over an env block failed" "$H/err"
-cmp "$H/.claude/settings.json" "$T/env-first" || fail "a second install changed settings.json"
-! grep -qF 'replaced: env' "$H/out" || fail "a second install names a replaced env entry" "$H/out"
-! grep -qF 'removed: env' "$H/out" || fail "an install names an env entry that was not there" "$H/out"
+  grep -qF 'replaced: env ANTHROPIC_DEFAULT_OPUS_MODEL claude-opus-4-1 -> ' "$H/out" ||
+    fail "the replaced Opus version is not named" "$H/out"
+  ! grep -qF 'removed: env' "$H/out" "$H/err" || fail "the install reports a removed env entry"
+  cp "$H/.claude/settings.json" "$T/env-first"
+  install "env-$scrub"
+  [ "$RC" -eq 0 ] || fail "the second install over an env block failed" "$H/err"
+  cmp "$H/.claude/settings.json" "$T/env-first" || fail "a second install changed settings.json"
+  ! grep -qF 'replaced: env' "$H/out" || fail "a second install names a replaced env entry" "$H/out"
+  ! grep -qF 'removed: env' "$H/out" "$H/err" || fail "a second install reports a removed env entry"
+done
 
 # settings.json that is not valid JSON stops the install while it still names a
 # retired hook: the script stays until a later install has replaced the entry.
