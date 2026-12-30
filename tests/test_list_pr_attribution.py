@@ -27,6 +27,7 @@ def scan(tmp_path, bodies, status=0):
         cwd=tmp_path,
         env=dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}"),
         capture_output=True,
+        timeout=5,
         text=True,
     )
 
@@ -61,3 +62,9 @@ def test_gh_failure_is_not_an_empty_report(tmp_path):
     assert p.returncode != 0 and not p.stdout
     assert "Traceback" not in p.stderr
     assert (tmp_path / "args").exists()
+
+
+def test_unclosed_markdown_in_a_pr_does_not_stall_the_scan(tmp_path):
+    p = scan(tmp_path, ["[" * 60000, "Author: Claude"])
+    assert p.returncode == 0
+    assert p.stdout == "https://github.com/o/r/pull/2\n"

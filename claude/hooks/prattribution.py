@@ -16,7 +16,7 @@ MODEL = (
     rf"(?:claude(?:[ -]{VERSION})?(?:[ -](?:code|opus|sonnet|haiku|fable))?|"
     rf"opus|sonnet|haiku|fable|gpt(?:[ -]?{VERSION}[a-z]?)?(?:[ -](?:astra|codex))?|"
     r"astra|chatgpt|(?:openai )?codex|(?:github )?copilot|gemini|cursor)"
-    rf"(?:[ -]{VERSION})?(?: (?:through|via) codex)?(?: \([^)]*\))?"
+    rf"(?:[ -]{VERSION})?(?: (?:through|via) codex)?(?: \([^(\)]*\))?"
 )
 BYLINE = re.compile(
     r"(?i)(?:(?:author(?:s)?|model|by|signed-off-by|"
@@ -25,7 +25,7 @@ BYLINE = re.compile(
 )
 
 
-LINK = re.compile(r"\[([^\]\n]*)\]\([^)\n]*\)")
+LINK = re.compile(r"\[([^\[\]\n]*)\]\([^(\)\n]*\)")
 
 
 def has_attribution(text: str) -> bool:
