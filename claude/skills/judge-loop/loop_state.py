@@ -317,7 +317,7 @@ def skill_dir():
 def stack_script():
     """Path in the form installed in the judge-loop skill's allowed-tools rule."""
     skills = skill_dir().parent
-    if skills == Path.home() / ".claude/skills":
+    if skills == Path(os.path.expanduser("~")) / ".claude/skills":
         return "~/.claude/skills/ship/ship_stack.py"
     return shlex.quote(str(skills / "ship/ship_stack.py"))
 
