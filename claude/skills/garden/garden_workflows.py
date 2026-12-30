@@ -551,17 +551,50 @@ def words(value):
     return value or ""
 
 
+def event_mapping(value):
+    """Split a simple inline event mapping only at its own commas."""
+    if not isinstance(value, str) or not value.startswith("{"):
+        return value
+    if not value.endswith("}"):
+        raise Unclear
+    out = Table()
+    start, depth, quote = 1, 0, ""
+    for i, char in enumerate(value[1:-1] + ",", 1):
+        if quote:
+            if char == quote:
+                quote = ""
+            elif char == "\\" and quote == '"':
+                raise Unclear
+        elif char in "'\"":
+            quote = char
+        elif char in "[{":
+            depth += 1
+        elif char in "]}":
+            depth -= 1
+        elif char == "," and not depth:
+            entry = value[start:i].strip()
+            start = i + 1
+            if entry:
+                match = KEY.fullmatch(entry)
+                if not match:
+                    raise Unclear
+                out[match[1].strip("\"'")] = match[2]
+    if depth or quote:
+        raise Unclear
+    return out
+
+
 def reruns_on_push(triggers):
     """Whether a new commit on a pull request starts the workflow again."""
-    if not PULL_REQUEST.search(words(triggers)):
-        return False
+    triggers = event_mapping(triggers)
     if not isinstance(triggers, Table):
-        return "types" not in words(triggers)
+        return any(
+            isinstance(t, str) and PULL_REQUEST.fullmatch(t) for t in listed(triggers)
+        )
     for name, event in triggers.items():
         if PULL_REQUEST.fullmatch(name):
-            in_braces = event if "types" in words(event) else None
-            types = event.get("types") if isinstance(event, Table) else in_braces
-            if not types or "synchronize" in words(types):
+            types = mapping(event_mapping(event)).get("types")
+            if not types or "synchronize" in listed(types):
                 return True
     return False
 

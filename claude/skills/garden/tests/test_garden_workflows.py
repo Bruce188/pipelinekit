@@ -719,3 +719,16 @@ def test_a_picked_workflow_finding_is_remembered(sb):
     still_open = sb.scan_json()["guidance"]["previous"]["still_open"]
     states = {f["title"]: f["state"] for f in still_open}
     assert states["CI jobs without a time limit"] == "picked"
+
+
+@pytest.mark.parametrize(
+    "trigger, keys",
+    [
+        ("{push: {branches: [pull_request]}}", set()),
+        ("{pull_request: {types: [opened, synchronize]}}", {CANCEL}),
+        ("{pull_request: {types: [closed]}, push: {branches: [synchronize]}}", set()),
+        ("{push: {branches: [main]}, pull_request: {}}", {CANCEL}),
+    ],
+)
+def test_inline_events_use_only_the_pull_request_filter(sb, trigger, keys):
+    assert set(found(sb, f"on: {trigger}\n" + JOBS)) == keys
