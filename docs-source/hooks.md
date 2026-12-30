@@ -1,0 +1,193 @@
+---
+diataxis: reference
+---
+
+# Hooks and rule ids
+
+This page lists the permission rules, guard hooks and git hooks that pipelinekit v0.1.0 installs, and the rule id of every refusal.
+
+## Guard hooks and permissions
+
+The installer merges `claude/config/settings.template.json` into `~/.claude/settings.json`. The hook scripts live in `~/.claude/hooks/`.
+
+| Piece | Where | What it does |
+|------|-------|--------------|
+| `permissions.deny` | settings | Claude can't read or edit `.env*` (not `.env.example`), keys, `~/.ssh`, `~/.aws`, `~/.kube/config`, `~/.config/gh/hosts.yml`, credentials files, and serena's `serena_repl` tool, which runs Python outside `bash-guard.py` and the sandbox. Holds in bypass mode |
+| `permissions.ask` | settings | Prompts before editing Claude settings/hooks (in the kit's `CLAUDE_HOME`) or `~/.gitconfig`, and before `reset --hard`, `clean -f`, force push, `branch -D`, `checkout/restore .`, `gh pr merge --admin`. Prompts in bypass mode too |
+| `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, sleep, while, until, for) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify` or a prefix git takes of it, `core.hooksPath`, a git alias, include or config value that hides one, `HOME` or `GIT_CONFIG_*` changed for git), commits made without `git commit`, staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before `docker --privileged` and DROP/TRUNCATE. Warns on waiting loops |
+| `block-bare-repo-markers.py` | PreToolUse `Edit\|Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down. Checks judge loop stop reports for missing follow-up issues |
+| `post-edit-format.py` | PostToolUse `Edit\|Write` | Runs the project's own prettier on ts/tsx/js/jsx/json/yaml/yml: `node_modules/.bin/prettier` beside the nearest `package.json` upward. Files under `node_modules`, `.git`, `dist` and `build` are left alone. Without a local prettier, or after 5 s, the file stays as written and nothing is printed; the 5 s limit is in the event log (`format.timeout`). Prettier is not run when another user owns it, the project folder, `node_modules` or `.bin`, or when one of those folders can be written by anyone; that is in the event log too ([`format.untrusted`](#when-prettier-is-not-trusted)) |
+| `session-check.py` | SessionStart `startup`, `resume` | On startup, a quick self-check: silent when healthy, else a line naming `/kit`. Also the [`/garden` reminder](skills.html#gardening-a-project). When something waits in the checkout, one more line counts the judge loops that stopped for you, the loops on hold (kept waiting for their judges or a usage reset, `loop.py wait`), the items waiting for your answer (open `owner:` items, unanswered `Q:` lines in `questions.md`) and the branches whose last ship round failed (`openwork.py`); a count that runs out of time says what it found so far and that more may wait; `PIPELINEKIT_OPEN_WORK=0` turns that line off. On resume, a note to Claude on finished [side sessions](sessions.html). Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches it all off |
+
+<details markdown="1">
+<summary>How deny and ask behave in bypassPermissions mode</summary>
+
+- `permissions.deny` blocks in every mode, bypass included. Rules are evaluated deny, then ask, then allow.
+- Explicit `permissions.ask` rules still prompt in bypass mode. `allow` rules have no effect there.
+- Bypass mode does not prompt for the built-in protected paths (`.git`, `.claude`, `.gitconfig`), so the template adds explicit `ask` rules for Claude's settings, hooks, git hooks and config, `~/.gitconfig` and `.git/hooks/**`.
+- A hook that exits 2 blocks in every mode. Destructive git commands use native ask rules rather than hook asks.
+- Read/Edit deny rules also stop `cat`, `head`, `sed`, `tee` and redirects in Bash, but not `python -c open(...)` or MCP tools. Only the sandbox closes that.
+- `.env.example`, `.env.sample` and `.env.template` are carved out with `!` rules. Outside the current directory only an exact `.env` is denied.
+
+</details>
+
+### When prettier is not trusted
+
+`post-edit-format.py` runs prettier only when you or root own `node_modules/.bin/prettier`, `.bin`, `node_modules` and the project folder, and not everyone can write to those folders. Otherwise someone else could have put the program there. The `format.untrusted` event names the path that failed and why. Two ordinary set-ups run into it:
+
+- A container that runs as root over a checkout owned by another user, such as uid 1000: run the container as that user (`docker run --user 1000`, or `remoteUser` in a dev container).
+- A checkout on a Windows drive under WSL, where every folder shows mode 0777: keep the checkout in the Linux file system, or put `options = "metadata,umask=022"` under `[automount]` in `/etc/wsl.conf` and run `wsl --shutdown`.
+
+For a checkout that several accounts share, take the write permission for everyone off the folder the event names, or install the packages from your own account.
+
+### What bash-guard.py checks
+
+`bash-guard.py` reads the command line, not what the programs on it do. On that line it also checks:
+
+- the text of `bash -c`, `rbash -c`, `eval` and `trap`, and the code the line writes to a shell's stdin (a here-document, a here-string, `echo` or `printf` piped into it)
+- a shell alias (`alias` or `BASH_ALIASES[name]=`) and a git alias, including a chain where a trailing space or tab in a shell alias makes Bash expand the next word. The guard follows directory changes, `-C`, `--git-dir` and `GIT_DIR` to look up git aliases. When the repository is unknown, it accepts git commands, installed `git-<name>` programs and aliases it can resolve and check
+- Bash 5.3 command substitutions such as `${ cmd; }`, and the config variables a function or alias passes to git
+- what `xargs`, `find -exec`, `parallel`, `git bisect run`, `git submodule foreach`, `git rebase --exec` and `git difftool --extcmd` run
+- the pager in `git grep -O`, filters in `git filter-branch`, and the commands given to `--upload-pack`, `push --receive-pack` or `push --exec`
+- the commands git takes from its config (including `--config-env`) or from `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `EDITOR`, `VISUAL`, `GIT_PAGER`, `PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_SSH` and `GIT_ASKPASS`
+- a program of git's exec path, such as `/usr/lib/git-core/git-push`, as the git command it is
+
+A `git push` that names no remote goes where git's config says: `branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`, else the only remote there is, else `origin`. The guard looks that up, with what `-c` on the same command changes, and refuses every remote but `origin`. A branch that tracks a local branch (`.`) pushes within the repository, which is accepted. With `push.default` set to `upstream`, the branch a push reaches is the one the local branch tracks, and `main` and `master` stay refused.
+
+A part of a command that decides what git does must be written out. A command name, a git subcommand, the name of a git setting, the text of a shell alias, a path to stage and an argument of a git command that runs hooks or pushes are refused when only the shell, `xargs`, `find -exec` or `parallel` fills them in at run time:
+
+| Refused | Accepted |
+|---------|----------|
+| `git push origin $(git branch --show-current)` | `git push origin feat/x` |
+| `git commit $X` | `git commit -m "$M"` |
+| `git commit -m "$@"` | `git commit -m "$1"` |
+| `git ls-files -o \| xargs git add` | `git add src/app.ts` |
+| `$GIT status` | `git status` |
+
+The value of an option such as `-m` may come from a variable, when it is one word: put it in quotes. That does not go for a value that names a command, a remote or a pathspec file. `"$@"` and `"${A[@]}"` can be more words, so the guard checks a list set on the same line and refuses any other.
+
+### What it does not see
+
+`bash-guard.py` stops mistakes. It is not a sandbox: someone who hides a command on purpose gets past it. The git hooks and branch protection on the server cover what it misses. It does not see:
+
+- the content of a script file (`bash deploy.sh`, `npm run release`)
+- code for another interpreter (`python3 -c`, `node -e`)
+- a value made at run time anywhere else, such as `git log "$B"`
+- the contents of an unquoted `$M` after `-m` when the command line does not set `M`. For a value assigned on the line, including by a `for` list or `read` with a here-string, the guard checks the words that splitting on `IFS` and wildcard expansion can add. Quote `"$M"` to pass one message
+- what an earlier command on the same line changes in the repository: `gh pr checkout 5 && git push` is checked with the branch and the config from before the line
+- text that another program runs: `busybox sh -c`, `ssh HOST CMD`, `npx -c`, `tmux`, `at`, `make`
+- the callbacks of `mapfile -C` and `complete -C`
+
+### The never-stage list
+
+`config/never-stage.txt` is the single list of paths that must not be committed. It is gitignore-style, with `!` negation, and covers env files, credentials, keys, and the local `docs/` workflow notes. A pattern ending in `/` matches a directory, including a nested repository staged as a gitlink. Two layers hold it:
+
+- `bash-guard.py` refuses Claude's `git add` of a listed path (also with `-f`), a `git update-index --add` or `--cacheinfo` of one, and a `git commit -a` or `git commit <path>` that would stage one (`[git.never-stage]`).
+- The global `pre-commit` git hook refuses any commit that adds or changes a listed path, however it was staged: from a terminal, by a tool that does not go through Claude Code, or earlier, so that it is already in the index (`[pre-commit.never-stage]`). The refusal names each path and the pattern it matches, and ends with a `Next: git reset -q -- <path>` line (`:/<path>` in a subfolder, as for a secret gitleaks finds); the files stay on disk. A commit that removes a tracked listed path goes through. When the hook cannot read the list it warns, records `[pre-commit.never-stage-failed]` and lets the commit through, as the file size check does; `/kit` reports the missing list. A `git merge` without conflicts runs `pre-merge-commit` instead, which refuses the same paths in what the merge brings in and leaves the merge unfinished, with a `Next: git merge --abort` line. In a merge, also one finished with `git commit`, a listed path that is exactly as on an [origin base](file-size.html#how-merges-count-existing-files) this merge brings in only warns (`[pre-commit.never-stage-base]`); the same file on a branch without that base is refused. Git runs neither hook for rebase, cherry-pick, revert, am or stash.
+
+Both layers ignore case when `core.ignorecase` is true, so `.ENV` counts as `.env`. Git commonly enables this setting on Windows and macOS. The guard also honors `git -c core.ignorecase=true` for a single command.
+
+Edit the copy in `~/.claude/config/` to change it for your machine. The installer overwrites that copy on the next run, so put changes you want to keep in the repo's `claude/config/never-stage.txt`. For a listed file that a repository tracks on purpose, add `!/<path>` at the end of both. The list counts for every repository on the machine: `!/.npmrc` allows that file at the top of each of them, and `!.npmrc` would allow it at any depth.
+
+## Git hooks
+
+`claude/git-hooks/` is installed to `~/.claude/git-hooks` and, if you agree, set as the global `core.hooksPath`. Each hook runs the repository's own `.git/hooks/<name>` or `.githooks/<name>` afterwards. While a merge is recorded, `.githooks/pre-merge-commit`, `.githooks/commit-msg` and, when `git commit` finishes the merge, `.githooks/pre-commit` run only when they are the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in. The hook or its folder may be a symbolic link within the repository. Each link and the executable it leads to must match the current commit.
+
+| Hook | What it does |
+|------|--------------|
+| `commit-msg` | Conventional commits (`feat fix refactor docs test chore perf style build ci revert`, scopes, `!`). Rejects wip (outside `.claude/worktrees/`), AI attribution and emoji. Lets `Merge`, `Revert "`, `fixup!`/`squash!`/`amend!` through |
+| `pre-commit` | Refuses a commit that adds or changes a path on the [never-stage list](#the-never-stage-list). Then a `gitleaks` scan of staged changes. Warns and allows if gitleaks is missing. `PIPELINEKIT_ALLOW_SECRET=1` lets one commit through a finding or a failed scan; the scan still runs. Then the [file size limit](#file-size-limit) |
+| `pre-merge-commit` | Run by `git merge` before it records a merge it made without conflicts, which skips `pre-commit`: the same never-stage list (through `bash-guard.py pre-merge-commit`), the same `gitleaks` scan of what the merge brings in, with the same `PIPELINEKIT_ALLOW_SECRET=1` override for one merge, and the same [file size limit](#file-size-limit) on the merged files. A refused merge is left unfinished. `git merge --no-verify` skips it, as `git commit --no-verify` skips `pre-commit` |
+| `pre-push` | Refuses pushes to `main`/`master`. `ALLOW_MAIN_PUSH=1` overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged; skipped, and says so, when `gh` is missing or fails, or the remote is an ssh alias that does not resolve to GitHub. `ALLOW_PR_MERGE_PUSH=1` overrides (humans only; bash-guard refuses it for Claude) |
+
+On a merge, including one finished with `git commit`, gitleaks checks both the staged changes and incoming commits on no remote-tracking branch. If Git cannot name the commits, the hook warns and checks the staged changes. For an incoming merge commit it checks what its conflict resolution changed (Git 2.36 or later; a finding there names the file with `b/` in front). With an older Git, or a merge of three or more parents, the hook warns that this part is not scanned. Remove any secret from the branch's history before merging again. One that is only in the staged changes can be taken out of the file before `git commit` concludes the merge.
+
+Both hooks use `HEAD`'s `.gitleaks.toml` and `.gitleaksignore` for merges, except for files merged unchanged from an [origin base](file-size.html#how-merges-count-existing-files). An ordinary commit uses the working tree. A user-set `GITLEAKS_CONFIG` still takes precedence. A file these rules extend by a relative path (`[extend] path = "config/base.toml"`) comes from the same place. The merge is refused, with `[pre-commit.scan-not-prepared]`, when `HEAD` does not have that file or the path holds `..`.
+
+A line with a `gitleaks:allow` comment is not reported, also when a merge brings that line in. Look for that comment when you review a branch you did not write.
+
+Both secret scans request a plain staged diff with standard prefixes and Git's default large-file threshold. Other command-line settings stay in effect. On Git 2.43 and later the scans use an empty tree for attributes, so a repository's `.gitattributes` cannot hide text by marking a file binary or selecting a text converter. With an older Git, the hook warns and names the text files that attributes hide from the scan, both the staged ones and, on a merge, those in the incoming commits. Git still skips binary content and honors local attributes in `.git/info/attributes`.
+
+A repo with its own local `core.hooksPath` (husky, the pre-commit framework, or a manual setting) bypasses these. Run `git config --show-origin core.hooksPath` inside it to check.
+
+### File size limit
+
+`pre-commit` and `pre-merge-commit` refuse a commit or a merge that adds a hand-written file over 1,500 lines or 50,000 bytes, or takes one past that. A merge treats a file as new if the current branch lacks it, including under its old name. An existing file over the limit in any parent only warns. Files merged unchanged from a [base branch](file-size.html#how-merges-count-existing-files) also only warn. The secret scan still runs. The size check leaves out generated, vendored, lock and data files, and the project and designer files an IDE writes. [File size limit](file-size.html) says what is counted, which files are exempt by default and how a project exempts more.
+
+## Rule ids and the event log
+
+Every refusal names the id of its rule in square brackets and ends with one `Next:` line that names the step to take:
+
+```text
+BLOCKED: git commit --no-verify skips the git hooks [git.no-verify]
+Next: run the command without --no-verify or -n, and fix what the hook reports.
+```
+
+A `/kit` run that finds a problem ends the same way, after its `Repair:` line. A warning or a question (an ask) has no `Next:` line. The hooks also record each block, ask, override, warning and error in an event log, and `/kit` reads it back under Activity (see [Self-check](self-check.html)).
+
+The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it, and `PIPELINEKIT_STATE_DIR` names the directory. One line per event holds the time, the hook, the kind, the rule id, the hook's reason and, when known, the session and the working directory. The command text is never written. A reason can name the path, the branch or the name of the remote it is about. A push to a URL is recorded without the URL, and what a URL in any other reason can carry as a secret is removed first: a user and a password, also a password that holds a `/`, a query string and a fragment, also written as `%3F` and `%23`, and path parameters such as `;tok=`. Control and direction characters go too, and so do letters that draw as nothing (the Hangul fillers, the Mongolian vowel separator, the blank Braille pattern). A session or working directory that is not a string is stored empty. The `commit-msg.emoji` reason does not name the emoji it found, so it is printed and logged the same under any locale. Only you can read the file (mode 600) and open its directory (mode 700); a log or a directory made before with a wider mode is narrowed to that, unless the directory is shared or holds other files. A leading `~` in either variable is expanded, and a relative path is not used, so the log never lands below the directory a hook runs in. At 1 MB the log moves to `events.jsonl.1`, so there are never more than two files. When it cannot be moved (a read-only directory, or something else at `events.jsonl.1`), it takes events until it holds 4 MB, and `/kit` warns about it. `PIPELINEKIT_LOG=0` switches the log off. A log that cannot be written never changes what a hook decides.
+
+| Rule id | Hook | Kind | When |
+|---------|------|------|------|
+| `parse.unparsable` | `bash-guard` | block | The command could not be parsed (unbalanced quotes, a NUL character, an unpaired surrogate, more than 100 levels of nesting), or it leaves open until run time [what the guard must read](#what-bash-guard-py-checks) |
+| `git.no-verify` | `bash-guard` | block | `--no-verify` or a prefix git takes of it (`--no-ver`), or `git commit -n`, also inside a git alias |
+| `git.hookspath-option` | `bash-guard` | block | `git -c core.hooksPath=...` |
+| `git.config-hookspath` | `bash-guard` | block | Changing `core.hooksPath`, also through a `GIT_CONFIG_*` variable or by removing the `core` section |
+| `git.config-global` | `bash-guard` | block | A write with `git config --global` or `--system`, or with `--file` to the global or system config or to a file known only at run time |
+| `git.config-environment` | `bash-guard` | block | `HOME`, `XDG_CONFIG_HOME` or a `GIT_CONFIG_*` variable set or changed in a command that runs git, or git run under `env -i`, `exec -c`, `sudo` or `su`: git would read another config |
+| `git.config-indirect` | `bash-guard` | block | What git would run cannot be seen: an alias that runs a shell command (`!`) or is read from a variable, an `include` setting, `git config --edit` or `--rename-section`, `git clone` or `git init` with `--template`, aliases nested too deeply |
+| `git.override-variable` | `bash-guard` | block | Setting a human-only override of the git hooks (`ALLOW_MAIN_PUSH`, `ALLOW_PR_MERGE_PUSH` or `PIPELINEKIT_ALLOW_SECRET`), also through a builtin, arithmetic or `${NAME:=...}`, naming one anywhere in a command that runs git (the message of a commit may), or setting a variable by a computed name on a line that runs git or contains an override name or prefix such as `ALLOW_MAIN_` |
+| `git.remote-change` | `bash-guard` | block | `git remote add` or `git remote set-url`, or a `git config` write to `remote.<name>.url` or `pushurl`, or to `url.<x>.insteadOf` or `pushInsteadOf` |
+| `git.push-remote` | `bash-guard` | block | A push to a remote other than `origin`, or one that a `-c` or `--config-env` setting (`remote.origin.pushurl`, `url.<x>.insteadOf`, `remote.pushDefault`, ...) sends elsewhere, or one without a remote that git's config sends elsewhere; a `git config` write to `remote.<name>.push`, `remote.pushDefault` or `branch.<name>.pushRemote`, or to `branch.<name>.remote` with anything but `origin` or `.`; `git send-pack` and `git http-push`, which skip the `pre-push` hook |
+| `git.push-protected` | `bash-guard` | block | A direct push to `main` or `master`, one that deletes it (`:main`, `--delete main`), or one that reaches it because `push.default` is `upstream` and the branch tracks it |
+| `git.push-all` | `bash-guard` | block | `git push --all`, `--mirror` or `--branches`, or a refspec with a wildcard or a bare `:`; a `git config` write that makes a plain push do the same or reach `main` (`push.default matching`, `remote.<name>.mirror`, `remote.<name>.push`) |
+| `git.hookless-commit` | `bash-guard` | block | `git commit-tree` or `git fast-import`, which make commits without the git hooks |
+| `git.never-stage` | `bash-guard` | block | Staging a path on the never-stage list, also through `git commit -a`, `git commit <path>` or `git update-index` |
+| `git.never-stage-missing` | `bash-guard` | block | The never-stage list is missing or is not a regular file (a named pipe, for example), so nothing is staged |
+| `git.bulk-staging` | `bash-guard` | block | `git add -A`, `git add .`, `git commit -a` and other bulk staging |
+| `git.add-expansion` | `bash-guard` | block | A path of `git add`, `git update-index --add` or `--cacheinfo` with `$` or a backtick in it, or one that `xargs`, `find -exec` or `parallel` fills in |
+| `git.pathspec-file` | `bash-guard` | block | `--pathspec-from-file` on `git add` or `git commit`, and `git update-index --stdin` or `--index-info` |
+| `docker.mount-sensitive` | `bash-guard` | block | A mount of a sensitive host path such as `/etc` |
+| `docker.mount-variable` | `bash-guard` | block | A mount source with an unresolved variable |
+| `docker.privileged` | `bash-guard` | ask | `docker run --privileged` |
+| `fetch.pipe-to-shell` | `bash-guard` | block | A download piped into a shell or interpreter |
+| `fetch.substitution` | `bash-guard` | block | Downloaded code run through substitution, as in `bash -c "$(curl ...)"` |
+| `fetch.process-substitution` | `bash-guard` | block | Downloaded code run through process substitution, as in `bash <(curl ...)` |
+| `sql.destructive` | `bash-guard` | ask | `DROP` or `TRUNCATE` sent to a database client |
+| `wait.poll-loop` | `bash-guard` | warn | A waiting loop: a `while`/`until` loop that sleeps, spins idle on a command or breaks out of `while true`/`until false`, or a `for` loop that sleeps and breaks. The command runs; `bash-guard.py` says which entry notes it |
+| `bare-repo.marker` | `block-bare-repo-markers` | block | A file that would complete a bare git repository |
+| `loop.report` | `block-bare-repo-markers` | block | A judge loop stop report written before the loop passes its checks or missing a follow-up issue number |
+| `input.invalid` | `bash-guard`, `block-bare-repo-markers` | error | The hook got input it could not read |
+| `internal.crash` | `bash-guard`, `block-bare-repo-markers`, `pre-commit`, `pre-merge-commit` | error | The hook itself failed, or `bash-guard.py` could not load one of its files, so the command was not checked. A git hook then warns and lets the commit through |
+| `session-check.timeout` | `session-check` | error | The session-start check took longer than 4 seconds and was dropped |
+| `session-check.failed` | `session-check` | error | The session-start check could not run: `check.py` is missing, gave no report or printed more than 1 MB; or the open-work count failed, or had no time left after the install check |
+| `session-check.late` | `session-check` | warn | The open-work count was cut short (out of time, too much to read, or more loop folders or ship records than it reads); its line said what it found and that more may wait |
+| `session-check.stopped` | `session-check` | error | The session-start hook was ended from outside with SIGTERM, SIGHUP or SIGINT before the check finished; it ended the check first |
+| `format.timeout` | `post-edit-format` | warn | prettier ran longer than 5 s and was stopped, so the file stays as written. The hook prints nothing |
+| `format.untrusted` | `post-edit-format` | warn | The project has a prettier that [was not run](#when-prettier-is-not-trusted), because another user owns it or a folder above it, or anyone can write to such a folder. The reason names the path. The hook prints nothing |
+| `commit-msg.format` | `commit-msg` | block | The subject is not a conventional commit |
+| `commit-msg.subject-length` | `commit-msg` | block | The subject is longer than 100 characters |
+| `commit-msg.wip` | `commit-msg` | block | A wip commit outside `.claude/worktrees/` |
+| `commit-msg.ai-attribution` | `commit-msg` | block | An AI attribution line in the message |
+| `commit-msg.emoji` | `commit-msg` | block | An emoji in the message |
+| `commit-msg.check-failed` | `commit-msg` | error | The message could not be checked, because `python3` is missing or failed; the commit is refused. Nothing is logged without `python3` |
+| `pre-commit.never-stage` | `pre-commit`, `pre-merge-commit` | block | The commit, or a merge without conflicts, adds or changes a path on the never-stage list, however it was staged |
+| `pre-commit.never-stage-base` | `pre-commit`, `pre-merge-commit` | warning, not logged | A merge brings in a listed path exactly as it is on a base branch of `origin` |
+| `pre-commit.never-stage-base-failed` | `pre-commit`, `pre-merge-commit` | error | The hook could not compare the listed paths with the base branches of `origin`, so it refuses them all |
+| `pre-commit.never-stage-failed` | `pre-commit`, `pre-merge-commit` | error | The never-stage check failed, for example because the list is missing, so staged or merged paths were not checked |
+| `pre-commit.missing` | `commit-msg`, `pre-merge-commit` | error | The kit's shared `pre-commit` hook is missing or unreadable, so the commit or merge is refused |
+| `pre-commit.secret` | `pre-commit`, `pre-merge-commit` | block | gitleaks found a secret in the staged changes or in what a merge brings in |
+| `pre-commit.gitleaks-failed` | `pre-commit`, `pre-merge-commit` | error | gitleaks itself failed |
+| `pre-commit.scan-not-prepared` | `pre-commit`, `pre-merge-commit` | error | The secret scan of a merge could not be prepared: no temp folder, a failing `git` or `python3`, or rules that extend a file `HEAD` does not have. The merge is refused |
+| `pre-commit.allow-secret` | `pre-commit`, `pre-merge-commit` | override | `PIPELINEKIT_ALLOW_SECRET=1` let a finding or a failed scan through. A clean scan logs nothing |
+| `pre-commit.file-size` | `pre-commit`, `pre-merge-commit` | block | The commit or merge adds a file over the [file size limit](file-size.html) or takes one past it |
+| `pre-commit.file-size-over` | `pre-commit`, `pre-merge-commit` | warning, not logged | An existing file was already over the limit in a parent, or a merge brings in a file unchanged from a base branch |
+| `pre-commit.file-size-failed` | `pre-commit`, `pre-merge-commit` | error | The file size check failed, so file sizes were not checked |
+| `pre-push.protected-branch` | `pre-push` | block | A push to `main` or `master` |
+| `pre-push.allow-main` | `pre-push` | override | `ALLOW_MAIN_PUSH=1` let such a push through |
+| `pre-push.pr-merged-by-push` | `pre-push` | block | The new tip of a pushed branch holds the head of an open pull request into it, so GitHub would close that pull request as merged |
+| `pre-push.allow-pr-merge` | `pre-push` | override | `ALLOW_PR_MERGE_PUSH=1` let such a push through |
+| `pre-push.pr-check-skipped` | `pre-push` | error | `gh` failed or did not answer, or a branch has more open pull requests into it than the check reads, or the check itself failed or could not run, so they were not all checked; the push goes on unless a branch checked before holds an open pull request's head |
+
+With `ask`, Claude Code prompts you instead of refusing. `warning, not logged` means the hook prints a warning and lets the commit or merge go on. `override` means a human-only variable let something through. `error` means the hook could not do its job: a guard hook then refuses the command or commit, while the session-start check, the file size check and the open pull request check of `pre-push` step aside and let it through.
+
