@@ -11,8 +11,77 @@ from loop_start import *
 # The result rules -----------------------------------------------------------
 
 
+ANSWER_FIELDS = ("win", "risk", "complexity")
+ITEM_LISTS = ("blocking", "improvements", "later")
+NUMBER = (int, float)
+FIELD_TYPES = {
+    "result": {
+        "judge": (str, NOT_A_STRING),
+        "overall": (NUMBER, NOT_A_NUMBER),
+        "dimensions": (dict, WRONG_TYPE),
+        "answers": (dict, WRONG_TYPE),
+        "verdict": (str, NOT_A_VERDICT),
+        "read": (str, WRONG_TYPE),
+        "unread": (str, NOT_A_STRING),
+        "win": (str, WRONG_TYPE),
+        "risk": (str, WRONG_TYPE),
+        "still_open": (list, WRONG_TYPE),
+        **dict.fromkeys(ITEM_LISTS, (list, WRONG_TYPE)),
+    },
+    "answers": dict.fromkeys(ANSWER_FIELDS, (str, NOT_A_STRING)),
+    "item": {
+        **dict.fromkeys(
+            ("id", "problem", "evidence", "fix", "check"), (str, NOT_A_STRING)
+        ),
+        "label": (str, NOT_A_LABEL),
+        "about": (str, NOT_AN_ABOUT),
+        "owner_kind": (str, NOT_AN_OWNER_KIND),
+        "needed_for_10": (bool, WRONG_TYPE),
+        "pr": (int, WRONG_TYPE),
+    },
+}
+
+
+def empty_extra(value):
+    return (
+        value is None
+        or value in ([], {})
+        or (isinstance(value, str) and not value.strip())
+    )
+
+
+def field_type_matches(value, kind):
+    # JSON booleans are not numbers, despite bool inheriting from int.
+    return isinstance(value, kind) and (kind is bool or not isinstance(value, bool))
+
+
+def check_fields(obj, scope, path=""):
+    """Check optional fields too, even when this loop does not use them."""
+    for key, value in obj.items():
+        spec = FIELD_TYPES[scope].get(key)
+        if spec is None:
+            if not empty_extra(value):
+                raise NoScore(
+                    path + (shown_value(key) or '""'),
+                    'unknown field; put items in "blocking" or "improvements"',
+                )
+            continue
+        kind, error = spec
+        if not field_type_matches(value, kind):
+            raise NoScore(path + key, error)
+
+
+def once(pairs):
+    """An object of an answer; one that gives a key twice cannot be read, since only
+    the last value would be seen."""
+    out = dict(pairs)
+    if len(out) < len(pairs):
+        raise ValueError("a key given twice")
+    return out
+
+
 def _number(value, field):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if not field_type_matches(value, NUMBER):
         raise NoScore(field, NOT_A_NUMBER)
     if isinstance(value, float) and not math.isfinite(value):
         raise NoScore(field, NOT_A_NUMBER)
@@ -30,8 +99,6 @@ def _text(item, key, field):
     if key not in item:
         raise NoScore(name, MISSING)
     value = item[key]
-    if not isinstance(value, str):
-        raise NoScore(name, NOT_A_STRING)
     if not value.strip():
         raise NoScore(name, EMPTY)
     if len(value) > MAX_FIELD:
@@ -44,7 +111,7 @@ def _label(item, name, field):
     if "label" not in item:
         raise NoScore(f"{field}.label", MISSING)
     label = item["label"]
-    if not isinstance(label, str) or label not in LABELS:
+    if label not in LABELS:
         raise NoScore(f"{field}.label", NOT_A_LABEL)
     if (label == "blocker") != (name == "blocking"):
         raise NoScore(f"{field}.label", WRONG_LIST)
@@ -56,7 +123,7 @@ def _owner_kind(item, field, kinds):
     if "owner_kind" not in item:
         raise NoScore(f"{field}.owner_kind", MISSING)
     kind = item["owner_kind"]
-    if not isinstance(kind, str) or (kind != "none" and kind not in kinds):
+    if kind != "none" and kind not in kinds:
         raise NoScore(f"{field}.owner_kind", NOT_AN_OWNER_KIND)
     return kind
 
@@ -66,7 +133,7 @@ def _about(item, field):
     if "about" not in item:
         raise NoScore(f"{field}.about", MISSING)
     about = item["about"]
-    if not isinstance(about, str) or about not in ABOUTS:
+    if about not in ABOUTS:
         raise NoScore(f"{field}.about", NOT_AN_ABOUT)
     return about
 
@@ -76,7 +143,7 @@ def _verdict(data, entries):
     if "verdict" not in data:
         raise NoScore("verdict", MISSING)
     verdict = data["verdict"]
-    if not isinstance(verdict, str) or verdict not in VERDICTS:
+    if verdict not in VERDICTS:
         raise NoScore("verdict", NOT_A_VERDICT)
     if verdict == "APPROVE" and any(e.get("label") in REAL_LABELS for e in entries):
         raise NoScore("verdict", APPROVE_WITH_CATCH)
@@ -85,9 +152,70 @@ def _verdict(data, entries):
 
 def names_a_place(text):
     """True when evidence names a file:line or a section of the plan."""
-    if SECTION.search(text):
-        return True
-    return any(LETTER.search(m.group(1)) for m in FILE_LINE.finditer(text))
+    return bool(places(text))
+
+
+def section_names(text, hit):
+    """(kind, names, end) of the section, step or criterion SECTION found."""
+    words = hit.group().strip()
+    before = text[: hit.start()].rpartition("\n")[2][-300:]
+    if words[0] in "\"'`\u2019\u201d":
+        opened = re.escape(OPENS.get(words[0], words[0]))
+        name = re.search(rf".*(?<!\w){opened}(.+)\Z", before)
+        return "section", [name[1] if name else before + words], hit.end()
+    if words[0] not in "#\u00a7" and words.casefold().endswith("section"):
+        name = words[: -len("section")]
+        if capitals := CAPITALS.search(before):
+            name = capitals.group() + name
+        return "section", [name], hit.end()
+    kind = "section"
+    if words[0] == "#":
+        at = hit.end() - 1
+    elif words[0] == "\u00a7":
+        at = text.index("\u00a7", hit.start()) + 1
+    else:
+        first = re.match(r"[^\W\d_]+", words)[0]
+        kind = {"st": "step", "cr": "criterion"}.get(first[:2].casefold(), kind)
+        at = hit.start() + len(first)
+    if words[0] != "#":
+        for several, one in NAME_LISTS:
+            if listed := several.match(text, at):
+                names = [m.group() for m in one.finditer(listed.group())]
+                if one is NAME_LISTS[1][1]:
+                    names = [name[1:-1] for name in names]
+                return kind, [name.lstrip("#") for name in names], listed.end()
+    if name := HEADING.match(text, at):
+        return kind, [name[1]], name.end()
+    # A name of marks alone: the rest of its line.
+    end = text.find("\n", hit.end())
+    end = len(text) if end < 0 else end
+    return kind, [text[at:end]], end
+
+
+def places(text):
+    """The places evidence names, as (kind, name, line): each file with its line,
+    and each section or heading, step and criterion. One after the name of its
+    document (plan.md step 2) is there with and without it."""
+
+    def plain(name):
+        return " ".join(name.replace("\u2013", "-").casefold().split())
+
+    found = {
+        ("file", plain(m[1]).removeprefix("./"), plain(m[2]).replace("l", ""))
+        for m in FILE_LINE.finditer(text)
+        if LETTER.search(m[1])
+    }
+    at = 0
+    while hit := SECTION.search(text, at):
+        kind, names, end = section_names(text, hit)
+        at = max(end, hit.end())
+        document = DOCUMENT.search(text[max(0, hit.start() - 300) : hit.start()])
+        for name in map(plain, names):
+            found.add((kind, name, ""))
+            if document:
+                path = plain(document[1]).removeprefix("./")
+                found.add((f"document {kind}", f"{path} {name}", ""))
+    return frozenset(found)
 
 
 def check_result(
@@ -127,11 +255,13 @@ def check_result(
     except UnicodeDecodeError:
         raise NoScore("encoding", NOT_UTF8) from None
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=once)
     except (ValueError, RecursionError):
         raise NoScore("json", NOT_ONE_OBJECT) from None
     if not isinstance(data, dict):
         raise NoScore("json", NOT_ONE_OBJECT)
+
+    check_fields(data, "result")
 
     if "overall" not in data:
         raise NoScore("overall", MISSING)
@@ -140,8 +270,6 @@ def check_result(
     if "dimensions" not in data:
         raise NoScore("dimensions", MISSING)
     dimensions = data["dimensions"]
-    if not isinstance(dimensions, dict):
-        raise NoScore("dimensions", WRONG_TYPE)
     if len(dimensions) > MAX_DIMENSIONS:
         raise NoScore("dimensions", TOO_MANY)
     for i, (name, value) in enumerate(dimensions.items(), 1):
@@ -152,12 +280,8 @@ def check_result(
     for name in ("blocking", "improvements"):
         if name not in data:
             raise NoScore(name, MISSING)
-        if not isinstance(data[name], list):
-            raise NoScore(name, WRONG_TYPE)
         lists[name] = data[name]
-    if (closed or about is not None) and "later" in data:
-        if not isinstance(data["later"], list):
-            raise NoScore("later", WRONG_TYPE)
+    if "later" in data:
         lists["later"] = data["later"]
     if sum(len(entries) for entries in lists.values()) > MAX_ITEMS:
         raise NoScore("improvements", TOO_MANY)
@@ -169,11 +293,13 @@ def check_result(
             field = f"{name}[{i}]"
             if not isinstance(item, dict):
                 raise NoScore(field, WRONG_TYPE)
+            for optional, required in (("pr", prs), ("owner_kind", kinds)):
+                if not required and item.get(optional) is None:
+                    item.pop(optional, None)
+            check_fields(item, "item", field + ".")
             if "id" not in item:
                 raise NoScore(f"{field}.id", MISSING)
             item_id = item["id"]
-            if not isinstance(item_id, str):
-                raise NoScore(f"{field}.id", NOT_A_STRING)
             if is_combined(role):
                 owner, _, bare = item_id.partition(":")
                 if owner not in covers(role) or not ITEM_ID.fullmatch(bare):
@@ -197,8 +323,6 @@ def check_result(
             if kinds and _owner_kind(item, field, kinds) != "none":
                 entry["owner_kind"] = item["owner_kind"]
             if "needed_for_10" in item:
-                if not isinstance(item["needed_for_10"], bool):
-                    raise NoScore(f"{field}.needed_for_10", WRONG_TYPE)
                 entry["needed_for_10"] = item["needed_for_10"]
             if about is not None:
                 entry["about"] = _about(item, field)
@@ -231,8 +355,6 @@ def check_result(
     still_open = []
     if "still_open" in data:
         entries = data["still_open"]
-        if not isinstance(entries, list):
-            raise NoScore("still_open", WRONG_TYPE)
         for i, item_id in enumerate(entries, 1):
             if not isinstance(item_id, str):
                 raise NoScore(f"still_open[{i}]", WRONG_TYPE)
@@ -244,19 +366,13 @@ def check_result(
     for key in ("win", "risk"):
         if key not in data:
             raise NoScore(key, MISSING)
-        if not isinstance(data[key], str):
-            raise NoScore(key, WRONG_TYPE)
         if data[key] not in LEVELS:
             raise NoScore(key, NOT_A_LEVEL)
         levels[key] = data[key]
     if "answers" not in data:
         raise NoScore("answers", MISSING)
-    if not isinstance(data["answers"], dict):
-        raise NoScore("answers", WRONG_TYPE)
-    answers = {
-        key: _text(data["answers"], key, "answers")
-        for key in ("win", "risk", "complexity")
-    }
+    check_fields(data["answers"], "answers", "answers.")
+    answers = {key: _text(data["answers"], key, "answers") for key in ANSWER_FIELDS}
 
     read = mode if mode in READS else "full"
     if "read" in data:
@@ -266,11 +382,8 @@ def check_result(
     if "unread" in data:
         _text(data, "unread", "")
 
-    if "judge" in data:
-        if not isinstance(data["judge"], str):
-            raise NoScore("judge", NOT_A_STRING)
-        if data["judge"] != role:
-            raise NoScore("judge", NOT_THE_ROLE)
+    if "judge" in data and data["judge"] != role:
+        raise NoScore("judge", NOT_THE_ROLE)
 
     named = items["blocking"] + [
         e for e in items["improvements"] if e.get("needed_for_10") is not False
@@ -304,7 +417,9 @@ def check_result(
         "answers": answers,
     }
     if closed or later:
-        out.update(later=later, given=given)
+        out["later"] = later
+    if closed:
+        out["given"] = given
     if verdict:
         out["verdict"] = verdict
     return out
@@ -454,11 +569,13 @@ def is_cut(item):
 def item_pr(item, field, prs):
     if "pr" not in item:
         raise NoScore(field, MISSING)
-    if not is_type(item["pr"], int):
-        raise NoScore(field, WRONG_TYPE)
     if item["pr"] not in prs:
         raise NoScore(field, NOT_IN_STACK)
     return item["pr"]
+
+
+def item_texts(item):
+    return (item, *item.get("held_texts", {}).get("others", ()))
 
 
 def item_line(key, item, accepted=False):
@@ -467,6 +584,8 @@ def item_line(key, item, accepted=False):
     on = f" on #{item['pr']}" if "pr" in item else ""
     if item.get("about") in SERIOUS:
         on += f", {item['about']}"
+    if item.get("refused"):
+        on += ", from a refused answer"
     if accepted:
         on += ", accepted"
     line = (
@@ -475,6 +594,12 @@ def item_line(key, item, accepted=False):
     )
     if item.get("check"):
         line += f" | check: {field_text(item['check'])}"
+    for text in item.get("held_texts", {}).get("others", ()):
+        line += "\n    " + " | ".join(
+            f"{field}: {field_text(text[field])}"
+            for field in ("problem", "evidence", "fix", "check")
+            if text.get(field)
+        )
     if item["settled"] and item["settled"]["raised_again"]:
         line += (
             " (raised again after being settled: fix it only if the judge gives new "
@@ -514,11 +639,14 @@ def print_items(loop, questions_since=None):
         for line in lines:
             say(line)
     files = []
-    for key, it in items:
-        judge = it.get("judge") or key.partition(":")[0]
-        path = f"{loop.rel}/judge/r{it['last']}_{judge}.json"
-        if is_cut(it) and path not in files:
-            files.append(path)
+    for key, item in items:
+        for it in item_texts(item):
+            judge = it.get("judge") or key.partition(":")[0]
+            end = f"refused{it['refused']}.txt" if it.get("refused") else "json"
+            source = it.get("text_round", item["last"])
+            path = f"{loop.rel}/judge/r{source}_{judge}.{end}"
+            if is_cut(it) and path not in files:
+                files.append(path)
     for path in files:
         say(f"  [cut] fields in full: {path}")
     return len(items), sum(1 for _, it in items if it["kind"] == "blocking")

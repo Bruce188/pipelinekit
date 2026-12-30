@@ -41,7 +41,9 @@ def work_id(pending):
 
 
 def read_meta(loop, n, role):
-    data = loop.read(f"judge/r{n}_{role}.meta", MAX_TEXT_FILE)
+    # Refusals accumulate here before they enter state.json. JSON escapes can
+    # take several times the space of the original UTF-8 answers.
+    data = loop.read(f"judge/r{n}_{role}.meta", MAX_STATE)
     if not data:
         return None
     try:
@@ -226,7 +228,8 @@ def decide_modes(loop, n, moved, work, areas, judges):
     skipped. Once the list is closed, a judge at 10 is skipped in every round,
     the last one too, unless the change touched its area or a new blocking item
     was raised; in a loop of schema 2 also a new item about correctness, security
-    or money."""
+    or money. A judge with a serious item open, held from a refused answer next to
+    its 10, reads again."""
     st = loop.st
     if n == 1 or moved:
         return {judge: "full" for judge in judges}
@@ -237,6 +240,7 @@ def decide_modes(loop, n, moved, work, areas, judges):
         st["items"][key]["first"] == prev for key in serious_open(st)
     )
     changed = {}
+    waits = {key.partition(":")[0] for key in serious_open(st)}
     modes = {}
     for judge in judges:
         m = last_seen(st, judge)
@@ -247,6 +251,7 @@ def decide_modes(loop, n, moved, work, areas, judges):
         seen = seen_by(rnd, judge)
         own = judge in seen
         ten = all(rnd["scores"][other] == 10 for other in seen)
+        ten = ten and not waits & set(covers(judge))
         full = all(rnd.get("read", {}).get(other, "full") == "full" for other in seen)
         if any(rnd.get("read", {}).get(other) == "part" for other in seen):
             modes[judge] = "full"
@@ -263,6 +268,13 @@ def decide_modes(loop, n, moved, work, areas, judges):
         else:
             modes[judge] = "changes"
     if all(mode == "skipped" for mode in modes.values()):
+        if judges and not open_counts(st)[0]:
+            raise Exit(
+                2,
+                "Refused: every judge is at 10 and no item is open. "
+                "Next: ask the user to accept the work, then with their yes, "
+                "loop.py accept --note <summary>.",
+            )
         raise Exit(
             2,
             "Refused: no judge has anything to read. "

@@ -781,17 +781,17 @@ def test_save_counts_the_misses(sb):
     run = sb.run("save", "general")
     assert run.code == 3
     assert run.last == (
-        "STOP: not a score from general (json: not one JSON object). Next: ask that "
-        "judge once for the JSON object alone; write it to "
-        f"{answer.relative_to(sb.root)}, "
-        "loop.py save general."
+        "STOP: not a score from general (json: not one JSON object). Next: send the "
+        "text above to that same judge as the whole message; write its answer to "
+        f"{answer.relative_to(sb.root)}, loop.py save general (when that judge is "
+        "gone: loop.py brief --fresh general)."
     )
     run = sb.run("save", "general")
     assert run.code == 3
     assert run.last == (
-        "STOP: second miss from general (json: not one JSON object). Next: ask the "
-        "user (the skill's options for a second miss); a fresh judge for this role "
-        "needs their yes."
+        "STOP: second miss from general (json: not one JSON object). Next: start "
+        "one fresh judge on the brief above; write its answer to "
+        f"{answer.relative_to(sb.root)}, loop.py save general."
     )
     run = sb.run("save", "general")
     assert run.code == 3
@@ -818,7 +818,7 @@ MISS_METAS = {
         "misses": -1,
     },
 }
-FIRST_MISS = "STOP: not a score from general (json: not one JSON object). Next: ask"
+FIRST_MISS = "STOP: not a score from general (json: not one JSON object). Next: send"
 
 
 @pytest.mark.parametrize("make", MISS_METAS.values(), ids=MISS_METAS.keys())

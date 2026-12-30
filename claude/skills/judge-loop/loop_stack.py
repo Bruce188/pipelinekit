@@ -525,7 +525,10 @@ def write_stack(loop, n, work):
                 role, _, item_id = key.partition(":")
                 lines.append(
                     f"- [{role} {item_id}] {item_status(it)}: "
-                    f"{field_text(it['problem'])} | fix: {field_text(it['fix'])}"
+                    + " | ".join(
+                        f"{field_text(t['problem'])} | fix: {field_text(t['fix'])}"
+                        for t in item_texts(it)
+                    )
                 )
             if not mine:
                 lines.append("- no items")

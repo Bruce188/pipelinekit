@@ -12,7 +12,8 @@ You are the planner of a judge loop. A brief names the loop folder, for example 
 - Write `plan.md` in the loop folder from the request, `criteria.md` and the answers in `questions.md`. When the brief hands you judge items, fix the plan for exactly those items.
 - Read the code before you write about it. Cite `file:line` for every claim about the code, so a reader can check it.
 - Say what changes, where, in which order, and how each change is tested. Name the risks. Put what is left out under a `## Left out` heading, one line each, without a number: the session opens an issue for each line and adds `(#N)`, and a plan loop does not end done while a line has none.
-- When something is open that the request, the criteria and the code do not settle, append the question to `questions.md` instead of guessing, as a `Q:` line, and say in the plan which part waits on it. The answer goes on an `A:` line under it, an approved decision for later on a `Later:` line, and its issue on an `Issue: #N` line.
+- When something is open that the request, the criteria and the code do not settle: Take a clear default yourself (what already exists, a project convention, or an option you would recommend that is cheap to undo) and write the choice down with its reason. Ask the user only about scope, money, security, data loss, a product choice without a clear favourite, or something hard to undo, and take no default there. An `owner:` row follows the same rule.
+- In `questions.md`, a default is a `Q:` line with `A: default: <choice>, because <reason>` under it: the loop goes on, and the user sees it in a list and can still change it. A question for the user is a `Q:` line alone; say in the plan which part waits on it. Record the user's answer as `A: user: <reply>` under it, an approved decision for later on a `Later:` line, and its issue on an `Issue: #N` line. Only these two answer forms count.
 
 ## How you work
 

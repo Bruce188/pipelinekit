@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import os
 import re
 import sys
@@ -258,7 +259,7 @@ WHY_PHRASES = (
 # (the Tests section), a capital that does not start a sentence. The bare words
 # (this section, any criteria, a step) name none. A file:line is a word of path
 # characters with a letter in it, so a time such as 10:30 is none.
-FILE_LINE = re.compile(r"(?<![\w.@+/-])([\w.@+/-]+)(?::\d|#L\d)")
+FILE_LINE = re.compile(r"(?<![\w.@+/-])([\w.@+/-]+)(?::|#L)(\d+(?:[-\u2013,]L?\d+)*)")
 UNNAMED = (
     "A|An|The|This|That|These|Those|Each|Every|Any|No|Its|Their|Our|Your|One|"
     "Some|Which|What|Whole|Same|Other|Another|Such|In|Of|On|For"
@@ -272,6 +273,29 @@ SECTION = re.compile(
     re.IGNORECASE,
 )
 LETTER = re.compile(r"[^\W\d_]")
+# How far a name goes that SECTION found the start of: one or more numbers, one or
+# more quoted names, or the words of a heading, up to punctuation or the line end.
+# A mark inside a word (3.2, roll-back) and the number of a heading (3. Limits)
+# end no name.
+NUMBER = r"#?\d\w*(?:[.\u2013-]\d\w*)*"
+QUOTED = (
+    r"\"[^\"\n]+\"|`[^`\n]+`|\u201c[^\u201d\n]+\u201d"
+    r"|'[^\n]+?'(?!\w)|\u2018[^\n]+?\u2019(?!\w)"
+)
+AND = r"\s*(?:(?:[,;&/+]|and\b|or\b|to\b)\s*)+"
+NAME_LISTS = [
+    (re.compile(rf"\s*(?:{x})(?:{AND}(?:{x}))*", re.IGNORECASE), re.compile(x))
+    for x in (NUMBER, QUOTED)
+]
+HEADING = re.compile(
+    r"\s*((?:\d+(?:\.\d+)*[.)][^\S\n]+)?"
+    rf"(?:(?!\s#{{1,6}}\s)(?:(?<!\w)(?:{QUOTED})"
+    r"|[^\n.,;:!?()\[\]{}<>|\"'`\u2018\u2019\u201c\u201d\u2013\u2014-]"
+    r"|[.,:'\u2019-](?=\w)))+)"
+)
+OPENS = {"\u2019": "\u2018", "\u201d": "\u201c"}
+CAPITALS = re.compile(rf"(?:(?<![\w-])(?!(?:{UNNAMED})\b)[A-Z][\w-]*\s+)+\Z")
+DOCUMENT = re.compile(r"([\w@+/-][\w.@+/-]*\.[^\W\d]\w*)[\"'`]?[,:]?\s*\Z")
 # The reasons of `round` that name no field.
 NO_RESULT = "no result saved"
 SAVE_UNFINISHED = "the save did not finish"
@@ -443,16 +467,283 @@ class NoScore(Exception):
 # Printing -------------------------------------------------------------------
 
 
-def clean(text: object, limit: int = LIMIT) -> str:
+def clean(text: object, limit: int = LIMIT, *, marks=False) -> str:
     """One line of characters that show (the rule of clean() in check.py)."""
     out = []
+    letter = False
     for ch in unicodedata.normalize("NFC", str(text)[: limit * 8]):
         kind = unicodedata.category(ch)
         if kind[0] in "CZ" or ch in BLANK:
             out.append(" ")
+            letter = False
+        elif marks and kind.startswith("M"):
+            if (
+                letter
+                and ch != "\u034f"
+                and "VARIATION SELECTOR" not in unicodedata.name(ch, "")
+            ):
+                out.append(ch)
         elif kind not in ("Mn", "Me"):
             out.append(ch)
+            letter = ch.isalpha()
     return " ".join("".join(out).split())[:limit]
+
+
+# A status left while waiting for the question tool is not the owner's reply.
+PENDING_ANSWER = re.compile(
+    r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?: s)?)?"
+    r"(?: (?:answer|response|reply|decision|input))?"
+    r"|(?:answer|response|reply) pending|no (?:answer|response|reply)(?: yet)?"
+    r"|unanswered"
+    r"|not (?:yet )?(?:asked|answered)(?: yet)?|unasked"
+    r"|(?:still )?to (?:be )?ask(?:ed)?"
+    r"|(?:will )?ask (?:the )?(?:owner|user)(?: later)?",
+    re.I,
+)
+UNDECIDED = {
+    "still open",
+    "none yet",
+    "not yet",
+    "not decided",
+    "not yet decided",
+    "undecided",
+    "undetermined",
+    "unresolved",
+    "unknown",
+    "pending",
+    "todo",
+    "tbd",
+    "t.b.d.",
+    "t.b.a.",
+    "t.b.c.",
+    "tbc",
+    "to do",
+    "to be announced",
+    "not known",
+    "not yet known",
+    "unsure",
+    "unclear",
+    "i don't know",
+    "i do not know",
+    "no decision",
+    "to be confirmed",
+    "not sure",
+    "not certain",
+    "not determined",
+    "not settled",
+    "not chosen",
+    "not confirmed",
+    "to be discussed",
+    "to be agreed",
+    "待定",
+    "tba",
+    "to be decided",
+    "to be determined",
+    "n/a",
+    "no idea",
+    "don't know",
+    "<choice>",
+}
+
+
+def is_dash(c):
+    return unicodedata.category(c) == "Pd" or unicodedata.name(c, "") in {
+        "MINUS SIGN",
+        "HEAVY MINUS SIGN",
+        "SUPERSCRIPT MINUS",
+        "SUBSCRIPT MINUS",
+        "MODIFIER LETTER MINUS SIGN",
+        "COMMERCIAL MINUS SIGN",
+        "SWUNG DASH",
+    }
+
+
+TAG = re.compile(r"""</?[a-zA-Z][\w:-]*(?:\s+(?:"[^"]*"|'[^']*'|[^'"><])*)?/?>""")
+
+
+def is_colon(ch):
+    return ch in "∶ː׃ꓽ" or "COLON" in unicodedata.name(ch, "").split()
+
+
+def word_line(text):
+    """Keep offsets in the normalized line so separators can still be inspected."""
+    chars = []
+    letter = False
+    for ch in text:
+        if letter and unicodedata.category(ch).startswith("M"):
+            chars.append(ch)
+            continue
+        letter = ch.isalpha() and not is_dash(ch) and not is_colon(ch)
+        chars.append(ch if letter or ch.isdigit() else " ")
+    return "".join(chars)
+
+
+UNDECIDED_WORDS = re.compile(
+    # word_line splits contractions at the apostrophe.
+    r"(?:(?:i am|i m|we are|it is|still) )?(?:"
+    + "|".join(
+        re.escape(" ".join(word_line(phrase).split()))
+        for phrase in sorted(UNDECIDED)
+        if phrase != "<choice>"
+    )
+    + r"|(?:todo|tbd|tba|tbc)(?: (?:todo|tbd|tba|tbc))+)"
+    r"(?: (?:yet|so far|for now|later|at this time|at present|"
+    r"at the moment|right now|currently))?"
+)
+
+
+def normalized_answer(value):
+    # Fractions are not digits, even when compatibility expansion contains digits.
+    text = "".join(
+        " " if unicodedata.category(c) == "No" and not c.isdigit() else c
+        for c in html.unescape(value)
+    )
+    text = unicodedata.normalize("NFKC", text)
+    # Only the link label answers the question.
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    # A single element name can itself be the value. The template's
+    # <choice> still denotes a blank.
+    if not re.fullmatch(
+        r"`*<(?!choice>)[a-z][\w:-]*>`*(?:[, ]+because\b.*)?", text, re.I
+    ):
+        text = TAG.sub("", text)
+    return clean(text, len(text), marks=True)
+
+
+def question_answer(value, forms):
+    """Check the form before accepting a reply or listing a default."""
+    if not forms:
+        return (*legacy_answer(value), "")
+    tag, separator, body = value.partition(":")
+    body = body.strip()
+    if separator and tag.casefold() == "user":
+        answered, _ = answer_choice(body)
+        if body.casefold() == "<reply>":
+            answered = False
+        return False, answered, "", "" if answered else "missing a user reply"
+    if not separator or tag.casefold() != "default":
+        # Preserve the specific diagnostic for an empty, decorated template.
+        default, answered, _ = legacy_answer(value)
+        if default and not answered:
+            return True, False, "", ""
+        return (
+            False,
+            False,
+            "",
+            "missing A: user: <reply> or A: default: <choice>, because <reason>",
+        )
+    answered, reason = answer_choice(body)
+    if not answered:
+        return True, False, "", ""
+    # A comma inside a quoted literal does not introduce its reason.
+    literal = re.match(r"""(["']|`+).*?\1(?=,|$)""", body)
+    tail = body[literal.end() :] if literal else body
+    why = re.search(r",\s+because\s+(.+)", tail, re.I)
+    explanation = " ".join(word_line(normalized_answer(why[1])).split()) if why else ""
+    if (
+        not reason
+        or not explanation
+        or why[1].casefold() == "<reason>"
+        or UNDECIDED_WORDS.fullmatch(explanation.casefold())
+    ):
+        return True, False, "", "this default needs a reason after ', because '"
+    return True, True, body, ""
+
+
+def legacy_answer(value):
+    """Return whether this is a default, whether it answers, and what to list."""
+    # Mask tags for separator offsets only. Slice the original for display.
+    masked = TAG.sub(lambda m: " " * len(m[0]), value)
+    # Ignore punctuation before the first word, including leading colons.
+    start = re.search(r"\S", word_line(masked))
+    at = next(
+        (
+            i
+            for i in range(start.start() if start else 0, len(value))
+            if is_colon(masked[i])
+            or (
+                (masked[i] == "=" or is_dash(masked[i]))
+                and masked[i - 1].isspace()
+                and masked[i + 1 : i + 2].isspace()
+            )
+        ),
+        len(value),
+    )
+    head = value[:at]
+    if word_line(normalized_answer(head)).strip().casefold() != "default":
+        answered, _ = answer_choice(value)
+        return False, answered, ""
+
+    shown = value[at + 1 :]
+    opening = re.match(r"[`*_~]+", head)
+    if opening:
+        shown = shown.removeprefix(opening[0])
+    shown = shown.strip()
+    answered, reason = answer_choice(shown)
+    if not reason:
+        shown += " (no reason given)"
+    return True, answered, shown
+
+
+def answer_choice(value):
+    """Does a plain answer or default name a choice, and give a reason?"""
+    # Read a literal before removing tags or looking for "because" inside it.
+    raw = html.unescape(value).strip()
+    literal = re.fullmatch(r"""(["']|`+)(.*?)\1,?\s+because\s+(.+)""", raw, re.I)
+    if literal and word_line(normalized_answer(literal[3])).strip():
+        content = clean(literal[2], len(literal[2]), marks=True)
+        return bool(
+            content and not (literal[1].startswith("`") and not content.strip("`"))
+        ), True
+    # Match the entire value before stripping markup. A stray emphasis
+    # marker after an empty template is not an operator.
+    token = re.fullmatch(r"(.+?),?\s+because\s+(.+)", raw, re.I)
+    if token and word_line(normalized_answer(token[2])).strip():
+        name = token[1]
+        if name in {"~", "$", "*", "&"} or (name == "-" and raw.startswith("-,")):
+            return True, True
+        if (
+            TAG.fullmatch(name)
+            and not name.startswith("</")
+            and name.casefold() != "<choice>"
+        ):
+            return True, True
+    text = normalized_answer(value)
+    words = word_line(text)
+    # A filename such as because.py is a choice.
+    because = next(
+        (
+            m
+            for m in re.finditer(r"(?<!\S)because(?!\S)", words, re.I)
+            if not re.match(r"\.\w", text[m.end() :])
+        ),
+        None,
+    )
+    reason = bool(because and words[because.end() :].strip())
+    end = because.start() if because else len(words)
+    choice = " ".join(words[:end].casefold().split())
+    if not choice:
+        return symbol_choice(text[:end]), reason
+    choice = re.sub(r"^(?:default(?: |$))+", "", choice)
+    answered = bool(choice) and not (
+        UNDECIDED_WORDS.fullmatch(choice) or PENDING_ANSWER.fullmatch(choice)
+    )
+    return answered, reason
+
+
+def symbol_choice(text):
+    """Operators and the root path can stand alone."""
+    token = text.strip().rstrip(",").strip().strip("`*_")
+    return (
+        token in {"/", "=", ">", "<"}
+        or any(op in text for op in (">=", "<="))
+        or (
+            len(token) == 1
+            and unicodedata.category(token) == "Sm"
+            and not is_dash(token)
+            and token not in "|~"
+        )
+    )
 
 
 def show_path(rel) -> str:

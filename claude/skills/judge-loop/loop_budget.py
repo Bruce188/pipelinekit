@@ -299,7 +299,8 @@ def round_first(st, rnd):
 
 def spent(st):
     """(weighted tokens so far, judge runs, runs estimated): what each judge's
-    save --tokens gave, the estimate where none was given."""
+    save --tokens gave, the estimate where none was given. A refused answer is a
+    run too."""
     tokens_in = st["token_budget"]["input"]
     total = runs = guessed = 0
     for rnd in st["rounds"]:
@@ -312,6 +313,15 @@ def spent(st):
             else:
                 guessed += 1
                 total += run_cost(tokens_in, is_combined(judge), first)
+    for entry in st.get("refused", []):  # a judge run whose answer did not count
+        runs += 1
+        if entry.get("tokens") is not None:
+            total += entry["tokens"]
+            continue
+        guessed += 1
+        done = st["rounds"][entry["round"] - 1 : entry["round"]]
+        first = entry["round"] == 1 or bool(done and round_first(st, done[0]))
+        total += run_cost(tokens_in, is_combined(entry["judge"]), first)
     return total, runs, guessed
 
 

@@ -28,16 +28,10 @@ COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 MARK = r"(?:[-*]\s+)?"
 Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*\S.*")
 A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*(\S.*)")
-# A status left while waiting for the question tool is not the owner's reply.
-PENDING_ANSWER = re.compile(
-    r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?:'s)?)?"
-    r"(?: (?:answer|response|reply|decision|input))?"
-    r"|(?:answer|response|reply) pending|no (?:answer|response|reply)(?: yet)?"
-    r"|unanswered|tbd|todo|to be decided|to be determined"
-    r"|not (?:yet )?(?:asked|answered)(?: yet)?|unasked"
-    r"|(?:still )?to (?:be )?ask(?:ed)?"
-    r"|(?:will )?ask (?:the )?(?:owner|user)(?: later)?",
-    re.I,
+EMPTY_ANSWER = re.compile(MARK + r"A[0-9]{0,3}:()")
+NO_CHOICE = (
+    "this default names no choice; write A: default: <choice>, because <reason>, or "
+    "leave out the A: line to ask the user"
 )
 LATER_LINE = re.compile(MARK + r"Later[0-9]{0,3}:\s*\S.*")
 ISSUE_LINE = re.compile(MARK + r"Issue[0-9]{0,3}:\s*#([0-9]{1,9})\b.*")
@@ -64,14 +58,8 @@ ITEM_HEAD = (
 # questions.md -------------------------------------------------------------------
 
 
-def question_entries(text):
-    """The entries of questions.md, each {n, line, end, answered, laters, issues}.
-
-    An entry starts at a Q: line and holds the lines up to the next one: A: is
-    the answer, each Later: a decision to build later (its line number), each
-    Issue: #N an issue, matched to the decisions in order. Text
-    before the first Q: line that is not a heading is one entry too; it has
-    no answer unless it holds an A: line."""
+def question_entries(text, forms=False):
+    """Group lines by Q:, keeping the last answer and all Later: and Issue: rows."""
     entries = []
     loose = None
     for i, raw in enumerate(text.split("\n"), 1):
@@ -92,16 +80,47 @@ def question_entries(text):
             entry["issues"].append(int(hit.group(1)))
         elif LATER_LINE.fullmatch(line):
             entry["laters"].append(i)
-        elif answer := A_LINE.fullmatch(line):
+        elif answer := A_LINE.fullmatch(line) or (
+            forms and EMPTY_ANSWER.fullmatch(line)
+        ):
             value = " ".join(COMMENT.sub("", answer[1]).split())
-            entry["answered"] = bool(
-                value and not PENDING_ANSWER.fullmatch(value.rstrip(".…"))
+            default, entry["answered"], entry["default"], error = question_answer(
+                value, forms
             )
+            if forms and not entry["answered"]:
+                entry.setdefault("errors", []).append((i, error or NO_CHOICE))
+            entry["no_choice"] = i if default and not entry["answered"] else 0
     if loose:
         entries.insert(0, loose)
     for n, entry in enumerate(entries, 1):
         entry["n"] = n
     return entries
+
+
+def defaults_of(text, forms=False):
+    """The defaults taken without asking, "<question> <choice>, because <reason>"
+    each: an answer `A: default: ...` that no later answer replaced."""
+    out = []
+    lines = COMMENT.sub("", text).split("\n")
+    for entry in question_entries("\n".join(lines), forms):
+        line = lines[entry["line"] - 1].strip()
+        choice = entry.get("default")
+        if choice and entry["answered"] and Q_LINE.fullmatch(line):
+            question = line.partition(":")[2].strip()
+            out.append(f"{clean(question, marks=True)} {clean(choice, marks=True)}")
+    return out
+
+
+def print_defaults(loop):
+    """The one short list of defaults, for the user."""
+    taken = defaults_of(loop.text(QUESTIONS), loop.st.get("answer_forms", False))
+    if taken:
+        say(
+            f"Defaults taken without asking: {len(taken)}. Show the user this list; "
+            "one they change gets their answer on its A: user: line in questions.md"
+        )
+    for line in taken:
+        say(f"  {line}")
 
 
 def new_entry(line):
@@ -124,9 +143,10 @@ def settled_text(st):
         if not settled:
             continue
         role, _, item_id = key.partition(":")
+        problems = " | ".join(clean(t["problem"]) for t in item_texts(item))
         line = (
             f"- [{role} {item_id}] raised in round {item['first']}: "
-            f"{clean(item['problem'])} | note: {clean(settled['note'])}"
+            f"{problems} | note: {clean(settled['note'])}"
         )
         if settled["raised_again"]:
             line += f" | raised again in round {settled['raised_again']}"
@@ -456,7 +476,7 @@ def follow_ups(loop):
                 "done": bool(entry.get("done")),
             }
         )
-    for entry in question_entries(loop.text(QUESTIONS)):
+    for entry in question_entries(loop.text(QUESTIONS), st.get("answer_forms", False)):
         out.extend(question_follow_ups(entry))
     out.extend(work_follow_ups(loop))
     # The build copies questions.md, but plan items stay in the plan folder.
@@ -520,20 +540,31 @@ def needs_owner(entry):
 def brief_check(loop):
     """Refuse a brief while an owner row or a question waits for the user."""
     entries = follow_ups(loop)
+    for e in entries:
+        question = e.get("entry", {})
+        if errors := question.get("errors"):
+            for line, why in errors:
+                say(f"{QUESTIONS} line {line}: {why}")
+            raise Exit(
+                3, f"STOP: fix question {question['n']} or leave its Q: line alone."
+            )
     waiting = [e for e in missing(entries) if needs_owner(e)]
     check_owners(loop, entries)
     if not waiting:
         return
     for entry in waiting:
         say(f"waits for the user: {entry['what']}")
+        if line := entry.get("entry", {}).get("no_choice"):
+            say(f"{QUESTIONS} line {line}: {NO_CHOICE}")
     k = len(waiting)
     raise Exit(
         3,
         f"STOP: {count(k, 'decision')} {'waits' if k == 1 else 'wait'} for the "
-        "user. Next: ask the user with the question tool, in one batch; record "
-        "each answer: for an owner row loop.py settle <role> <id> --note <why> "
-        "with --done or --issue N, or a fixed: row in changes.md once it is "
-        "built; for a question an A: line under it, or Issue: #N once it is "
+        "user. Next: put A: default: <choice>, because <reason> under a question "
+        "with a clear default; ask the user the rest with the question tool, in one "
+        "batch; record each answer: for an owner row loop.py settle <role> <id> "
+        "--note <why> with --done or --issue N, or a fixed: row in changes.md once it "
+        "is built; for a question A: user: <reply> under it, or Issue: #N once it is "
         "an issue; then loop.py brief.",
     )
 
@@ -881,7 +912,8 @@ def issue_body(loop, entry, parent, places):
         item = st["items"][entry["key"]]
         role = entry["key"].partition(":")[0]
         lines += [ITEM_HEAD.format(role=role, n=item["first"]), ""]
-        lines += body_lines(item, places)
+        for text in item_texts(item):
+            lines += body_lines(text, places)
         if entry.get("owner"):
             lines += ["", "The fixer left this item to the owner (an owner: row)."]
         if item["settled"]:
@@ -1266,7 +1298,7 @@ def cmd_finish(args):
     for key, item in waits:
         say(
             f"Waits for the owner: {item_tag(key)} ({item['owner_kind']}): "
-            f"{field_text(item['problem'])}"
+            + " | ".join(field_text(t["problem"]) for t in item_texts(item))
         )
     held = owner = ""
     if waits:
