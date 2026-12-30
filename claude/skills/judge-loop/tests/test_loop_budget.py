@@ -370,19 +370,95 @@ def test_a_rejudge_asks_first(sb):
     ]
 
 
-@pytest.mark.parametrize("merge", [False, True])
-def test_new_commits_the_merge_check_accepts_still_ask(sb, merge):
+@pytest.mark.parametrize("n, words", [(1, "1 new commit"), (2, "2 new commits")])
+def test_new_commits_start_a_fresh_loop(sb, n, words):
     sb.start_build()
     assert sb.judge({"general": 10}).code == 0
     short = sb.head()[:7]
-    if merge:
-        sb.on_base("base.txt", "more\n")
-        sb.git("merge", "-q", "--no-edit", "main")
-    else:
-        sb.change("app.py", 5)
+    for i in range(n):
+        sb.change("app.py", 4 + i)
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    assert (
+        f"Re-judge: {words} since the judged commit {short}; the earlier result: "
+        f"done after 1 round, average 10.0, 0 items left, on {short} "
+        "(the branch has changed since)"
+    ) in run.lines
+
+
+@pytest.mark.parametrize("rel", ["base.txt", "README.md"])
+def test_a_clean_merge_of_the_base_still_asks(sb, rel):
+    sb.write("README.md", "branch\nhello\n")
+    sb.start_build(lines=0)
+    assert sb.judge({"general": 10}).code == 0
+    short = sb.head()[:7]
+    sb.on_base(rel, "hello\nbase\n")
+    sb.git("merge", "-q", "--no-edit", "main")
+    assert sb.git("rev-parse", "HEAD^2") == sb.git("rev-parse", "main")
     run = sb.run("start", "build")
     assert run.code == 3, run
-    assert f"on {short} (new commits since, which the merge check accepts)" in run.last
+    assert f"on {short} (only clean merges of the base since)" in run.last
+
+
+@pytest.mark.parametrize(
+    "resolution, n, words",
+    [
+        ("mixed", 1, "1 merge with changes of its own"),
+        ("ours", 2, "2 merges with changes of their own"),
+    ],
+)
+def test_resolving_a_conflict_starts_a_fresh_loop(sb, resolution, n, words):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    short = sb.head()[:7]
+    for i in range(n):
+        sb.on_base("app.py", f"base {i}\n")
+        sb.git("merge", "-q", "--no-edit", "main", check=False)
+        assert sb.git("ls-files", "-u")
+        if resolution == "ours":
+            sb.git("checkout", "--ours", "app.py")
+        else:
+            sb.write("app.py", f"line 0\nbase {i}\n")
+        sb.commit("fix: resolve conflict")
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    assert f"Re-judge: {words} since the judged commit {short}; " in run.out
+
+
+@pytest.mark.parametrize("base, code", [("feat/1-x", 3), ("main", 0)])
+def test_only_the_loops_base_is_excluded_from_new_commits(sb, base, code):
+    lower = sb.branch()
+    sb.change("lower.py")
+    sb.git("checkout", "-qb", "feat/2-y")
+    sb.start_build("--base", base)
+    assert sb.judge({"general": 10}).code == 0
+    sb.on_base("more.py", "more\n", base=lower)
+    sb.git("merge", "-q", "--no-edit", lower)
+    run = sb.run("start", "build", "--base", base)
+    assert run.code == code, run
+    if base == lower:
+        assert "only clean merges of the base since" in run.last
+    else:
+        assert "Re-judge: 1 new commit since the judged commit" in run.out
+
+
+@pytest.mark.parametrize("command", ["rev-list", "log"])
+def test_unreadable_commits_since_the_judged_one_still_ask(sb, monkeypatch, command):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    sb.on_base("base.txt", "more\n")
+    sb.git("merge", "-q", "--no-edit", "main")
+    real = loop.Git.run
+
+    def fail(self, *args, **kwargs):
+        if args[0] == command and ("--no-merges" in args or "--remerge-diff" in args):
+            raise loop.GitFailed(command, 128, "bad option")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(loop.Git, "run", fail)
+    run = sb.run("start", "build")
+    assert run.code == 3, run
+    assert "(the commits since could not be read)" in run.last
 
 
 def amend(sb):
@@ -570,7 +646,8 @@ def test_the_skill_describes_the_budget():
         "--rejudge",
         "`spent`",
         "re-judge",
-        "Only unchanged work, new commits on top included, exits 3",
+        "commits of its own after the judged one",
+        "Only unchanged work, clean merges of the base included, exits 3",
     ):
         assert words in text, words
 
@@ -581,5 +658,9 @@ def test_the_docs_describe_the_budget():
         assert "`Judge budget: N`" in text, rel
         assert "weighted tokens" in text, rel
     assert "Judge budget: N" in repo_text("documentation/skills.html")
-    assert "judges it again without asking" in repo_text("docs-source/skills.md")
+    text = repo_text("docs-source/skills.md")
+    assert "judges it again without asking" in text
+    assert "there are new commits after the judged one" in text
+    assert "Clean merges of the base alone count as unchanged" in text
+    assert "a merge with a conflict resolved by hand counts as changed" in text
     assert "Judge budget" in repo_text("CHANGELOG.md")

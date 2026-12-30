@@ -235,8 +235,9 @@ def fit_lines(fit, panel, rounds, nbytes, assumed, full_final=False):
 
 
 def build_change(old, ctx, head, base, base_ref):
-    """Why the result no longer counts, mirroring base_mismatch and outcome_gate
-    in ship_judged.py."""
+    """Why the build changed: every refusal of the merge check in ship_judged.py,
+    plus new commits and merges with changes of their own. Return '' for unchanged
+    work and None when git cannot read the commits since the judged one."""
     commit = old.get("commit") or ""
     if not SHA.fullmatch(commit):
         return ""
@@ -248,6 +249,33 @@ def build_change(old, ctx, head, base, base_ref):
         return f"{judged} is no longer on this branch (rebased or amended)"
     if ctx.is_ancestor(commit, base_ref):
         return f"{judged} is already on {show_branch(base)}"
+    if commit == head:
+        return ""
+    since = (f"{commit}..HEAD", f"^{base_ref}")
+    try:
+        commits = int(ctx.git.out("rev-list", "--count", "--no-merges", *since))
+        if commits:
+            return f"{count(commits, 'new commit')} since {judged}"
+        # A remerge shows a conflict even when the resolution took one side.
+        # A NUL starts each merge's list of paths, empty for a clean merge.
+        paths = ctx.git.run(
+            "log",
+            "--merges",
+            "--remerge-diff",
+            "--format=%x00",
+            "--name-only",
+            "--no-show-signature",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            *since,
+        ).stdout
+    except (GitFailed, ValueError):
+        return None
+    merges = sum(bool(group.strip(b"\n")) for group in paths.split(b"\0"))
+    if merges:
+        whose = "its" if merges == 1 else "their"
+        return f"{count(merges, 'merge')} with changes of {whose} own since {judged}"
     return ""
 
 
@@ -282,8 +310,10 @@ def earlier_result(old, kind, head, changed):
             now = "the checked-out commit"
         elif changed:
             now = "the branch has changed since"
+        elif changed is None:
+            now = "the commits since could not be read"
         else:
-            now = "new commits since, which the merge check accepts"
+            now = "only clean merges of the base since"
         words += f", on {short(commit)} ({now})"
     return words
 
