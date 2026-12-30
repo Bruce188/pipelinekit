@@ -921,3 +921,13 @@ def test_release_comment_stops_the_merge_before_any_edit(sb):
     assert sb.edits() == []
     merged(sb, base=TEAM, release_prs=[release(body=body + " -->")])
     assert sb.edits() == [{"number": "12", "body": body + " -->\n\nCloses #1\n"}]
+
+
+def test_a_plain_issue_url_is_not_an_error_when_github_closes_it(sb):
+    pr = {"body": "Closes https://github.com/o/r/issues/1"}
+    assert linked(sb, pr)[0] == "pass"
+
+
+def test_an_indented_example_does_not_invalidate_a_declaration(sb):
+    body = "    **Closes** #4\n\nCloses #1"
+    assert linked(sb, {"body": body})[0] == "pass"

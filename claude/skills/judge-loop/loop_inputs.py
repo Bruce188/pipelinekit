@@ -142,7 +142,7 @@ def marked_generated(ctx, base, names):
         if proc.returncode:
             return out
         fields = os.fsdecode(proc.stdout).split("\0")
-        triples = zip(fields[0::3], fields[1::3], fields[2::3], strict=False)
+        triples = zip(fields[0::3], fields[1::3], fields[2::3])  # noqa: B905
         for path, attr, value in triples:
             if (attr, value) in GENERATED_ATTRS:
                 out.add(path)
@@ -192,7 +192,7 @@ class Hunks:
         ends = [*starts[1:], len(patch)]
         self.blocks = [
             (names[i] if i < len(names) else "", patch[start:end])
-            for i, (start, end) in enumerate(zip(starts, ends, strict=True))
+            for i, (start, end) in enumerate(zip(starts, ends))  # noqa: B905
             if end > start
         ]
 

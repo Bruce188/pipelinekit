@@ -55,7 +55,7 @@ try:
     from ship_combined import cmd_combined
     from ship_gates import *
     from ship_judged import clean
-    from ship_links import after_merge, default_of, links
+    from ship_links import after_merge
     from ship_open_work import (
         park,
         park_judge_stop,
@@ -325,7 +325,7 @@ def merge_plan(repo, pr, args):
     return method, subject, ""
 
 
-def watch(repo, number, deadline, settle=0, marked=False, expected=False):
+def watch(repo, number, target, deadline, settle=0, marked=False, expected=False):
     """Read the pull request again until GitHub's view of it has held still.
 
     Marking a draft ready can start checks, request a review from the code
@@ -350,6 +350,10 @@ def watch(repo, number, deadline, settle=0, marked=False, expected=False):
         if state != "OPEN":
             return gate("pr", "fail", f"#{number} was closed")
         head, base = pr.get("headRefOid") or "", pr.get("baseRefName")
+        if str(pr.get("number")) != number or base != target:
+            return gate(
+                "pr", "fail", "pull request or base changed: run ship.py merge again"
+            )
         if head != repo.head:
             detail = (
                 f"the head of #{number} is now {short(head)}, the tested commit "
@@ -416,7 +420,7 @@ def watch(repo, number, deadline, settle=0, marked=False, expected=False):
                         "add --allow-no-checks"
                     )
                     return gate("ci", "fail", detail)
-                return None
+                return owner_hold(repo, pr)
             if settle >= 1:
                 line = f"watching #{number} for {settle:g} s before the merge"
         if waited >= timeout:
@@ -471,12 +475,8 @@ def login(repo):
         return ""
 
 
-def finish(args, repo, pr, head_due=False, followups=()):
-    """Every gate holds: mark ready, watch, merge. The outcome is the last line.
-
-    `head_due`: the CI run on the head only starts once the draft is ready, so
-    the green gate still has to read it after the watch.
-    """
+def finish(args, repo, pr, followups=()):
+    """Every gate holds: mark ready, watch, merge. The outcome is the last line."""
     number, base = str(pr.get("number")), pr.get("baseRefName")
     draft = bool(pr.get("isDraft"))
     method, subject, problem = merge_plan(repo, pr, args)
@@ -509,7 +509,7 @@ def finish(args, repo, pr, head_due=False, followups=()):
     # Marking the draft ready starts a run only where a workflow runs on pull
     # requests: only there must a check have run by the end of the watch.
     expected = repo.runs_on_prs(base) and not args.allow_no_checks
-    problem = watch(repo, number, args.deadline, settle, draft, expected)
+    problem = watch(repo, number, base, args.deadline, settle, draft, expected)
     if problem:
         for hint in problem["hints"]:
             print(f"  {hint}")
@@ -522,7 +522,7 @@ def finish(args, repo, pr, head_due=False, followups=()):
         return EXIT_FAIL
     # The base may have moved while the pull request was watched.
     again = base_gate(repo, pr)
-    if again["state"] == "pass" and head_due:
+    if again["state"] == "pass":
         again = green_gate(repo, base, pr.get("headRefName") or "", repo.head)
     if again["state"] != "pass":
         for hint in again["hints"]:
@@ -530,19 +530,16 @@ def finish(args, repo, pr, head_due=False, followups=()):
         retry = " Run ship.py merge again." if again["state"] == "pending" else ""
         print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}{retry}")
         return verdict([again])
-    # The body can change during either wait without moving the head.
-    before, _ = links(repo, number)
+    # The issue checklist can change even when the pull request body does not.
     repo.__dict__.pop("_links", None)
-    now, error = links(repo, number)
-    if error or now != before or base != default_of(repo):
-        for check in (
-            linked_gate(repo, pr, followups),
-            criteria_gate(repo, pr),
-            tested_gate(repo, repo.head, pr, base),
-        ):
-            if check["state"] != "pass":
-                print(refusal([check], False) + undrafted)
-                return verdict([check])
+    for check in (
+        linked_gate(repo, pr, followups),
+        criteria_gate(repo, pr),
+        tested_gate(repo, repo.head, pr, base),
+    ):
+        if check["state"] != "pass":
+            print(refusal([check], False) + undrafted)
+            return verdict([check])
     if command_timeout(repo, MERGE_TIMEOUT) < MERGE_TIMEOUT:
         print(f"Not merged: too little time left. Run ship.py merge again.{undrafted}")
         return EXIT_FAIL
@@ -589,6 +586,15 @@ def cmd_merge(args, repo):
     before_ci = gates[:-1]
     if verdict(before_ci) == 0 and not args.dry_run:
         ci, seen = wait_for_ci(repo, args)
+        if seen and (ci["state"] == "pass" or ci.get("coming")):
+            if wrong := other_number(args, repo, seen):
+                print(wrong)
+                return EXIT_FAIL
+            if any(seen.get(k) != pr.get(k) for k in ("number", "baseRefName")):
+                print(
+                    "Not merged: pull request or base changed. Run ship.py merge again."
+                )
+                return EXIT_FAIL
         pr = seen or pr
         if ci.get("coming"):
             # Only skipped checks on a draft: go on to mark it ready, which
@@ -612,9 +618,6 @@ def cmd_merge(args, repo):
         gates[-1] = {**gates[-1], "state": "pass", "detail": gates[-1]["ready"]}
     print(render(repo, pr, gates))
     code = verdict(gates)
-    if not code and (wrong := other_number(args, repo, pr)):
-        print(wrong)  # the branch got another pull request during the wait
-        return EXIT_FAIL
     if code:
         if code == EXIT_STOP and not args.dry_run:
             for line in park_judge_stop(repo, pr, gates):
@@ -622,9 +625,7 @@ def cmd_merge(args, repo):
         print(refusal(gates, args.dry_run))
         return code
     judged = next(g for g in gates if g["gate"] == "judged")
-    return finish(
-        args, repo, pr, bool(gates[-1].get("coming")), judged.get("followups", ())
-    )
+    return finish(args, repo, pr, judged.get("followups", ()))
 
 
 # ---------------------------------------------------------------- entry
@@ -870,6 +871,10 @@ def cmd_green(args, repo):
         print(f"green: FAIL: could not fetch {base}: {git_said(err or out, rc)}")
         return EXIT_TOOL
     found = green_gate(repo, base, repo.branch, repo.head)
+    if found["state"] == "pending":
+        # The judge loop reports only the first line.
+        found["detail"] += ". " + " ".join(found["hints"])
+        found["hints"] = []
     print(f"green: {WORD[found['state']]}: {found['detail']}")
     for hint in found["hints"]:
         print(f"  {hint}")

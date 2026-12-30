@@ -149,7 +149,7 @@ def cmd_status(args):
             say(cost_line(st))
         if st.get("sweep"):
             say(sweep_text(st))
-    for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
+    for line, rnd in zip(data["scorecard"], st["rounds"]):  # noqa: B905
         say(line)
         if labels_line(rnd):
             say(labels_line(rnd))

@@ -767,3 +767,39 @@ def test_release_patterns_in_hints(sb):
     assert "Release files: Deploy/. matches no tracked file" in hints
     assert any("ops/*.yml" in h and "**" in h and "nested" in h for h in hints)
     assert not any("infra" in h and "nested" in h for h in hints)
+
+
+def test_filing_a_note_on_an_issue_this_merge_closes_is_not_a_follow_up(sb):
+    sb.state(issues={"1": "OPEN"})
+    report(sb, PARKED + "F3: filed as #1\n")
+    done = sb.ship("record", "--result", "pass", "--release", "no")
+    assert done.returncode == 1 and "#1" in done.stderr
+
+
+def test_a_number_with_leading_zeroes_is_still_the_same_issue(sb):
+    criteria(sb, "- [ ] deferred #01", issues={"01": "OPEN"})
+    assert gate(sb, "criteria")["state"] == "fail"
+
+
+def test_plan_self_reference_is_not_a_follow_up(sb):
+    path = sb.judged()
+    state = json.loads(path.read_text())
+    state.update(kind="plan", items={"general:G2": {**item(), "issue": 1}})
+    folder = path.parent.parent / "plan"
+    folder.mkdir()
+    (folder / "state.json").write_text(json.dumps(state))
+    found = gate(sb, "judged")
+    assert found["state"] == "fail" and "[general G2]" in found["detail"]
+
+
+def test_criteria_can_change_without_a_pull_request_edit(sb):
+    sb.passed()
+    state = sb.fake / "state.json"
+    changed = json.loads(state.read_text())
+    changed["bodies"] = {"1": "- [x] it works\n- [x] new requirement"}
+    edited = sb.fake / "edited.json"
+    edited.write_text(json.dumps(changed))
+    sb.state(on_ready_view={"0": ["cp", str(edited), str(state)]})
+    done = sb.ship("merge", "--stay")
+    assert done.returncode == 1 and "new requirement" in last_line(done)
+    assert not sb.calls("pr merge")

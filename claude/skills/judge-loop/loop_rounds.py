@@ -465,7 +465,7 @@ def cmd_brief(args):
     st["pending"]["models"] = {
         role: old[role]
         if role in ran and role in old
-        else dict(zip(("model", "why"), judge_model(loop, role, mode), strict=True))
+        else dict(zip(("model", "why"), judge_model(loop, role, mode)))  # noqa: B905
         for role, mode in modes.items()
         if mode != "skipped"
     }

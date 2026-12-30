@@ -205,12 +205,14 @@ def find_pr(branch, repo):
     data = gh_json(
         repo,
         ["pr", "list", "--repo", repo.gh, "--head", branch, "--state", "open"]
-        + ["--json", FIELDS, "--limit", "20"],
+        + ["--json", FIELDS, "--limit", "1000"],
         what,
     )
     found = [normal(x) for x in data] if isinstance(data, list) else [None]
     if None in found:
         raise unreadable(what)
+    if len(found) >= 1000:
+        raise Stop(f"possibly incomplete list of {what}: cannot determine the stack")
     # A pull request from a fork may have a head of the same name; only the
     # repository's own pull requests shape the stack.
     found = [p for p in found if not p["cross"]]

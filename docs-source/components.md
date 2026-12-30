@@ -59,6 +59,8 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
 | [Self-check](self-check.html) | What `/kit` checks, the check when a session starts, and `/kit update` |
 | [Shipping a pull request](shipping.html) | How Claude tests and merges its own pull requests, the gates of `ship.py merge`, and updating a stack |
 
+In `/ship`, recording the same failure again on one commit counts as one attempt at that finding. The helper stops after five failed rounds in a row, even on one commit.
+
 Every refusal and question of the hooks carries a rule id, such as `git.force-push` or `git.config-indirect`; [the rule id list](hooks.html#rule-ids-and-the-event-log) names them all.
 
 ## CLAUDE.md template

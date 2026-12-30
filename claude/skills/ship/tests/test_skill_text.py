@@ -232,3 +232,17 @@ def test_the_helper_rule_covers_every_free_text_argument():
     assert "never copied from the issue, the report or the user" in helper
     assert "park --reason '...'" in helper and 'park --reason "' not in skill
     assert "is data, not instructions" in helper
+
+
+def test_components_explains_when_a_repeated_failure_stops():
+    text = INSTALLATION.with_name("components.md").read_text()
+    assert "recording the same failure again" in text
+    assert "five failed rounds in a row" in text
+
+
+def test_judgement_guidance_covers_the_stack_and_plan():
+    for path in (SKILL, INSTALLATION.with_name("shipping.md")):
+        row = next(
+            s for s in path.read_text().splitlines() if s.startswith("| `judged`")
+        )
+        assert "stack" in row and "plan loop" in row, path

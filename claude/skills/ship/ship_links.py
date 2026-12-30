@@ -125,7 +125,7 @@ FORMATTED = re.compile(
 )
 
 
-def declaration_problem(body, here):
+def declaration_problem(body, here, closing=()):
     """Diagnose unsupported spellings without counting hidden examples."""
     if not isinstance(body, str):
         return "cannot read the pull request body"
@@ -137,6 +137,8 @@ def declaration_problem(body, here):
     visible = HIDDEN.sub(lambda m: " " + "\n" * m[0].count("\n"), text)
     local = (os.environ.get("GH_HOST") or "github.com") + "/" + here
     for i, line in enumerate(visible.split("\n"), 1):
+        if line.expandtabs(4).startswith("    "):
+            continue  # indented code example
         m = FORMATTED.fullmatch(line)
         if not m or (m["plain"] and "**" not in line):
             continue
@@ -149,6 +151,8 @@ def declaration_problem(body, here):
                 f"{lead} names a pull request, not an issue. Use the actual issue "
                 f"number in place of #{n} in '{m['word']} #{n}'"
             )
+        if m["link"] and int(n) in closing:
+            continue  # GitHub already confirms this local issue link
         return f"{lead}. Write '{m['word']} #{n}' for issue #{n}"
     return ""
 
@@ -198,6 +202,21 @@ def wanted(head, body):
             issues.append(n)
     issues += [n for n in how if n not in issues]
     return issues, how, part
+
+
+def work_issues(repo, pr):
+    """Include local issues GitHub closes even without a plain keyword."""
+    data = {}
+    if pr:
+        data, error = links(repo, pr.get("number"))
+        if error:
+            return [], None, f"cannot read the pull request body: {error}"
+    head = (pr or {}).get("headRefName") or repo.branch
+    issues, _, part = wanted(head, data.get("body"))
+    if data:
+        here = repo.info().get("nameWithOwner") or ""
+        issues.extend(n for n in github_closes(data, here) if n not in issues)
+    return issues, part, ""
 
 
 def closed_by(body):
@@ -257,8 +276,9 @@ def read_links(repo, number):
         data.get("closingIssuesReferences", []), list
     ):
         return {}, "unreadable answer from gh pr view"
+    here = repo.info().get("nameWithOwner") or ""
     if problem := declaration_problem(
-        data.get("body"), repo.info().get("nameWithOwner") or ""
+        data.get("body"), here, github_closes(data, here)
     ):
         return {}, problem
     return data, ""

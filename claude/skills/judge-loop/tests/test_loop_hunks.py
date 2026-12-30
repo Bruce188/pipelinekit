@@ -248,7 +248,7 @@ def test_a_plan_round_writes_no_hunks(sb):
 def in_order(prompt, *parts):
     """The index of the first line holding each part; they rise."""
     at = [next(i for i, line in enumerate(prompt) if part in line) for part in parts]
-    assert at == sorted(at), list(zip(parts, at, strict=True))
+    assert at == sorted(at), list(zip(parts, at))  # noqa: B905
 
 
 def test_a_normal_round_reads_the_hunks_first(sb):

@@ -105,7 +105,7 @@ def mark_moved(files):
                 seen[line[:1]][k] += 1
     pool = {k: min(n, seen[b"+"][k]) for k, n in seen[b"-"].items() if k in seen[b"+"]}
     left = {b"-": Counter(pool), b"+": Counter(pool)}
-    for hunk, here in zip(hunks, in_place, strict=True):
+    for hunk, here in zip(hunks, in_place):  # noqa: B905
         for j, line in enumerate(hunk.lines):
             tag, k = line[:1], key(line)
             if tag in left and k and k not in here and left[tag][k] > 0:

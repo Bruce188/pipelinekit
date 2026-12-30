@@ -384,3 +384,46 @@ def test_combined_test_off_on_the_base(sb):
 def test_a_change_that_is_not_a_release_passes(sb):
     sb.git("checkout", "-q", BRANCH)
     assert combined_gate(sb)["detail"] == "not a release"
+
+
+def test_kit_project_checks_also_run_in_a_temporary_home(sb):
+    files = {
+        "scripts/install.sh": KIT_INSTALL,
+        "claude/skills/kit/check.py": KIT_CHECK,
+        "CLAUDE.md": "Checks: `python3 check.py`\n",
+        "check.py": (
+            "import os, pathlib\n"
+            "home = pathlib.Path.home()\n"
+            "assert home != pathlib.Path(os.environ['CALLER_HOME'])\n"
+            "assert pathlib.Path(os.environ['GIT_CONFIG_GLOBAL']).parent == home\n"
+        ),
+    }
+    put(sb, RELEASE, "main", files, "chore: kit")
+    sb.state(open_prs=[])
+    done = sb.ship(
+        "combined",
+        "--release",
+        RELEASE,
+        CALLER_HOME=sb.env["HOME"],
+        KIT_SEEN=str(sb.tmp / "seen"),
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (sb.tmp / "seen").exists()
+
+
+def test_failed_cleanup_cannot_pass_a_combined_run(sb, monkeypatch):
+    def failed(*args):
+        return 1, "cannot clean worktree"
+
+    monkeypatch.setattr(ship_combined, "call", failed)
+    with pytest.raises(ship_combined.Refused, match="cannot clean worktree"):
+        ship_combined.clean(sb.work)
+
+
+def test_malformed_combined_record_cannot_pass_or_crash_status(sb):
+    rel, _ = stack(sb)
+    release_pr(sb, rel)
+    path = sb.work / "docs/uat/combined-release-v1.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"result": "pass", "release_sha": rel, "prs": 12}))
+    assert combined_gate(sb)["state"] == "fail"

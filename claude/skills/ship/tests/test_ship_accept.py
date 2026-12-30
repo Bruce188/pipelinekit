@@ -14,7 +14,7 @@ def rounds(sb, name="feat-1-thing"):
     return json.loads((sb.work / f"docs/uat/{name}.json").read_text())["rounds"]
 
 
-def tested_now(sb):
+def acceptance_gate(sb):
     return gates(sb.ship("status", "--json", "--exit-zero"))["tested"]
 
 
@@ -86,7 +86,7 @@ def test_a_long_list_is_cut(sb):
     assert record_pass(sb).returncode == 0
     new = ["x" * 200] + [f"new {i}" for i in range(6)]
     sb.state(bodies={"1": "".join(f"- [ ] {c}\n" for c in ["one", *new])})
-    detail = tested_now(sb)["detail"]
+    detail = acceptance_gate(sb)["detail"]
     assert detail.endswith("; and 2 more")
     assert "#1 " + "x" * 70 in detail and "x" * 81 not in detail
     assert "..." in detail
@@ -95,7 +95,7 @@ def test_a_long_list_is_cut(sb):
 
 def test_a_session_test_does_not_count(sb):
     assert record_pass(sb, "--tester", "session").returncode == 0
-    found = tested_now(sb)
+    found = acceptance_gate(sb)
     assert found["state"] == "fail"
     assert "round 1 was a session test" in found["detail"]
 
@@ -114,14 +114,14 @@ def test_a_round_from_before_the_criteria_were_kept_is_refused(sb):
         "at": "2026-01-01T00:00:00Z",
     }
     path.write_text(json.dumps({"schema": 1, "branch": BRANCH, "rounds": [old]}))
-    found = tested_now(sb)
+    found = acceptance_gate(sb)
     assert found["state"] == "fail"
     assert found["detail"] == "no passing acceptance result for: #1 it works"
 
 
 def test_a_pass_covering_every_criterion_holds(sb):
     assert record_pass(sb).returncode == 0
-    found = tested_now(sb)
+    found = acceptance_gate(sb)
     assert found["state"] == "pass", found
     assert "1 criterion" in found["detail"]
 
@@ -129,18 +129,42 @@ def test_a_pass_covering_every_criterion_holds(sb):
 def test_an_unreadable_issue_fails_the_gate(sb):
     assert record_pass(sb).returncode == 0
     sb.state(body_error="HTTP 502")
-    found = tested_now(sb)
+    found = acceptance_gate(sb)
     assert found["state"] == "fail"
     assert "cannot read issue #1" in found["detail"]
 
 
 def test_the_off_line_on_the_base_switches_the_check_off(sb):
     sb.on_main("CLAUDE.md", "Rules\n\nAcceptance test: off\n")
-    found = tested_now(sb)
+    found = acceptance_gate(sb)
     assert found["state"] == "fail"
     assert found["detail"].startswith("no test record")
     other_branch(sb)
     assert record_pass(sb, "--tester", "session").returncode == 0
-    found = tested_now(sb)
+    found = acceptance_gate(sb)
     assert found["state"] == "pass", found
     assert found["detail"].endswith("; off: CLAUDE.md:3 on main")
+
+
+def test_changed_inline_command_needs_acceptance(sb):
+    sb.state(bodies={"1": "- [x] works\n- [x] `make check`"})
+    sb.passed()
+    sb.state(bodies={"1": "- [x] works\n- [x] `make test`"})
+    done = refused(sb, "tested", 1)
+    assert "#1 make test" in last_line(done)
+
+
+def test_every_local_issue_github_closes_needs_acceptance(sb):
+    sb.passed()
+    sb.state(
+        pr=sb.pr(closingIssuesReferences=[{"number": 1}, {"number": 2}]),
+        bodies={"2": "- [x] export"},
+    )
+    done = refused(sb, "tested", 1)
+    assert "#2 export" in last_line(done)
+
+
+def test_acceptance_covers_numbered_and_quoted_checkboxes(sb):
+    sb.state(bodies={"1": "- [x] first\n1. [ ] second\n> - [x] third"})
+    assert record_pass(sb).returncode == 0
+    assert rounds(sb)[-1]["criteria"] == ["#1 first", "#1 second", "#1 third"]

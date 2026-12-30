@@ -1,4 +1,4 @@
-"""The judged gate of ship.py: the build was judged before the acceptance test.
+"""The judged gate of ship.py: the build was judged after acceptance testing.
 
 It reads the judge loop's record, docs/loops/<slug of the branch>/build/state.json,
 and never imports or runs loop.py. The switch-line rule and the cleaning rule
@@ -856,7 +856,7 @@ def unfiled(root, folder, st, skip=()):
     ]
     left = []
     for (role, item_id), issue in sorted(wanted.items()):
-        if is_issue(issue):
+        if is_issue(issue) and issue not in skip:
             continue
         said = f"{role} {item_id}" if role else item_id
         name = re.compile(rf"(?<![\w-]){re.escape(said)}(?![\w-])")
@@ -999,7 +999,14 @@ def retarget_problem(repo, below, judged_sha, base, head):
             )
         changes.append(diff.stdout)
     if changes[0] != changes[1]:
-        return "the pull request's changes differ from the judged changes"
+        # Independent edits in the same file change both blob IDs. Accept
+        # only the exact tree of a clean merge of the two known tips.
+        rc, expected, _ = repo.try_git("merge-tree", "--write-tree", judged_sha, ref)
+        if rc or not COMMIT.fullmatch(expected):
+            return "the pull request's changes differ from the judged changes"
+        rc, actual, _ = repo.try_git("rev-parse", "--verify", f"{head}^{{tree}}")
+        if rc or actual != expected:
+            return "the pull request's changes differ from the judged changes"
     return ""
 
 
