@@ -404,14 +404,14 @@ def test_unreadable_ruleset_is_not_a_pass(gh, github_repo):
     assert "HTTP 404" in msg and "gh auth login" in msg and "plan" in msg
 
 
-def test_non_admin_gets_information_without_protect_advice(gh, github_repo):
+def test_non_admin_gets_a_warning_without_protect_advice(gh, github_repo):
     t = table()
     t[REPO_VIEW]["out"]["viewerPermission"] = "WRITE"
     gh.set(t)
     c = Lines()
     check_py.check_protection(c)
     ((level, msg, fix),) = c.items
-    assert level == "info" and "Only a repository admin" in msg
+    assert level == "warn" and "only an admin of the repository" in fix
     assert "force push to main" in msg and "/kit protect" not in msg + fix
 
 

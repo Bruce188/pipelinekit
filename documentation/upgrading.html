@@ -864,9 +864,10 @@ it can be left out. Merges made in a terminal or by CI are not affected.
 request, is now refused in a command Claude runs, like <code>ALLOW_MAIN_PUSH</code>.
 <a href="hooks.html#merges-and-github-writes">Merges and GitHub writes</a> lists every
 form that is refused.</p>
-<p><code>/kit</code> now warns when the default branch of a GitHub repository you administer
-takes a force push or a deletion. <code>/kit protect</code> adds a
-<a href="installation.html#protect-the-default-branch-on-github">ruleset</a> after asking.
+<p><code>/kit</code> now warns when the default branch of a GitHub repository takes a force
+push or a deletion. <code>/kit protect</code> adds a
+<a href="installation.html#protect-the-default-branch-on-github">ruleset</a> after asking;
+only an admin of the repository can do that.
 <code>PIPELINEKIT_PROTECT_CHECK=0</code> in the environment turns the check off.</p>
 <h2 id="new-merge-gates">New merge gates</h2>
 <p><code>ship.py merge</code> checks more gates. A pull request that was open before
