@@ -55,6 +55,7 @@ CALLS = 100  # compare the two sessions over this many calls
 NOTE_TOKENS = 2_000  # what a short hand-off note adds to a fresh session
 CACHE_READ = 0.1  # weight of a re-sent (cached) token in the weekly limit
 TAIL = 4 * 1024 * 1024  # bytes read from the end for the last call
+DEFER_JOBS = 32 * 1024 * 1024  # above this size, check for a warning first
 SCAN_SECONDS = 4  # for all reading; settings.json gives the hook 10
 FULL_SHARE = 0.75  # a restart above this share of the compaction size is full
 CLOSE_SECONDS = 30 * 60  # two compactions within this leave no room either
@@ -481,7 +482,7 @@ class Session:
         return set()
 
 
-def scan(path, end, *, tail=b"", visit=True, restarts=None):
+def scan(path, end, *, tail=b"", visit=True, restarts=None, warned=-1):
     """Collect prompts and active jobs alongside the latest two restarts."""
     size = os.path.getsize(path)
     if size > transcript.MAX_TRANSCRIPT or size < len(tail):
@@ -494,9 +495,17 @@ def scan(path, end, *, tail=b"", visit=True, restarts=None):
                 fh.seek(0)
             session = Session(fh, size, tail, end)
             batches = transcript.chunks(fh, size - len(tail), tail, end)
+            # On large transcripts a full restart makes the job index wasted
+            # work. Keep the shared pass for small files and standalone scans.
+            defer = visit and restarts is not None and size > DEFER_JOBS
             found = transcript.history(
-                batches, 2, end, session.collect if visit else None
+                batches, 2, end, session.collect if visit and not defer else None
             )
+            if defer and not no_room(found, warned):
+                fh.seek(0)
+                for offset, data in transcript.chunks(fh, size - len(tail), tail, end):
+                    session.collect(offset, data)
+                transcript.in_time(end)
             if restarts is not None:
                 restarts.extend(found)
             if not session.first:
@@ -745,7 +754,9 @@ def main():
             recent = transcript.history([(prefix + cut, tail[cut:])], 2, end)
             visit = not no_room(recent, warned)
         restarts = []
-        result = scan(path, end, tail=tail, visit=visit, restarts=restarts)
+        result = scan(
+            path, end, tail=tail, visit=visit, restarts=restarts, warned=warned
+        )
         # Never combine a cached suffix with a prefix from a changed file.
         current = os.stat(path)
         if (
