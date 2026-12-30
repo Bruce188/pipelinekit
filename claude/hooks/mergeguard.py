@@ -87,7 +87,7 @@ MUTATIONS = re.compile(
     r"|mergeBranch)\b"
 )
 # A merge in code a shell reads from stdin or <(...).
-GH_PR_MERGE = re.compile(r"(?i)\bgh\b[^\n;&|]*\bpr\b[^\n;&|]*\bmerge\b")
+GH_WORD = re.compile(r"(?i)\b(?:gh|pr|merge)\b|[\n;&|]")
 RUNTIME = re.compile(r"[$`*?\[]|\{\}")  # also a glob: merg? can be merge
 # gh's commands and gh pr's: under xargs any other word may be one xargs adds.
 GH_COMMANDS = {
@@ -164,7 +164,17 @@ def merges(text: str) -> bool:
 
 def says_merge(text: str) -> bool:
     plain = re.sub(r"['\"\\]", "", text)
-    return bool(GH_PR_MERGE.search(plain) or merges(plain))
+    # Scan each segment once, even when it repeats the first two words.
+    sequence = ("gh", "pr", "merge")
+    index = 0
+    for token in GH_WORD.finditer(plain):
+        if len(token[0]) == 1:
+            index = 0
+        elif token[0].lower() == sequence[index]:
+            index += 1
+            if index == len(sequence):
+                return True
+    return merges(plain)
 
 
 def github_call(args: list[str]) -> bool:
@@ -397,7 +407,7 @@ def fetch_word(word: str, values: dict) -> str:
 
 def check_fetch(name: str, args: list[str], Block: type, cwd: str, stdin: str) -> None:
     """Check methods and bodies separately from download destinations."""
-    visible = unheaded(args)
+    visible = unheaded(name, args)
     method = ""
     payloads = []
     urls = []
@@ -410,8 +420,8 @@ def check_fetch(name: str, args: list[str], Block: type, cwd: str, stdin: str) -
         if m := METHOD.match(a):
             skip = not m[1]
             method = (m[1] or (visible[i + 1] if i + 1 < len(visible) else "")).upper()
-        elif name == "wget" and a.startswith("-T"):
-            skip = a == "-T"
+        elif name == "wget" and re.match(r"^-[^-]", a):
+            continue
         elif body_flag := BODY.match(a):
             flag = a.partition("=")[0] if a.startswith("--") else body_flag[0]
             skip = a == flag
@@ -460,14 +470,18 @@ def check_fetch(name: str, args: list[str], Block: type, cwd: str, stdin: str) -
         )
 
 
-def unheaded(args: list[str]) -> list[str]:
+def unheaded(name: str, args: list[str]) -> list[str]:
     """curl's or wget's words without header and login values."""
+    # curl -O uses the remote name. wget -O consumes a destination.
+    output = r"^-[fsSLOkIv]*o" if name == "curl" else r"^-[qvd]*[OoT]"
     out: list[str] = []
     skip = False
     for a in args:
         if skip:
             skip = False
-        elif a in HEADER_FLAGS or a in ("-o", "-O", "--output", "--output-document"):
+        elif flag := re.match(output, a):
+            skip = flag.end() == len(a)
+        elif a in HEADER_FLAGS or a in ("--output", "--output-document"):
             skip = True
         elif not a.startswith(
             ("-H", "--header=", "--user=", "--output=", "--output-document=", "-o")
@@ -652,7 +666,7 @@ def check(  # noqa: N803
         raise Block(
             "an alternate gh configuration can change aliases",
             "parse.unparsable",
-            step=STEP_UNKNOWN,
+            step="omit GH_CONFIG_DIR and XDG_CONFIG_HOME and spell out the gh command.",
         )
     expansion = alias(words[0][1]) if words and not depth else ""
     known = (

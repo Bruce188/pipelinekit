@@ -20,7 +20,7 @@ import posixpath
 import re
 from urllib.parse import unquote
 
-from shellwords import DYN, runtime
+from shellwords import DYN, Expands, runtime
 
 # gh api flags that take a value: the next word, `--flag=value` or `-Xvalue`.
 VALUE_LONG = {
@@ -65,6 +65,8 @@ def splits(word: str) -> bool:
 
 
 def unknown_argument(word: str, field: bool = False) -> bool:
+    if runtime(word) >= 0 and re.search(r"\$(?:@|\{(?:@|\w+\[@\]))", word):
+        return True
     # gh treats the value of a named field as data.
     key, eq, _ = word.partition("=")
     if field and eq and key and not UNKNOWN.search(key):
@@ -86,7 +88,11 @@ def read_api(args: list[str], Block: type) -> tuple[str, str, list[str], str | N
             raise Block(
                 "a gh api argument can expand to options",
                 "parse.unparsable",
-                step=STEP_UNKNOWN,
+                step=(
+                    'quote the endpoint for a read, as in gh api "repos/$REPO/pulls".'
+                    if not endpoint and not method and a.startswith("repos/")
+                    else STEP_UNKNOWN
+                ),
             )
         if a == "--":
             endpoint = endpoint or (args[i] if i < len(args) else "")
@@ -129,6 +135,10 @@ def read_api(args: list[str], Block: type) -> tuple[str, str, list[str], str | N
                 r"branch=(?:null|true|false|-?\d+)", value
             ):
                 value = "branch="
+            # Slicing an attached flag strips the expansion marker.
+            if runtime(a) >= 0 and runtime(value) < 0:
+                value = Expands(value)
+                value.at = runtime(a) - (len(a) - len(value))
             fields.append(value)
         elif name == "--input":
             body = value

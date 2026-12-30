@@ -1134,7 +1134,7 @@ def walk(
                 later(ctx, check_git, argv, where, local)
             elif name in ("docker", "podman") and "docker" in groups:
                 later(ctx, check_docker, argv, run_cwd)
-            elif name in ("gh", "gh.exe") and groups & MERGES:
+            elif name.lower() in ("gh", "gh.exe") and groups & MERGES:
                 from mergeguard import check
 
                 check(

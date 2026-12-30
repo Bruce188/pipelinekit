@@ -95,7 +95,7 @@ gh api repos/OWNER/REPO/pulls/NUMBER --jq .merged
 
 Some calls to GitHub are refused as `parse.unparsable`, because the part that decides whether they write is known only at run time:
 
-- an unquoted variable as an argument of `gh api` (`gh api $E`), as it can expand to options. A quoted endpoint of a read passes (`gh api "$E"`)
+- an unquoted variable as an argument of `gh api` (`gh api $E`), as it can expand to options. Even quoted, `$@` and `${ARGS[@]}` can supply multiple options and are refused. A quoted scalar endpoint of a read passes (`gh api "$E"`)
 - a write whose endpoint or method is a variable, and a GraphQL query from a file or a variable. A query written out may take its variables from the command line (`-F number="$N"`)
 - a curl or wget call to GitHub's API with options from a variable (`curl $OPTS ...`), or a write to a URL from one. A read with a variable in the path passes
 - a gh command word with a wildcard, or one that `xargs` fills in
@@ -110,6 +110,7 @@ A merge through a tool that is not Bash, such as one of a GitHub MCP server, is 
 
 `bash-guard.py` stops mistakes. It is not a sandbox: someone who hides a command on purpose gets past it. The git hooks and branch protection on the server cover what it misses. It does not see:
 
+- indirect changes to gh’s `config.yml` by a program it runs. The guard reads saved aliases before the line runs and refuses direct writes to the settings file
 - the content of a script file (`bash deploy.sh`, `npm run release`)
 - code for another interpreter (`python3 -c`, `node -e`), except a pull request merge in it
 - where `curl -X PUT "$URL"` sends a write when the line gives no sign of GitHub. Such curl and wget calls pass. The guard checks for a GitHub host, token, `gh auth token`, an API path such as `/graphql` or `/repos/o/r/pulls/5/merge`, and addresses assigned on the line
@@ -196,11 +197,11 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `fetch.substitution` | `bash-guard` | block | Downloaded code run through substitution, as in `bash -c "$(curl ...)"` |
 | `fetch.process-substitution` | `bash-guard` | block | Downloaded code run through process substitution, as in `bash <(curl ...)` |
 | `sql.destructive` | `bash-guard` | ask | `DROP` or `TRUNCATE` sent to a database client |
-| `gh.refs-write` | `bash-guard` | block | `gh api` that creates, moves or deletes a git ref (`git/refs` also written `git%2Frefs` or `git//refs`, as for the paths of the three rows below, with `-X`/`--method` PATCH, PUT, POST or DELETE, or fields that make it a POST), or a GraphQL `createRef`, `updateRef(s)` or `deleteRef` mutation: a branch moved past the git hooks and the push rules. A contents write through `gh api`, curl or wget must name a readable `branch` other than `main` or `master`. Omitting it writes to the default branch |
-| `gh.ruleset-write` | `bash-guard` | block | `gh api` that creates, changes or deletes a ruleset (`rulesets`, of a repository or an organization), or a GraphQL ruleset mutation |
-| `gh.protection-write` | `bash-guard` | block | `gh api` that changes or removes classic branch protection (`branches/<branch>/protection` and below), or a GraphQL branch protection rule mutation |
-| `gh.pr-merge` | `bash-guard` | block | A pull request merge outside `ship.py merge`: see [merges and GitHub writes](#merges-and-github-writes). A push that would merge one is `pre-push.pr-merged-by-push` |
-| `fetch.pr-merge` | `bash-guard` | block | curl or wget sent to the same merge endpoints, or with the same mutations |
+| `gh.refs-write` | `bash-guard` | block | `gh api`, curl or wget that creates, moves or deletes a git ref (`git/refs` also written `git%2Frefs` or `git//refs`, as for the paths of the three rows below, with `-X`/`--method` PATCH, PUT, POST or DELETE, or fields that make it a POST), or a GraphQL `createRef`, `updateRef(s)` or `deleteRef` mutation: a branch moved past the git hooks and the push rules. A contents write through `gh api`, curl or wget must name a readable `branch` other than `main` or `master`. Omitting it writes to the default branch |
+| `gh.ruleset-write` | `bash-guard` | block | `gh api`, curl or wget that creates, changes or deletes a ruleset (`rulesets`, of a repository or an organization), or a GraphQL ruleset mutation |
+| `gh.protection-write` | `bash-guard` | block | `gh api`, curl or wget that changes or removes classic branch protection (`branches/<branch>/protection` and below), or a GraphQL branch protection rule mutation |
+| `gh.pr-merge` | `bash-guard` | block | A pull request merge outside `ship.py merge`: an unreadable command can trigger `parse.unparsable`. See [merges and GitHub writes](#merges-and-github-writes). A push that would merge one is `pre-push.pr-merged-by-push` |
+| `fetch.pr-merge` | `bash-guard` | block | curl or wget sent to the same merge endpoints, or with the same mutations. An unreadable GitHub request can trigger `parse.unparsable` |
 | `wait.poll-loop` | `bash-guard` | warn | A waiting loop: a `while`/`until` loop that sleeps, spins idle on a command or breaks out of `while true`/`until false`, or a `for` loop that sleeps and breaks. The command runs |
 | `bare-repo.marker` | `block-bare-repo-markers` | block | A file that would complete a bare git repository |
 | `loop.report` | `block-bare-repo-markers` | block | A judge loop stop report written before the loop passes its checks or missing a follow-up issue number |
