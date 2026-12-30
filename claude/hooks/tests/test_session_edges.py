@@ -73,3 +73,29 @@ def test_cleanup_preserves_declined_offer_for_resumed_session(home, tmp_path):
     assert run(home, path, session="other")
     append(path, boundary(), call(155_000))
     assert "decision" not in run(home, path)
+
+
+def test_append_during_scan_cannot_replay_an_old_restart(
+    home, tmp_path, monkeypatch, capsys
+):
+    import runpy
+
+    path = transcript(tmp_path, boundary(100_000), call(90_000))
+    hook = runpy.run_path(str(home / "fresh-session.py"))
+    env = hook["main"].__globals__
+    payload = {"session_id": "s1", "transcript_path": str(path)}
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setitem(env, "hook_input", lambda: payload)
+
+    def growing_scan(*args, **kwargs):
+        path.write_bytes(
+            path.read_bytes()
+            + path.read_bytes()
+            .replace(b"10:00:", b"12:00:")
+            .replace(b"89000", b"29000")
+        )
+        return hook["scan"](*args, **kwargs)
+
+    monkeypatch.setitem(env, "scan", growing_scan)
+    hook["main"]()
+    assert capsys.readouterr().out == ""

@@ -706,7 +706,8 @@ def main():
     if not isinstance(path, str) or not os.path.isfile(path):
         return
     end = time.monotonic() + SCAN_SECONDS
-    length = os.path.getsize(path)
+    initial = os.stat(path)
+    length = initial.st_size
     if length > transcript.MAX_TRANSCRIPT:
         return
     prefix = max(0, length - TAIL)
@@ -745,6 +746,14 @@ def main():
             visit = not no_room(recent, warned)
         restarts = []
         result = scan(path, end, tail=tail, visit=visit, restarts=restarts)
+        # Never combine a cached suffix with a prefix from a changed file.
+        current = os.stat(path)
+        if (
+            not os.path.samestat(initial, current)
+            or current.st_size != length
+            or current.st_mtime_ns != initial.st_mtime_ns
+        ):
+            return
         if result is None:
             if visit:
                 with contextlib.suppress(OSError):
