@@ -101,7 +101,10 @@ OPEN = (
     r"|`(?:u(?:\{[^{}\r\n]*)?)?|%[0-9a-zA-Z]{0,5}|&[#0-9a-zA-Z]*"
 )
 BYTES = r"[\xc2-\xf4][\x80-\xbf]{0,2}"
-END = rf"[^\S\r\n]*(?:[{TAIL}]+[^\S\r\n]*)?(?:\r\n?|\n)"
+# Anchor the optional tail at its first and last non-space marks. Otherwise
+# every partition of a run of spaces is tried before rejecting the line.
+EDGE = rf"[{TAIL.strip()}]"
+END = rf"[^\S\r\n]*(?:{EDGE}(?:[{TAIL}]*{EDGE})?[^\S\r\n]*)?(?:\r\n?|\n)"
 OPEN_LINE = re.compile(
     rf"(?:{OPEN})(?={END})|{BYTES}(?={END}{LEAD}(?:[\r\n]{LEAD})*[\x80-\xbf])"
 )
