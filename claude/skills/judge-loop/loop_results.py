@@ -214,7 +214,7 @@ def places(text):
             found.add((kind, name, ""))
             if document:
                 path = plain(document[1]).removeprefix("./")
-                found.add((kind, f"{path} {name}", ""))
+                found.add((f"document {kind}", f"{path} {name}", ""))
     return frozenset(found)
 
 

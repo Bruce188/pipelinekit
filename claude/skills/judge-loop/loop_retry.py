@@ -483,9 +483,10 @@ def spots(named):
 
 
 def apart(one, two):
-    """True when both name the same kind of place and share none."""
+    """A shared file cannot cancel conflicting steps, or vice versa."""
     one, two = spots(one), spots(two)
-    return one.isdisjoint(two) and not {k for k, _ in one}.isdisjoint(k for k, _ in two)
+    common = {k for k, _ in one} & {k for k, _ in two}
+    return bool(common - {k for k, _ in one & two})
 
 
 def match_of(role, entry, item, same_id, exact):
