@@ -148,11 +148,21 @@ def random_body(rng):
 
 def ordinary_paragraph(md, body):
     # The generator puts one declaration last, without issue introductions.
-    # Require a blank separator independently of the Markdown token type.
     lines = body.splitlines()
     tokens = md.parse(body)
     if len(lines) > 1 and lines[-2].strip():
-        return False
+        # A standalone item can start coverage only after ordinary prose.
+        # Check the new item independently with markdown-it. Ship also
+        # excludes ambiguous markup and code in the surrounding block.
+        from ship_blocks import visible_lines
+
+        previous = list(visible_lines(body))[-2]
+        if previous[3]:
+            return False
+        if not any(
+            t.type == "list_item_open" and t.map[0] == len(lines) - 1 for t in tokens
+        ):
+            return False
     quoted = items = 0
     for token in tokens:
         if token.tag == "li":
