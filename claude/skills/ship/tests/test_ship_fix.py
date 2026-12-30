@@ -209,7 +209,7 @@ def test_a_new_stack_that_ended_passes(sb):
     [
         ([item("money", pr=7)], {}, True),
         ([], {"round": 1, "reasons": ["a"]}, True),
-        ([item("money", pr=9)], {}, False),
+        ([item("money", pr=9)], {}, True),
     ],
     ids=["an item at it", "T3 has not read", "an item above it"],
 )
@@ -229,7 +229,7 @@ T3_CALLED = {"round": 1, "reasons": ["a"]}
 
 
 @pytest.mark.parametrize(
-    ("items", "t3"), [([item("money", pr=7)], {}), ([], T3_CALLED)]
+    ("items", "t3"), [([item("money", pr=7)], {}), ([], T3_CALLED), ([], {})]
 )
 def test_a_new_stack_out_of_tokens_waits_for_the_user_too(sb, items, t3):
     path = new(sb, "spent", items, "other", [mine()], tier3=t3)

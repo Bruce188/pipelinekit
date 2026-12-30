@@ -287,7 +287,7 @@ def stack_gate(repo, pr, gate):
         left = open_at_or_below(st, set(numbers[: k + 1]))
         outcome, new = st.get("outcome"), st["schema"] == 2
         unread = new and outcome in UNFINISHED and t3_left(st)
-        if new and outcome in ("blocked", "spent") and (left or unread):
+        if new and outcome in ("blocked", "spent"):
             result = gate(
                 NAME,
                 "fail",
