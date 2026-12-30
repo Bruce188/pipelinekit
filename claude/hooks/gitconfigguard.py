@@ -544,7 +544,6 @@ def check_alias_def(
     ctx: dict,
     deeper: Callable,
     check_setting: Callable,
-    read_commit: Callable,
     check_git: Callable,
     Block: type,
 ) -> None:
@@ -565,7 +564,7 @@ def check_alias_def(
         if skips_hooks(args, sub):
             raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
         if sub == "commit":
-            read_commit(args)
+            read_commit(args, Block)
         if sub == "push" and args:
             with deeper(ctx):
                 check_git(["git", *words], cwd, ctx)
