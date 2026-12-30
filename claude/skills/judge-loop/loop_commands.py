@@ -19,6 +19,12 @@ from loop_rounds import *
 def next_text(loop):
     """What comes next for this loop, the text after "Next: "."""
     st = loop.st
+    if (
+        st["outcome"] == "spent"
+        and st["pending"]
+        and not st["pending"].get("replacing")
+    ):
+        return usage_next(st) if waits_for_usage(st) else "loop.py brief."
     if st["outcome"] != "open":
         return closing_line(loop).split(" Next: ", 1)[1]
     if st["pending"]:
@@ -128,6 +134,7 @@ def cmd_status(args):
         say(json.dumps(none, sort_keys=True))
         return 0
     st = loop.st
+    restored = restored_input(loop)
     data = status_data(loop)
     if args.json:
         data["unbuilt_plans"] = list(data["unbuilt_plans"])
@@ -152,8 +159,10 @@ def cmd_status(args):
             say(cost_line(st, cost=data["cost"]))
         if st.get("sweep"):
             say(sweep_text(st))
-    for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
-        say(line)
+    if len(data["scorecard"]) != len(st["rounds"]):
+        raise Exit(2, "Refused: the scorecard does not match the counted rounds.")
+    for i, rnd in enumerate(st["rounds"]):
+        say(data["scorecard"][i])
         if labels_line(rnd):
             say(labels_line(rnd))
         for text in calls_lines(st, rnd):
@@ -181,6 +190,8 @@ def cmd_status(args):
     say_unbuilt_plans(ctx, data["unbuilt_plans"])
     if stop_now(st):
         say(stop_line(st))
+    if restored:
+        raise Exit(0, f"STOP: the briefed input is back. Next: {next_text(loop)}")
     if st["outcome"] != "open":
         raise Exit(0, closing_line(loop))
     judges = round_judges(st)
@@ -300,6 +311,10 @@ def cmd_resume(args):
         budget = st["token_budget"]
         budget["limit"] = min(budget["limit"] + more, int(MAX_TOKENS))
     if st["outcome"] == "spent":
+        if loop.kind != "build":
+            document = brief_inputs(loop, st["agents"])
+            price_input(st, len(document))
+            restored_input(loop, document)
         st["outcome"] = "open"
     else:
         st["outcome"], st["streak"], st["final"] = "open", 0, False
@@ -307,20 +322,22 @@ def cmd_resume(args):
         passed = st.setdefault("passed_stops", [])
         if stopped["rule"] not in passed:
             passed.append(stopped["rule"])
-    if over_budget(st):
+    saved = saved_meta(loop)
+    if over_budget(st, saved):
         larger = "a larger --tokens N" if more else "--tokens N, the weighted tokens "
         raise Exit(
             2,
             f"Refused: {limit_text(st['token_budget']['limit'])} weighted tokens do "
-            f"not cover the next round: {amount_text(spent(st)[0])} used, the next "
-            f"round about {amount_text(next_cost(st))}. Next: the same command with "
+            f"not cover the next round: {amount_text(spent(st, saved)[0])} used, "
+            f"the next round about {amount_text(next_cost(st, saved))}. "
+            "Next: the same command with "
             + (larger if more else larger + "the user adds")
             + ".",
         )
     add_note(st, "resume", note)
     save_with_report(loop)
     if more:
-        say(cost_line(st))
+        say(cost_line(st, cost=cost_data(st, saved)))
     left = st["budget"] - len(st["rounds"])
     raise Exit(
         0,
@@ -343,6 +360,7 @@ def cmd_accept(args):
             "Next: judge a round, or loop.py abandon.",
         )
     note = given(args.note, "--note")
+    keep_saved_cost(loop)
     st["outcome"], st["pending"] = "accepted", {}
     add_note(st, "accept", note)
     loop.save()

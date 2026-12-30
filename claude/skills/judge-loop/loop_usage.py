@@ -81,7 +81,7 @@ def round_used(st, rnd) -> int:
     """The weighted tokens the judges of a counted round used: what save
     --tokens gave, the estimate where none was given."""
     given = rnd.get("tokens") or {}
-    tokens_in = (st.get("token_budget") or {}).get("input")
+    tokens_in = rnd.get("input", (st.get("token_budget") or {}).get("input"))
     first = round_first(st, rnd)
     total = 0
     for judge in readers(rnd):
@@ -139,16 +139,16 @@ def wave_need(st, kind, judges, modes=None):
         need = -(-used * len(judges) // ran)
         source = f"round {rnd['n']}, {how} of the {kind} panel"
     budget = st.get("token_budget")
-    if budget and (whole or not rnd):
+    if budget and (
+        whole or not rnd or budget["input"] > rnd.get("input", budget["input"])
+    ):
         first = whole or not st["rounds"] or bool(st.get("final"))
         guess = round_cost(judges, budget["input"], first)
         if not rnd:
             need, source = guess, "the estimate, no round of this panel yet"
         elif guess > need:
-            need, source = (
-                guess,
-                f"the estimate of a whole read, above round {rnd['n']}",
-            )
+            what = "a whole read" if whole else "the larger input"
+            need, source = guess, f"the estimate of {what}, above round {rnd['n']}"
     return need, source
 
 

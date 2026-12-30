@@ -323,32 +323,46 @@ def round_first(st, rnd):
     return rnd["n"] == 1 or (combines(st) and panel_of(st, rnd) == "full")
 
 
-def spent(st, saved=None):
+def price_input(st, nbytes):
+    """Keep the original estimate for rounds written before sizes were recorded."""
+    budget = st["token_budget"]
+    for rnd in st["rounds"]:
+        rnd.setdefault("input", budget["input"])
+    if st["pending"]:
+        st["pending"].setdefault("input", budget["input"])
+    budget["input"] = nbytes // BYTES_PER_TOKEN
+
+
+def spent(st, saved=None, *, history=True):
     """(weighted tokens so far, judge runs, runs estimated): what each judge's
     save --tokens gave, the estimate where none was given."""
-    tokens_in = st["token_budget"]["input"]
+    current = st["token_budget"]["input"]
     runs = []
-    for rnd in st["rounds"]:
+    for rnd in st["rounds"] if history else ():
         given = rnd.get("tokens") or {}
         first = round_first(st, rnd)
-        runs.extend((judge, given.get(judge), first) for judge in readers(rnd))
+        size = rnd.get("input", current)
+        runs.extend((judge, given.get(judge), first, size) for judge in readers(rnd))
     # Status also counts saved answers until round moves them into history.
     if saved:
         first = not st["rounds"] or bool(st.get("final"))
-        runs.extend((j, meta.get("tokens"), first) for j, meta in saved.items())
-    total = guessed = 0
-    for judge, tokens, first in runs:
+        size = st["pending"].get("input", current)
+        runs.extend((j, meta.get("tokens"), first, size) for j, meta in saved.items())
+    total, previous, guessed = st.get("uncounted", (0, 0, 0))
+    for judge, tokens, first, tokens_in in runs:
         if tokens_ok(tokens, False):
             total += tokens
         else:
             guessed += 1
             total += run_cost(tokens_in, is_combined(judge), first)
-    return total, len(runs), guessed
+    return total, previous + len(runs), guessed
 
 
 def next_cost(st, saved=()):
     """The estimate of the next round, or the runs left in the one briefed."""
     first = not st["rounds"] or bool(st.get("final"))
+    if st["pending"].get("replacing"):
+        return round_cost(next_judges(st), st["token_budget"]["input"], first)
     modes = st["pending"].get("modes", {})
     judges = [
         j for j in round_judges(st) if j not in saved and modes.get(j) != "skipped"
@@ -356,12 +370,12 @@ def next_cost(st, saved=()):
     return round_cost(judges, st["token_budget"]["input"], first)
 
 
-def over_budget(st):
+def over_budget(st, saved=None):
     """True when the next round would take the loop past its token budget."""
     budget = st.get("token_budget")
     if not budget:
         return False
-    return spent(st)[0] + next_cost(st) > budget["limit"]
+    return spent(st, saved)[0] + next_cost(st, saved or ()) > budget["limit"]
 
 
 def cost_line(st, ahead=True, cost=None):
@@ -374,7 +388,11 @@ def cost_line(st, ahead=True, cost=None):
     )
     text += f", {guessed} estimated)" if guessed else ")"
     if ahead and cost["next_round"]:
-        what = "the rest of this round" if st["pending"] else "the next round"
+        what = (
+            "the rest of this round"
+            if st["pending"] and not st["pending"].get("replacing")
+            else "the next round"
+        )
         text += f"; {what} about {amount_text(cost['next_round'])}"
     steps = (st.get("sweep") or {}).get("steps", [])
     swept = sum(step.get("tokens") or 0 for step in steps)
@@ -398,28 +416,34 @@ def cost_data(st, saved=None):
     }
 
 
-def spent_line(st):
-    total = spent(st)[0]
+def spent_line(st, saved=None):
+    total = spent(st, saved)[0]
     rounds = (
         " --rounds N"
         if len(st["rounds"]) >= st["budget"] and not st.get("final")
         else ""
     )
+    alternatives = (
+        ", accept or abandon"
+        if st["rounds"]
+        else " or loop.py abandon --note <summary>"
+    )
     return (
         f"STOP: the token budget is reached: {amount_text(total)} of "
         f"{limit_text(st['token_budget']['limit'])} weighted tokens used, and the next "
-        f"round (about {amount_text(next_cost(st))}) would pass it. Next: ask the user "
+        f"round (about {amount_text(next_cost(st, saved or ()))}) would pass it. "
+        "Next: ask the user "
         "whether to spend more (the skill's options for the token budget); then "
-        f"loop.py resume --tokens N{rounds}, accept or abandon."
+        f"loop.py resume --tokens N{rounds} --note <summary>{alternatives}."
     )
 
 
-def stop_at_budget(loop):
+def stop_at_budget(loop, saved=None):
     """Ask before spending more, even when the fitted round cap also ran out."""
     st = loop.st
     if st["outcome"] not in ("open", "budget", "blocked", "ask") or stop_now(st):
         return False
-    if not over_budget(st):
+    if not over_budget(st, saved):
         return False
     st["outcome"] = "spent"
     return True
