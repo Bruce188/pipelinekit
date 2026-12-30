@@ -3,9 +3,6 @@
 GitHub reads `git%2Frefs` as `git/refs`, so ghguard.py and mergeguard.py read
 an endpoint through one function, ghguard.path_of()."""
 
-import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -65,42 +62,31 @@ OTHERS = [
 ]
 
 
-def rule(cmd, cwd):
-    p = subprocess.run(
-        [str(HOOKS / "bash-guard.py")],
-        input=json.dumps({"tool_input": {"command": cmd}, "cwd": str(cwd)}),
-        capture_output=True,
-        text=True,
-        env={**os.environ, "PIPELINEKIT_LOG": "0", "GH_CONFIG_DIR": str(cwd)},
-    )
-    if p.returncode == 0:
-        assert p.stdout == "", p.stdout
-        return ""
-    head = p.stderr.splitlines()[0]
-    return head[head.rindex("[") + 1 : -1]
-
-
 @pytest.mark.parametrize("path,want", WRITES)
-def test_a_write_to_a_path_written_another_way_is_refused(path, want, tmp_path):
-    assert rule(f"gh api -X PATCH '{path}'", tmp_path) == want
-    assert rule(f"gh api '{path}' -f a=b", tmp_path) == want
+def test_a_write_to_a_path_written_another_way_is_refused(
+    path, want, tmp_path, guard_verdict
+):
+    assert guard_verdict(f"gh api -X PATCH '{path}'", tmp_path) == "block " + want
+    assert guard_verdict(f"gh api '{path}' -f a=b", tmp_path) == "block " + want
 
 
 @pytest.mark.parametrize("path", [p for p, r in WRITES if r != "gh.pr-merge"])
-def test_a_read_of_the_same_path_passes(path, tmp_path):
-    assert rule(f"gh api '{path}'", tmp_path) == ""
-    assert rule(f"gh api -X GET '{path}' -f per_page=5", tmp_path) == ""
+def test_a_read_of_the_same_path_passes(path, tmp_path, guard_verdict):
+    assert guard_verdict(f"gh api '{path}'", tmp_path) == "allow"
+    assert guard_verdict(f"gh api -X GET '{path}' -f per_page=5", tmp_path) == "allow"
 
 
 @pytest.mark.parametrize("path", OTHERS)
-def test_a_write_elsewhere_passes(path, tmp_path):
+def test_a_write_elsewhere_passes(path, tmp_path, guard_verdict):
     fields = "branch=feat" if "/contents/" in path else "a=b"
-    assert rule(f"gh api -X POST '{path}' -f {fields}", tmp_path) == ""
+    assert guard_verdict(f"gh api -X POST '{path}' -f {fields}", tmp_path) == "allow"
 
 
-def test_an_encoded_graphql_endpoint_is_read_as_graphql(tmp_path):
+def test_an_encoded_graphql_endpoint_is_read_as_graphql(tmp_path, guard_verdict):
     query = "query='mutation { deleteRef(input: {refId: 1}) { x } }'"
-    assert rule(f"gh api graph%71l -f {query}", tmp_path) == "gh.refs-write"
+    assert (
+        guard_verdict(f"gh api graph%71l -f {query}", tmp_path) == "block gh.refs-write"
+    )
 
 
 def test_path_of():
