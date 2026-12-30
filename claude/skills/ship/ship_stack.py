@@ -362,8 +362,9 @@ def stopped(repo, args, top, pairs, i, failed):
     pr = pairs[i]
     head, base = name(pr["head"]), name(pr["base"])
     left = ", ".join(name(p["head"]) for p in pairs[i:])
+    reason = str(failed).rstrip(".")
     lines = [
-        f"STOP: Stopped at {head} (#{pr['number']}): merging {base} into it: {failed}.",
+        f"STOP: Stopped at {head} (#{pr['number']}): merging {base} into it: {reason}.",
         f"Left: {left}",
     ]
     if isinstance(failed, Failed) and failed.by_hand:
