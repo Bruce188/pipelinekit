@@ -5,10 +5,9 @@ An export can land in a public repository. Every text in it goes through
 almost nothing here has to read codes. Only the separators of a Windows path look
 like codes; such a line goes when they read as something private. A code or a name
 cut over lines is found behind what `LEAD` says a line can start with. In the
-other lines home folders, temporary and
-mounted folders, e-mail addresses, tokens, and the login and host name of the
-machine become short marks. No mark is longer than what it stands for, so a
-text stays within the length the judge loop reads back. `left` names what is
+other lines home, temporary and mounted folders, mail addresses, tokens, and the
+login and host name become short marks, never longer than what they stand for, so
+a text stays within the length the judge loop reads back. `left` names what is
 still there; the export stops on it.
 """
 
@@ -44,9 +43,9 @@ def tree(words):
 
 H = "[0-9a-fA-F]"
 ENTITY = tree({name.rstrip(";") for name in html.entities.html5})
-# One character written as a code. Each form runs on to the end of its code, so
-# that `split_codes` sees one that goes on after a line break. \Ub needs all its
-# digits or the end of the line: \Ubuntu is a folder.
+# One character written as a code, to its end, so that `split_codes` sees one that
+# goes on after a line break. \Ub needs all its digits or the end of the line:
+# \Ubuntu is a folder.
 CODED = re.compile(
     rf"\\(?<!\\\\)\\*(?:[xX]{H}{{1,2}}|u+{H}{{1,4}}|U(?:{H}{{8}}|{H}{{1,7}}(?![^\r\n]))"
     r"|[xXuUNo]\{(?:[^{}\r\n]*\})?"
@@ -66,15 +65,15 @@ CODE_START = re.compile(r"[\\%&`\xc2-\xf4]")
 BREAK = re.compile(r"(\r\n|\r|\n)")
 
 # What a line can hold before its own words: marks of a diff, a quote, a comment,
-# a list or a table, several in a row too. A ; or % prefix requires a space. Every
-# check that reads over a line break, or at the start of a line, takes it from here.
+# a list or a table, several in a row too. Every check at or over a line start
+# takes it from here. A ; or % needs a space.
 BLANK = r"[ \t\xa0\u1680\u2000-\u200a\u202f\u205f\u3000]"
 MARKER = (
     rf"""(?:{BLANK}|[+\-<>#/*|"':!~$•‣◦▪·–—]|[0-9]{{1,4}}[.)]{BLANK}"""
     rf"""|\[[ xX]\]{BLANK})"""
 )
-# A number before a colon might complete a code, or belong to a login.
-# Keep the original reading as well as the one without the prompt.
+# A number before a colon might complete a code, or belong to a login. Keep the
+# reading with the prompt as well.
 PROMPT = re.compile(rf"(?:[;%]|\.\.\.|PS [A-Za-z]:\\>|[0-9]{{1,4}}:){BLANK}")
 LEAD = rf"(?:{MARKER}|{PROMPT.pattern})*"
 LINE_LEAD = re.compile(LEAD)
@@ -84,8 +83,8 @@ TAIL = " \t\"'|+"
 # A break that is no line of its own in an editor.
 SOFT = r"\v\f\x1c-\x1e\x85\u2028\u2029"
 SOFT_BREAK = re.compile(f"[{SOFT}]+")
-# The start of a code at the end of a line: it can go on in the next one. Letters
-# such as \xe9 are common, so there the next line has to go on with a byte.
+# The start of a code at the end of a line. Letters such as \xe9 are common, so
+# there the next line has to go on with a byte.
 OPEN = (
     r"\\(?<!\\\\)\\*(?:[xXuUNo]\{[^{}\r\n]*|[0-9a-zA-Z]{0,9})"
     r"|`(?:u(?:\{[^{}\r\n]*)?)?|%[0-9a-zA-Z]{0,5}|&[#0-9a-zA-Z]*"
@@ -111,8 +110,10 @@ PART = r"[^\\/\s\"'`<>|:*?,;()\[\]{}]+"
 REST = rf"(?:[\\/]+{PART})*"
 # file:///x is the path /x.
 FILE_URL = re.compile(r"\bfile:(?!//(?:[\s\"'`]|\Z))(?://)?(?=[\\/])", re.I)
-# A mark of a diff, a comment or a script's first line right before a path, at the
-# start of a line.
+# The others are source text: they stay, but the scan reads them as //.
+BARE_URL = re.compile(r"\bfile:(?=//)", re.I)
+HOME_LEFT = re.compile(r"[\\/](?:home|users)[\\/]+[^\\/\s]", re.I)
+# A mark of a diff, a comment or a script right before a path that starts a line.
 MARKED = re.compile(
     rf"^(?=\S){LEAD}(?:(?<=[+\-<>#*|!])(?<!\*\*)(?=[\\/])|(?=[A-Za-z]:[\\/]))", re.M
 )
@@ -120,11 +121,11 @@ MARKED = re.compile(
 SHARE = rf"\\{{2,}}{PART}(?:\\+[A-Za-z]\$)?"
 DRIVE = "(?:(?:cygdrive/)?[a-z]/)?"
 CAPITAL = r"(?!_)[^\W\da-z]"
-# Unknown names require a filesystem signal. In particular, lowercase
-# /users/ is common in API routes, and prose after a path is not a name.
+# Unknown names need a filesystem signal: lowercase /users/ is common in API
+# routes, and prose after a path is not a name.
 HOME = re.compile(
-    # A compiler flag, the line number of a grep and a remote editor authority also
-    # introduce absolute paths. Ordinary repository components never do.
+    # A compiler flag, a grep's line number and a remote editor authority also
+    # introduce absolute paths, repository components never do.
     r"""(?=[\\/v]|[A-Za-z]:)(?:(?<![^\s=:("'<>|\x60\[{,;])|(?<=-[IL])|(?<=[0-9]-)|(?<=[\s"'][+-])|vscode-remote://[^/\s]+)"""
     r"(?P<path>"
     rf"(?:[\\/]+(?:wsl\$|wsl\.localhost)[\\/]+{PART}|{SHARE})?"
@@ -140,8 +141,8 @@ HOME = re.compile(
     rf"|(?:[A-Za-z]:|{SHARE})\\+Users\\+[^\\\r\n,;]+"
     r")"
 )
-# A second separator can introduce a local path after a repository
-# component. Later starts in the same run cannot add a match.
+# A second separator can start a local path after a repository component. Later
+# starts in the same run add no match.
 RUN_START = r"(?<![\\/][\\/])"
 ROOT_HOME = re.compile(
     r"[\\/](?<![\\/][\\/][\\/])(?<![A-Za-z0-9_.].)[\\/]*root(?=[\\/])"
@@ -173,9 +174,9 @@ PLACE = re.compile(
 
 
 def marks():
-    """The marks of every script, as ranges for a set of characters: they belong to
-    the letter before them, but \\w does not match them. Above U+FFFF each range
-    costs time on every character, so two wide ones hold the scripts there."""
+    """The marks of every script, as ranges for a set of characters: \\w does not
+    match them. Above U+FFFF each range costs time on every character, so two wide
+    ones hold the scripts there."""
     ranges = []
     for code in range(0x300, 0x10000):
         if unicodedata.category(chr(code))[0] == "M":
@@ -209,10 +210,9 @@ CREDENTIALS = (
 )
 
 
-# Only explicit route contexts exempt an inferred home. Known names and
-# home prefixes are checked across the entire text, including request targets.
-# These run over every text with a home folder in it. A pattern is fast when it
-# starts with a few letters, so re.I is out and the port has a branch of its own.
+# Only explicit route contexts exempt an inferred home; known names and homes are
+# looked for everywhere. A pattern is fast when it starts with a few letters, so
+# re.I is out and the port has a branch of its own.
 def either(word):
     return "".join(f"[{c.upper()}{c.lower()}]" for c in word)
 
@@ -236,9 +236,8 @@ FOLDERS = (
     ("a local folder", PLACE, "[path]"),
     ("a local folder", PYTEST, "[path]"),
 )
-# A normal Windows path: from a drive, a share, a home folder that is hidden
-# already or the checkout, or relative with several parts. No part holds a line
-# break or a character that Windows refuses in a name.
+# A normal Windows path: from a drive, a share, a hidden home or the checkout, or
+# relative with several parts. No part holds what Windows refuses in a name.
 WORD = r"[\w$()~'-]{1,60}"
 FILE = r"[\w.$()~+@'-]{1,120}"
 FOLDER = rf"(?:\*{{1,3}}|{WORD}(?: {WORD}){{1,3}}|{FILE})"
@@ -314,9 +313,9 @@ SEEN_THROUGH = re.compile(rf"""(?=[\x1b^\\\x90-\x9f])(?:{CONTROL}|(?<!\\)\\+([/"
 
 
 COLOUR = re.compile(r"\[[0-?]*[ -/]*[A-Za-z]")
-# What stands for one space in a name: white space, or all from the last word of a
-# line to the first one of the next. A single slash before a word stays, since it
-# starts a path. One set of characters in front keeps the search fast.
+# What stands for one space in a name: white space, or all between the last word of
+# a line and the first of the next, but not a slash that starts a path. One set of
+# characters in front keeps the search fast.
 NEXT = rf"{LEAD}(?:[\r\n{SOFT}]{LEAD})*(?!(?<=[^/]/)\w)"
 SPACE = re.compile(
     rf"[\s\"'|+](?:(?<=[\r\n{SOFT}]){NEXT}"
@@ -443,10 +442,9 @@ def coded(match, masked):
 
 
 def unseen(view, layers, seen, routes):
-    """The lines of `view` that no earlier view had at the same place, and the
-    lines around each: a method such as GET can stand on the line before its route. Only
-    a name with a space in it goes over a line break in another way. `seen` holds
-    the lines of the earlier views."""
+    """The lines of `view` that no earlier view (`seen`) had at the same place, and
+    the lines around each: a method such as GET can stand on the line before its
+    route. Only a name with a space goes over a line break in another way."""
     lines = view.split("\n")
     if seen and len(lines) != len(seen[0]):
         return view, layers
@@ -609,6 +607,11 @@ def split_codes(text, masked=True, hider=None, runs=None):
                 i = bisect_right(starts, m.start()) - 1
                 bad[i] = "a coded character"
                 at = starts[i + 1] if i + 1 < len(starts) else len(view)
+        # The regex word that `coded` lets through may not keep a home readable.
+        if masked and r"\band\b" in view:
+            for i, line in enumerate(rows[::2]):
+                if r"\band\b" in line and HOME_LEFT.search(line):
+                    bad[i] = "a coded character"
     if paths:
         excluded = set(bad)
         for key in hider.misread([p for p, rows in paths.items() if rows - excluded]):
@@ -630,8 +633,8 @@ def split_codes(text, masked=True, hider=None, runs=None):
             bad.setdefault(i, "too many combining marks")
             if runs is not None:
                 runs.append((*m.span(), " " * len(m[0])))
-    # A letter code cut over a line left out now could not be found later. Both
-    # ways, as one can lead to the next.
+    # A letter code cut over a line left out now could not be found later. One can
+    # lead to the next, both ways.
     found.sort(key=lambda code: code[0].start)
     for rows, _ in [*found, *reversed(found)] if bad else ():
         if any(i in bad for i in rows):
@@ -806,8 +809,8 @@ class Hider:
         self.withheld = []  # (field, line, reason) of each line not sent
         self.read = {}  # what `misread` found for each path
         self.possible_word = lru_cache(maxsize=4096)(self.possible)
-        # Factor shared parent directories out of the alternatives. Otherwise
-        # every slash retries the same parent once per machine identifier.
+        # Factor shared parents out, or every slash retries the same one for each
+        # machine identifier.
         folders = {}
         for path in sorted(paths, key=len, reverse=True):
             parts = re.split(r"[\\/]", path)
@@ -842,8 +845,8 @@ class Hider:
         self.variants = variants | paths
         self.letters = set("".join(self.variants).lower())
         self.spaced = any(SPACE.search(n) or " " in n for n in self.variants)
-        # Every spelling keeps its longest ASCII alphanumeric run intact.
-        # A non-ASCII view may still compose or case-fold into a match.
+        # Every spelling keeps its longest ASCII run. A non-ASCII view may still
+        # compose or case-fold into a match.
         self.required = {
             max(re.findall("[a-z0-9]+", name.lower()), key=len, default="")
             for name in self.variants
@@ -853,8 +856,7 @@ class Hider:
         if not text.isascii():
             if any(word in text for word in self.required):
                 return True
-            # NFD preserves required ASCII runs even across compositions.
-            # IGNORECASE also equates dotted/dotless i and the long s.
+            # NFD keeps ASCII runs. IGNORECASE also equates dotless i and long s.
             formats = {
                 ord(c): None for c in set(text) if unicodedata.category(c) == "Cf"
             }
@@ -950,7 +952,7 @@ class Hider:
             yield 0, len(text)  # a terminal string can hide whole lines
             return
         # A line with these keeps a word in every view, as a short escape takes one
-        # letter. Each such line needs another space in the name.
+        # letter. Each needs another space in the name.
         word = re.compile("[a-z]{3}")
         width = max(len(n.split()) for n in self.variants)
         bounds = [0] * width
@@ -987,9 +989,12 @@ class Hider:
         for root in self.roots:
             whole = r"\\?/" * root.startswith("/") + spelling(root.lstrip("/"))
             text = re.sub(rf"{whole}(?:\\*/(?=\S)|(?![\w.-]))", "./", text)
-        matches = list(self.scan(text, names))
+        edits = [(*m.span(), "") for m in BARE_URL.finditer(text)]
+        view, layers = rewrite(text, (), edits)
+        found = self.scan(view, names)
+        matches = [(*place(layers, a, b), *mark) for a, b, *mark in found]
         # Reuse only a full scan with no matches, on exactly the same text.
-        if names and not matches and len(text) >= 65536:
+        if names and not matches and not edits and len(text) >= 65536:
             self.checked_text = text
         return self.marked(text, matches)
 
@@ -1008,8 +1013,8 @@ class Hider:
         possible = lru_cache(maxsize=4)(self.possible)
         seen = []
         views = dict([(text, ()), visible(text)])
-        # Only HTTP methods can make adjacent lines relevant here. Blanking
-        # short escapes cannot create a method, removing colour codes can.
+        # Only a method makes adjacent lines matter. Removing colour codes can
+        # create one, blanking short escapes cannot.
         routes = False
         for shown, layers in views.items():
             if (
@@ -1026,8 +1031,8 @@ class Hider:
                     fresh = self.hyphens(fresh, possible)
                     for start, stop, mark, what in self.matches(fresh, names, possible):
                         yield *place(below, start, stop), mark, what
-                # Folding line breaks is safe for exact identifiers only, and
-                # only a name with a space in it can go over a line break.
+                # Folding line breaks is safe for exact identifiers only, and only
+                # a name with a space needs it.
                 if self.spaced:
                     fresh, below = view, layers
                 if not possible(fresh):
@@ -1095,8 +1100,8 @@ class Hider:
             for m in self.login.finditer(view):
                 yield m.start(), m.end(), "***"[: len(m[0])], "a private name"
 
-            # Even a damaged ESC leaves the final bracket code. Only a known
-            # identifier may use this extra left boundary.
+            # A damaged ESC leaves the bracket code. Only known identifiers may use
+            # this extra left boundary.
             for code in COLOUR.finditer(view):
                 m = self.after_colour.match(view, code.end())
                 if m:

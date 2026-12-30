@@ -5,6 +5,7 @@ import json
 import random
 import re
 import unicodedata
+from itertools import product
 from time import monotonic
 
 import pytest
@@ -137,6 +138,49 @@ def test_source_examples(hider):
     assert not ship_private.left("note", text.encode(), hider=hider)
     for private in (r"\ba ", r"\nuser@example.org", f"file:///home/{LOGIN}/src"):
         assert hider.hide(private) != private
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"file://" */home/zork/src*',
+        "file:// */home/zork/src",
+        "1. file:// */home/zork/src*",
+        '> "file://" */home/zork/src*',
+        '- "file://"#/home/zork/src',
+        f"file:// {LOGIN}-/home/zork/src",
+        r"\band\b */home/zork/src",
+        r"\band\b https://x.example/a|file:///home/zork/x",
+        r"1. be it/x+file:///home/zork/x) \band\b",
+    ],
+)
+def test_home_beside_source(hider, text):
+    hidden = hider.hide(text)
+    assert "zork" not in hidden
+    if "file://" in text and "file:///" not in text and hidden != GONE:
+        assert "file://" in hidden
+    assert hider.hide(hidden) == hidden
+
+
+def test_source_prefix_hides_like_slashes(hider):
+    marks = "*#!+-<>|"
+    runs = [a + b for a in marks for b in ["", *marks]]
+    paths = ("/home/zork/src", "/Users/zork/src", r"C:\Users\zork\src")
+    for parts in product(
+        ("", "> ", "- ", "1. "), ('"file://"', "file://"), ("", " "), runs, paths
+    ):
+        text = "".join(parts)
+        hidden = hider.hide(text)
+        expected = hider.hide(text.replace("file://", "//"))
+        assert hidden.replace("file://", "//") == expected, text
+
+
+@pytest.mark.parametrize(
+    "source", ['"file://"', "file://", r"\band\b", r"\n@pytest.mark.skip"]
+)
+def test_source_stays_beside_hidden_path(hider, source):
+    assert hider.hide(source) == source
+    assert hider.hide(f"{source} /home/zork/src") == f"{source} ~/src"
 
 
 def test_changed_or_unreadable_export(hider):
