@@ -312,11 +312,20 @@ def test_an_interrupted_update_ends_the_installer(monkeypatch):
 
 
 def gone(pid):
+    # A container's PID 1 may never reap an orphaned zombie.
+    ps = subprocess.run(
+        ["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True
+    )
+    if ps.returncode == 0 and ps.stdout.strip():
+        return ps.stdout.strip().startswith("Z")
+    # Only accept a missing state if the process really disappeared.
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return True
-    return False
+    pytest.fail(
+        f"cannot read state of PID {pid}: ps exited {ps.returncode}, {ps.stderr}"
+    )
 
 
 def test_a_timeout_ends_all_the_installer_started(monkeypatch, tmp_path):

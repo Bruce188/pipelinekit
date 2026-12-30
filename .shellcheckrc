@@ -1,4 +1,6 @@
 # pipelinekit shellcheck config
 # SC1091: sourcing-without-resolve common in helpers (see docs/features-best-practices.md chore/lint-configs)
 enable=quote-safe-variables,require-variable-braces,deprecate-which
-disable=SC1091
+# SC2337: keep pipefail checking producer errors in existing grep -q pipelines.
+# Process substitution would hide those errors, including failed git history reads.
+disable=SC1091,SC2337

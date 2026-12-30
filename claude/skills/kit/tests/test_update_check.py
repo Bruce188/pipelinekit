@@ -6,6 +6,7 @@ The install comes from conftest.py; origin is a local repository.
 import json
 import os
 import subprocess
+import threading
 import time
 
 import pytest
@@ -393,12 +394,12 @@ def test_a_checkout_without_the_installer_is_named_so(tracked):
 
 
 def test_origin_is_asked_while_the_other_checks_run(tracked, monkeypatch, tmp_path):
-    # A remote that does not answer costs no time of its own: it is asked
-    # while the probes run, and they take seconds anyway.
+    # Neither call can finish until both have started.
+    overlap = threading.Barrier(2, timeout=30)
     asked = []
 
     def slow_remote(checkout, branch):
-        time.sleep(2)
+        overlap.wait()
         asked.append(branch)
         return {"state": "unreachable", "commit": ""}
 
@@ -406,13 +407,10 @@ def test_origin_is_asked_while_the_other_checks_run(tracked, monkeypatch, tmp_pa
     monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("HOME", str(tracked["kit"]["user"]))
     monkeypatch.setattr(check_py, "ask_remote", slow_remote)
-    monkeypatch.setattr(check_py, "probe", lambda c: time.sleep(2))
+    monkeypatch.setattr(check_py, "probe", lambda c: overlap.wait())
     monkeypatch.setattr(check_py, "check_environment", lambda c: None)
-    start = time.monotonic()
     c = check_py.run_checks(str(tracked["kit"]["home"]), False)
-    took = time.monotonic() - start
     assert asked == ["main"]
-    assert took < 3.5, took
     msgs = [i["msg"] for i in c.items if i["section"] == "update"]
     assert msgs and msgs[0].startswith("not checked: origin did not answer"), msgs
     c = check_py.run_checks(str(tracked["kit"]["home"]), True)
