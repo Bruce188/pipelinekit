@@ -102,7 +102,7 @@ def check_protection(c: Check) -> None:
     if "github.com" not in git_value("remote", "-v"):
         return
     try:
-        state, name, branch = protect.state(timeout=UPDATE_TIMEOUT)
+        state, name, branch, admin = protect.state(timeout=UPDATE_TIMEOUT)
     except protect.Refused as exc:
         c.add("environment", "info", f"default branch protection not checked: {exc}")
         return
@@ -113,13 +113,15 @@ def check_protection(c: Check) -> None:
             f"GitHub refuses force pushes to {branch} on {name} and its deletion",
         )
     else:
-        c.add(
-            "environment",
-            "warn",
-            f"GitHub takes a force push to {branch} on {name}, or its deletion: "
-            "nothing on GitHub protects the default branch",
-            "/kit protect adds a ruleset that refuses both (it asks first)",
+        message = (
+            f"GitHub does not refuse both a force push to {branch} on {name} and "
+            "its deletion"
         )
+        if admin:
+            fix = "/kit protect adds a ruleset that refuses both (it asks first)"
+        else:
+            fix = "only an admin of the repository can add a ruleset: ask one"
+        c.add("environment", "warn", message, fix)
 
 
 def check_project_lines(c: Check) -> None:
@@ -321,8 +323,10 @@ def store_answer(checkout: str, branch: str, answer: dict) -> None:
     }
     with contextlib.suppress(OSError):
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open(path + ".tmp", flags, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(fd, 0o600)
             json.dump(record, f)
         os.replace(path + ".tmp", path)
 
@@ -619,8 +623,9 @@ def main(argv: list[str] | None = None) -> int:
     asking.add_argument(
         "--no-remote",
         action="store_true",
-        help="do not ask the remote for updates; a stored answer is still shown "
-        "while it is fresh (24 hours, 1 hour for one that did not answer)",
+        help="do not ask the remote for updates and do not ask GitHub about the "
+        "default branch; a stored answer about updates is still shown while it is "
+        "fresh (24 hours, 1 hour for one that did not answer)",
     )
     asking.add_argument(
         "--refresh",

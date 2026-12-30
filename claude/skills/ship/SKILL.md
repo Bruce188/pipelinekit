@@ -111,7 +111,7 @@ Run it through Bash in these forms only. The only text you add is finding ids an
 | `python3 "${CLAUDE_SKILL_DIR}/ship.py" green` | did the latest CI run on the base and on the head pass; `--base BRANCH` names the base before there is a pull request |
 | `python3 "${CLAUDE_SKILL_DIR}/ship.py" combined` | check the whole open stack on a throwaway local branch. `--release BRANCH` names the release branch. Run it in the background |
 | `python3 "${CLAUDE_SKILL_DIR}/ship.py" wait` | wait until every CI check has a conclusion |
-| `python3 "${CLAUDE_SKILL_DIR}/ship.py" merge` | check every gate, wait for CI, merge; `--dry-run` checks the same and shows the command instead of running it |
+| `python3 "${CLAUDE_SKILL_DIR}/ship.py" merge` | check every gate, wait for CI, merge the checked-out branch's pull request; `merge 7` does so only when that is #7, and else merges nothing; `--dry-run` checks the same and shows the command instead of running it |
 
 Run `ship.py wait` and `ship.py merge` in the foreground with the Bash timeout set to 600000 ms (10 minutes). Keep the default `--timeout` of 420 seconds. That time covers both the initial CI wait and the watch after marking a draft ready. If the last line says checks are still running, run the same command again on the same branch. It reads the latest results and leaves the pull request unmerged while checks are pending.
 
