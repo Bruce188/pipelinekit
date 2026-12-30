@@ -6,7 +6,9 @@
                                            git, print where the reports go
   ship.py record --result pass|fail ...    store one round of the acceptance test
   ship.py wait [--timeout S] [--grace S]   return when CI on the head commit is done
-  ship.py merge [--dry-run] [--stay]       check the gates, wait for CI, merge
+  ship.py merge [NUMBER] [--dry-run] [--stay]
+                                           check the gates, wait for CI, merge;
+                                           NUMBER must be this branch's own
   ship.py park --reason TEXT [--open ID]   stop for the owner: label the pull
                                            request, open an issue for the owner
   ship.py green [--base B]                 did the latest CI run on base and head pass
@@ -29,6 +31,7 @@ import io
 import json
 import math
 import os
+import re
 import shlex
 import sys
 import time
@@ -565,8 +568,23 @@ def finish(args, repo, pr, head_due=False, followups=()):
     return 0
 
 
+def other_number(args, repo, pr):
+    """The refusal when the number given is not this branch's pull request."""
+    own = (pr or {}).get("number")
+    if args.number in (None, own):
+        return ""
+    return (
+        f"Not merged: #{args.number} is not the pull request of the checked-out "
+        f"branch {repo.branch}, which {f'is #{own}' if own else 'has none'}. Next: "
+        f"gh pr checkout {args.number}, then run ship.py merge {args.number} there."
+    )
+
+
 def cmd_merge(args, repo):
     pr = repo.pr()
+    if wrong := other_number(args, repo, pr):
+        print(wrong)
+        return EXIT_FAIL
     gates = evaluate(repo, pr, args.allow_no_checks)
     before_ci = gates[:-1]
     if verdict(before_ci) == 0 and not args.dry_run:
@@ -594,6 +612,9 @@ def cmd_merge(args, repo):
         gates[-1] = {**gates[-1], "state": "pass", "detail": gates[-1]["ready"]}
     print(render(repo, pr, gates))
     code = verdict(gates)
+    if not code and (wrong := other_number(args, repo, pr)):
+        print(wrong)  # the branch got another pull request during the wait
+        return EXIT_FAIL
     if code:
         if code == EXIT_STOP and not args.dry_run:
             for line in park_judge_stop(repo, pr, gates):
@@ -619,6 +640,12 @@ def seconds(text):
     if value < 0:
         raise argparse.ArgumentTypeError("seconds cannot be negative")
     return value
+
+
+def pr_number(text):
+    if not re.fullmatch(r"#?[1-9][0-9]{0,9}", text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a pull request number")
+    return int(text.lstrip("#"))
 
 
 def build_parser():
@@ -726,6 +753,13 @@ def build_parser():
             help="accept a pull request on which no check shows up, when no "
             "workflow runs for this change",
         )
+    merge.add_argument(
+        "number",
+        nargs="?",
+        type=pr_number,
+        metavar="NUMBER",
+        help="the pull request to merge; it must be the checked-out branch's own",
+    )
     merge.add_argument("--method", choices=tuple(METHODS), help="default: as the base")
     merge.add_argument("--subject", default="", help="commit subject of the merge")
     merge.add_argument("--dry-run", action="store_true", help="gates only, no merge")
