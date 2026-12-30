@@ -91,8 +91,10 @@ design system and the host's rules for the output come first; skip it for
 small fixes inside an existing design), the plan, build,
 judge rule and how the agents it starts read files and answer, GitHub issue/PR
 habits with `gh` (a branch up to date with its base before the PR; Claude tests and merges the pull requests it opens; releases
-stay yours), archiving finished side sessions, gardening (friction gets a fix,
-a pattern is fixed at its cause, `/garden` reports first), and the deploy CLIs.
+stay yours), archiving finished side sessions, fast tests and CI that check no
+less (setup built once, tests in parallel, cached dependencies), gardening
+(friction gets a fix, a pattern is fixed at its cause, `/garden` reports first),
+and the deploy CLIs.
 The installer renders it to `~/.claude/CLAUDE.md`.
 
 ### Plan, build, judge
