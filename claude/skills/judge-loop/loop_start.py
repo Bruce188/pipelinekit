@@ -975,13 +975,6 @@ def cmd_start(args):
     ctx, kind, name, base, base_ref, base_sha, source, switches, said, size = prepare(
         args, stack, starting=True
     )
-    if kind == "build" and size.files == 0:
-        raise Exit(
-            2,
-            "Refused: nothing is built yet. Next: build and commit first; loop.py skip "
-            "is "
-            "only for a head with nothing to judge.",
-        )
     if stack:
         if "Stacks" in switches:
             raise Exit(
@@ -991,6 +984,13 @@ def cmd_start(args):
                 "--stack.",
             )
         loop_stack.check_stack(ctx, stack, size)
+    if kind == "build" and size.files == 0:
+        raise Exit(
+            2,
+            "Refused: nothing is built yet. Next: build and commit first; loop.py skip "
+            "is "
+            "only for a head with nothing to judge.",
+        )
     loop = Loop(ctx, kind, name)
     others = [lp for lp in scan(ctx, load=False) if (lp.kind, lp.name) != (kind, name)]
     left_out([lp for lp in others if lenient(lp) is None], args)

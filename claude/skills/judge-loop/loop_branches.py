@@ -96,19 +96,19 @@ def missing_refs(text, numbers):
 
 
 def branch_problems(loop, numbers, every=True):
-    """Each build branch with unpushed commits or no open or merged pull
-    request, both when both hold. A gh that cannot answer counts as a problem.
+    """Problems and next steps for build branches and their pull requests.
+    A gh that cannot answer counts as a problem.
     Without every, a branch that is not pushed is named for that alone."""
     ctx = loop.ctx
     if loop.kind != "build":
-        return []
+        return [], []
     if not ctx.has_remote:
         say("note: no remote, so no branch is checked for a push or a pull request")
-        return []
+        return [], []
     github = on_github(ctx)
     if not github:
         say("note: the remote is not on GitHub, so no pull request is checked")
-    out = []
+    out, steps = [], []
     for name, designated in loop_branches(loop.st).items():
         shown = show_branch(name)
         prs, why = None, ""
@@ -127,6 +127,8 @@ def branch_problems(loop, numbers, every=True):
                 ],
             )
         pulls = [p for p in prs if isinstance(p, dict)] if isinstance(prs, list) else []
+        if github and not why and (not isinstance(prs, list) or len(pulls) != len(prs)):
+            why = "gh gave no list of pull requests"
         if designated is not None:
             pulls = [p for p in pulls if p.get("number") == designated]
         pr = next(
@@ -138,19 +140,24 @@ def branch_problems(loop, numbers, every=True):
             ),
             None,
         )
+        merged = pr and pr["state"] == "MERGED"
+        subject = "each branch" if every else "the branch"
+        if loop.st.get("stack"):
+            subject = shown
         if pr and numbers:
             body = pr.get("body")
             absent = missing_refs(body if isinstance(body, str) else "", numbers)
             if absent:
+                steps.append(f"list missing issues in pull request #{pr.get('number')}")
                 out.append(
                     f"branch {shown}: pull request #{pr.get('number')} is missing "
                     f"follow-ups {', '.join(absent)}"
                 )
         local = f"refs/heads/{name}"
         upstream = f"refs/remotes/{ctx.remote}/{name}"
-        has_local = ctx.git.code("rev-parse", "--verify", "-q", local) == 0
-        has_up = ctx.git.code("rev-parse", "--verify", "-q", upstream) == 0
-        if has_local and not has_up and pr and pr["state"] == "MERGED":
+        has_local = bool(ctx.git.out("rev-parse", "--verify", "-q", local, ok=(0, 1)))
+        has_up = bool(ctx.git.out("rev-parse", "--verify", "-q", upstream, ok=(0, 1)))
+        if has_local and not has_up and merged:
             # GitHub can delete the branch after merging. Its PR head still
             # tells us which commits were pushed.
             head = pr.get("headRefOid")
@@ -158,38 +165,58 @@ def branch_problems(loop, numbers, every=True):
                 upstream = ctx.resolve(head)
                 has_up = bool(upstream)
             if not has_up:
+                steps.append(
+                    f"fetch the merged head of pull request #{pr.get('number')}"
+                )
                 out.append(
                     f"branch {shown}: cannot verify the push against the merged "
                     f"pull request #{pr.get('number')}"
                 )
                 continue
-        if has_local and not has_up:
+        unpushed = has_local and not has_up
+        if unpushed:
             out.append(f"branch {shown}: not pushed")
-            if not every:
-                continue
         elif has_local:
             ahead = int(ctx.git.out("rev-list", "--count", f"{upstream}..{local}"))
             if ahead:
+                unpushed = True
                 out.append(f"branch {shown}: {count(ahead, 'commit')} not pushed")
-                if not every:
-                    continue
+        if unpushed:
+            if merged:
+                steps.append(
+                    f"review extra commits on {shown} against merged "
+                    f"pull request #{pr.get('number')}"
+                )
+            else:
+                steps.append(f"push {subject}")
+            if not every:
+                if github and not pr:
+                    steps.append("open its pull request")
+                continue
         if not github:
             continue
         if why:
+            steps.append("fix gh (gh auth status)")
             out.append(f"branch {shown}: cannot check its pull request ({why})")
         elif not pr:
             closed = next(
                 (p.get("number") for p in pulls if p.get("state") == "CLOSED"), None
             )
             if type(closed) is int and closed > 0:
+                steps.append(f"gh pr reopen {closed}")
                 out.append(
                     f"branch {shown}: pull request #{closed} is closed. "
                     f"Run gh pr reopen {closed}"
                 )
                 continue
+            steps.append(
+                f"open a pull request for {shown}"
+                if loop.st.get("stack")
+                else "open its pull request"
+            )
             which = f" #{designated}" if designated else ""
             out.append(f"branch {shown}: no pull request{which}")
-    return out
+    return out, steps
 
 
 def on_github(ctx):

@@ -614,33 +614,31 @@ def after_next(st):
     return plan_handover(st) if st["kind"] == "plan" else "the acceptance test."
 
 
-def finish_step(st, left):
+def finish_step(st, left, steps):
     """The steps that end a finished loop: file what is left, push, finish."""
     later = ""
     if st.get("later"):
         later = f" (later items in docs/loops/{st['name']}/{st['kind']}/followups.md)"
     step = f"loop.py leftovers --file{later}, " if left else ""
-    if st["kind"] == "plan":
-        return f"{step}loop.py finish, then "
-    return f"{step}push the branch, open its pull request, loop.py finish, then "
+    return step + "".join(f"{action}, " for action in steps) + "loop.py finish, then "
 
 
-def done_line(st, left):
+def done_line(st, left, actions):
     n = len(st["rounds"])
     k, _ = open_counts(st)
     head = f"Done: 10 from every judge in {count(n, 'round')}"
     if k:
         head += f", {count(k, 'improvement')} left"
     head += settled_suffix(st)
-    steps = f"{owner_next(st)}{finish_step(st, left)}{after_next(st)}"
+    steps = f"{owner_next(st)}{finish_step(st, left, actions)}{after_next(st)}"
     return f"{head}. Next: {steps}"
 
 
-def leftovers_next(st):
-    return f"{owner_next(st)}{finish_step(st, True)}{after_next(st)}"
+def leftovers_next(st, actions):
+    return f"{owner_next(st)}{finish_step(st, True, actions)}{after_next(st)}"
 
 
-def budget_line(st):
+def budget_line(st, actions):
     k, _ = open_counts(st)
     avg = average_text(st["rounds"][-1]["average"])
     head = "Budget used: "
@@ -650,15 +648,15 @@ def budget_line(st):
     return (
         f"{head}{count(len(st['rounds']), 'round')}, average {avg}, "
         f"{count(k, 'item')} left{settled_suffix(st)}. "
-        f"Next: {leftovers_next(st)}"
+        f"Next: {leftovers_next(st, actions)}"
     )
 
 
-def accepted_line(st):
+def accepted_line(st, actions):
     k, b = open_counts(st)
     return (
         f"Accepted: by the user in round {len(st['rounds'])} of {st['budget']} with "
-        f"{count(k, 'item')} left ({b} blocking). Next: {leftovers_next(st)}"
+        f"{count(k, 'item')} left ({b} blocking). Next: {leftovers_next(st, actions)}"
     )
 
 
@@ -684,7 +682,7 @@ def state_exit(loop):
 
 def closing_line(loop, *, waiting=False, check_branches=True):
     """Include live branch problems on a build stop, without changing its outcome.
-    Callers that only need the next step (including status --json) skip gh."""
+    The offline status data (including status --json) skips gh."""
     from loop_issues import branch_problems, follow_ups, issue_numbers, missing
 
     st = loop.st
@@ -695,15 +693,22 @@ def closing_line(loop, *, waiting=False, check_branches=True):
         and outcome in ("done", "budget", "accepted", "blocked", "spent", "stalled")
     )
     entries = follow_ups(loop) if outcome == "done" or check else []
+    problems, actions = (
+        branch_problems(loop, issue_numbers(entries), every=False)
+        if check
+        else ([], [])
+    )
     lines = {
-        "budget": budget_line,
-        "accepted": accepted_line,
         "skip": skipped_line,
         "spent": spent_line,
         "blocked": blocked_line,
     }
     if outcome == "done":
-        line = done_line(st, bool(missing(entries)))
+        line = done_line(st, bool(missing(entries)), actions)
+    elif outcome == "budget":
+        line = budget_line(st, actions)
+    elif outcome == "accepted":
+        line = accepted_line(st, actions)
     elif waiting and outcome == "stalled":
         line = STALLED_WAIT
     elif waiting and outcome in ("ask", "blocked") and not stop_now(st):
@@ -717,9 +722,10 @@ def closing_line(loop, *, waiting=False, check_branches=True):
             "ask": ASK,
         }[outcome]
     head, sep, tail = line.partition(" Next: ")
-    if check:
-        for problem in branch_problems(loop, issue_numbers(entries), every=False):
-            head += f" {problem}."
+    for problem in problems:
+        head += f" {problem}."
+    if check and loop.ctx.branch != st["branch"]:
+        tail = f"{checkout_steps(loop)}, then {tail}"
     if outcome in ("done", "budget") or (
         outcome in ("blocked", "spent", "stalled", "ask") and owner_waits(st)
     ):

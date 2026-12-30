@@ -16,11 +16,13 @@ from loop_rounds import *
 # status -----------------------------------------------------------------------
 
 
-def next_text(loop):
+def next_text(loop, *, check_branches=True):
     """What comes next for this loop, the text after "Next: "."""
     st = loop.st
     if st["outcome"] != "open":
-        return closing_line(loop, check_branches=False).split(" Next: ", 1)[1]
+        return closing_line(loop, check_branches=check_branches).split(" Next: ", 1)[1]
+    if loop.kind == "build" and loop.ctx.branch != st["branch"]:
+        return f"{checkout_steps(loop)}, then loop.py status."
     if st["pending"]:
         if len(saved_roles(loop)) < len(briefed_roles(st)):
             until = waits_for_usage(st)
@@ -102,7 +104,7 @@ def status_data(loop):
             for k, it in st["items"].items()
             if it["settled"] and not it["settled"]["raised_again"]
         ],
-        "next": qualify_next(next_text(loop)),
+        "next": qualify_next(next_text(loop, check_branches=False)),
         "cost": cost_data(st),
         "sweep": st.get("sweep"),
         "stop": st.get("stop"),

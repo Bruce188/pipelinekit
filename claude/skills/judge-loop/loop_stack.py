@@ -351,16 +351,35 @@ def chain_heads(ctx, stack, then):
     for entry in stack["prs"]:
         branch = show_branch(entry["branch"])
         sha = ctx.resolve(f"refs/heads/{entry['branch']}")
+        remote = f"{ctx.remote}/{branch}"
         if not sha:
+            restore = (
+                f"git branch --track {branch} {remote}"
+                if ctx.resolve(f"refs/remotes/{remote}")
+                else f"restore {branch} from pull request #{entry['pr']}"
+            )
             raise refuse(
                 f"no branch {branch} here (#{entry['pr']})",
-                f"check out each branch of the stack once, then {then}",
+                f"{restore}, then {then}",
             )
-        if below and not ctx.is_ancestor(below[1], sha):
+        if (
+            below
+            and ctx.git.run(
+                "merge-base", "--is-ancestor", below[1], sha, ok=(0, 1)
+            ).returncode
+        ):
             lower = show_branch(below[0])
+            upstream = ctx.git.out(
+                "rev-parse", "--verify", "-q", f"refs/remotes/{remote}", ok=(0, 1)
+            )
+            catch_up = ""
+            if upstream and ctx.git.out("rev-list", "-1", f"{sha}..{upstream}"):
+                switch = "" if ctx.branch == branch else f"git switch {branch}, then "
+                catch_up = f"{switch}git merge {remote}, then "
             raise refuse(
                 f"{branch} does not hold {lower}, the branch below it",
-                f"merge {lower} into {branch} with python3 ~/.claude/skills/ship/"
+                f"{catch_up}merge {lower} into {branch} with python3 "
+                "~/.claude/skills/ship/"
                 f"ship_stack.py update {branch} (never rebase), then {then}",
             )
         heads[str(entry["pr"])] = sha

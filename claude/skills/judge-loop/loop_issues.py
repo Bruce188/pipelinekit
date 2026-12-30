@@ -1009,12 +1009,17 @@ def filing_failed(todo, why, created=False):
             "<role> <id> --issue N --note <why>, Issue: #N under the question, "
             "or (#N) on the work row before retrying.",
         )
+    retry = (
+        "fix gh (gh auth status), then the same command or "
+        if why.startswith("gh ")
+        else ""
+    )
     return Exit(
         3,
         f"STOP: {count(len(todo), 'follow-up')} could not be filed ({why}). Next: "
-        "fix gh (gh auth status), then the same command or file each "
+        f"{retry}file each "
         "by hand and record it with loop.py settle <role> <id> --issue N --note "
-        "<why>, or Issue: #N under the question in questions.md.",
+        "<why>, Issue: #N under the question, or (#N) on the work row.",
     )
 
 
@@ -1127,7 +1132,7 @@ def save_with_report(loop, entries=None, *, after=None, settling=False):
 
 
 def check_abandon(loop, entries):
-    branches = branch_problems(loop, issue_numbers(entries))
+    branches, branch_steps = branch_problems(loop, issue_numbers(entries))
     for line in branches:
         say(line)
     gaps = missing(entries)
@@ -1145,13 +1150,10 @@ def check_abandon(loop, entries):
             "then retry.",
         )
     if branches:
-        fix_gh = any("cannot check its pull request" in line for line in branches)
         raise Exit(
             3,
             f"STOP: the loop cannot end with {count(len(branches), 'problem')}. "
-            "Next: push each branch, open its pull request or reopen it, and list "
-            "the missing issue numbers in its body"
-            f"{'; fix gh (gh auth status)' if fix_gh else ''}; then the same command.",
+            f"Next: {', '.join(branch_steps)}; then the same command.",
         )
 
 
@@ -1173,7 +1175,7 @@ def check_finish(loop, entries):
         )
     gaps = missing(entries)
     issues = issue_numbers(entries)
-    branches = branch_problems(loop, issues)
+    branches, branch_steps = branch_problems(loop, issues)
     numbers, unassigned = issue_problems(loop, entries)
     unchecked = [line for line in numbers if GH_CANNOT in line]
     wrong = [line for line in numbers if GH_CANNOT not in line]
@@ -1192,11 +1194,7 @@ def check_finish(loop, entries):
             )
         if problems:
             parts.append(count(len(problems), "problem"))
-        if branches:
-            steps.append(
-                "push each branch, open its pull request or reopen it, and list "
-                "the missing issue numbers in its body"
-            )
+        steps.extend(branch_steps)
         if unassigned:
             steps.append("assign each owner question to the repository owner")
         if wrong:
@@ -1204,7 +1202,7 @@ def check_finish(loop, entries):
                 "correct each issue number named above (loop.py settle <role> <id> "
                 "--issue N --note <why>, or the Issue: line of a question)"
             )
-        if unchecked:
+        if unchecked and "fix gh (gh auth status)" not in steps:
             steps.append("fix gh (gh auth status)")
         raise Exit(
             3,

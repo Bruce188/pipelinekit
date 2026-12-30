@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import shlex
 import stat
 import subprocess
 import tempfile
@@ -1202,6 +1203,80 @@ def qualify(line):
     return f"{head} Next: {qualify_next(tail)}"
 
 
+def checkout_steps(loop):
+    """What needs to be put aside before going back to the build branch."""
+    from loop_branches import gh_json, loop_branches, on_github
+
+    ctx, st = loop.ctx, loop.st
+    git = ctx.git
+    name = st["branch"]
+    mine = show_branch(name)
+    if git.out("ls-files", "--unmerged"):
+        return "resolve the conflicts and finish the operation, then retry"
+    added = git.run("diff", "--diff-filter=A", "--name-only", "-z").stdout
+    intent = [os.fsdecode(path) for path in added.split(b"\0") if path]
+    if intent:
+        if any(not SAFE_REL.fullmatch(path) for path in intent):
+            return "unstage the intent-to-add files, then retry"
+        return f"git restore --staged -- {' '.join(intent)}, then retry"
+
+    target = ctx.resolve(f"refs/heads/{name}")
+    checkout = f"check out {mine}"
+    if not target:
+        remote = f"{ctx.remote}/{name}"
+        target = ctx.resolve(f"refs/remotes/{remote}") or ctx.resolve(st["commit"])
+        if not target:
+            number = loop_branches(st)[name]
+            if (
+                not number
+                and st["outcome"] != "open"
+                and ctx.has_remote
+                and on_github(ctx)
+            ):
+                prs, why = gh_json(
+                    ctx,
+                    [
+                        "pr",
+                        "list",
+                        "--head",
+                        name,
+                        "--state",
+                        "merged",
+                        "--json",
+                        "number",
+                    ],
+                )
+                if why:
+                    return (
+                        f"look up the merged pull request for {mine} on GitHub "
+                        f"({why}) and restore {mine} from it"
+                    )
+                if isinstance(prs, list) and len(prs) == 1 and isinstance(prs[0], dict):
+                    number = prs[0].get("number")
+            if type(number) is int and number > 0:
+                return f"restore {mine} from pull request #{number}, then {checkout}"
+            return f"restore {mine} from its pull request (search by branch on GitHub)"
+        checkout = f"git switch -c {mine} {target}"
+
+    steps = []
+    if ctx.dirty():
+        steps.append("git stash")
+    others = git.run("ls-files", "--others", "--exclude-standard", "-z").stdout.split(
+        b"\0"
+    )
+    if any(others):
+        tracked = set(
+            git.run("ls-tree", "-rz", "--name-only", target).stdout.split(b"\0")
+        )
+        for path in others:
+            if path and path in tracked:
+                shown = shlex.quote(os.fsdecode(path))
+                steps.append(
+                    f"move {shown if shown.isprintable() else ascii(shown)} aside"
+                )
+    return ", then ".join([*steps, checkout])
+
+
 def check_branch(loop):
     st = loop.st
     if loop.kind == "build" and loop.ctx.branch != st["branch"]:
@@ -1210,5 +1285,5 @@ def check_branch(loop):
         raise Exit(
             2,
             f"Refused: this loop is for {mine}, {other} is checked out. "
-            f"Next: check out {mine}, or loop.py start build here.",
+            f"Next: {checkout_steps(loop)}, or loop.py start build here.",
         )
