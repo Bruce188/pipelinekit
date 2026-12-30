@@ -5,7 +5,6 @@ decision to judge a loop again."""
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
-import os
 import re
 
 from loop_state import *
