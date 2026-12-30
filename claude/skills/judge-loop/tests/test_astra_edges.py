@@ -331,3 +331,26 @@ def test_sparse_hold(box):  # noqa: F811
     assert code == 0, out
     patch = next((wt / ".astra").glob("held-*.patch")).read_bytes()
     assert b"+one" in patch and b"+two" in patch
+
+
+@pytest.mark.parametrize("depth", [5, 6])
+def test_alternate_depth(box, depth):  # noqa: F811
+    from test_astra_replacements import track
+
+    wt = box["wt"]
+    track(wt, ".claude/a")
+    objects = box["main"] / ".git/objects"
+    store = box["tmp"] / "o:0"
+    objects.rename(store)
+    for i in range(1, depth + 1):
+        parent = objects if i == depth else box["tmp"] / f"o{i}"
+        (parent / "info").mkdir(parents=True)
+        (parent / "info/alternates").write_text(f"{store}\n")
+        store = parent
+    assert git(wt, "show", "HEAD:.claude/a") == "original"
+    code, out = build(box, FAKE_SCRIPT='write(".claude/a", "changed")')
+    assert code == 0, out
+    assert git(wt, "show", "HEAD:hello.txt") == "hello"
+    assert (wt / ".claude/a").read_bytes() == b"original\n"
+    git(wt, "apply", str(next((wt / ".astra").glob("held-*.patch"))))
+    assert (wt / ".claude/a").read_bytes() == b"changed"

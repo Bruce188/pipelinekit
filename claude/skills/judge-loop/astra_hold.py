@@ -72,16 +72,34 @@ def isolate(wt, side):
     objects = result.stdout.removesuffix(b"\n")
     temp = os.path.join(os.path.dirname(env["GIT_INDEX_FILE"]), "objects")
     os.mkdir(temp)
+    # Let Git resolve relative stores and quote unusual names. Listing the
+    # stores directly keeps the deepest one reachable from the side index.
+    entries = []
+    if os.path.isfile(os.path.join(objects, b"info/alternates")):
+        report = git(
+            wt,
+            "count-objects",
+            "-v",
+            pin={**side, "env": dict(env, LC_ALL="C")},
+            text=False,
+        )
+        for line in report.stdout.split(b"\n"):
+            if line.startswith(b"alternate: "):
+                path = line.removeprefix(b"alternate: ")
+                entries.append(
+                    os.fsdecode(path) if path.startswith(b'"') else quoted(path)
+                )
+    entries.append(quoted(objects))
+    if inherited := env.get("GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+        entries.append(inherited)
     env["GIT_OBJECT_DIRECTORY"] = temp
-    # Quote the repository entry so Git treats colons as part of the path.
-    escaped = (
-        objects.replace(b"\\", b"\\\\").replace(b'"', b'\\"').replace(b"\n", b"\\n")
-    )
-    entry = os.fsdecode(b'"' + escaped + b'"')
-    inherited = env.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
-    if inherited:
-        entry += os.pathsep + inherited
-    env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = entry
+    env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = os.pathsep.join(entries)
+
+
+def quoted(path):
+    """Quote an object directory so colons stay part of the name."""
+    escaped = path.replace(b"\\", b"\\\\").replace(b'"', b'\\"').replace(b"\n", b"\\n")
+    return os.fsdecode(b'"' + escaped + b'"')
 
 
 def matches(wt, side, name, blob, changes):
