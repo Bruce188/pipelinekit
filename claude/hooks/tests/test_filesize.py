@@ -256,8 +256,15 @@ def test_a_merge_with_a_path_that_is_not_utf8_is_refused(repo):
 
 def test_a_unicode_path_on_an_ascii_terminal_is_refused(repo):
     repo.write("café.py", text(1501))
-    p = repo.commit(PYTHONIOENCODING="ascii")
-    assert p.returncode != 0, p.stderr
+    # The git hooks start it with -I, which takes the terminal's own encoding.
+    p = subprocess.run(
+        [sys.executable, str(HOOKS / "filesize.py"), "pre-commit"],
+        cwd=repo.root,
+        env=dict(repo.env, PYTHONIOENCODING="ascii"),
+        capture_output=True,
+        text=True,
+    )
+    assert p.returncode == 3, p.stderr
     assert "  caf\\xe9.py: 1,501 lines, 15,022 bytes (new file)" in p.stderr
 
 
@@ -342,7 +349,8 @@ def test_a_refusal_leaves_no_bytecode_cache_beside_the_hooks(tmp_path):
     kit = tmp_path / "kit"
     shutil.copytree(GIT_HOOKS, kit / "git-hooks")
     (kit / "hooks").mkdir()
-    for name in ("filesize.py", "kitlog.py", "bash-guard.py", "shellwords.py"):
+    names = ("filesize.py", "kitlog.py", "bash-guard.py", "shellwords.py")
+    for name in (*names, "shellrun.py", "gitconfigguard.py", "mergecheck.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
     copy_never_stage(kit)
     repo = make_repo(tmp_path, kit / "git-hooks")

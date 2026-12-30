@@ -20,7 +20,7 @@ Subject lines start with a lowercase letter, stay under ~70 characters, and cont
 
 ## Before you commit
 
-Some paths must never be staged — secrets, workflow metadata, local indices. The canonical list lives at [`claude/config/never-stage.txt`](claude/config/never-stage.txt) and the [`claude/hooks/bash-guard.py`](claude/hooks/bash-guard.py) hook refuses any matching path.
+Some paths must never be staged — secrets, workflow metadata, local indices. The canonical list lives at [`claude/config/never-stage.txt`](claude/config/never-stage.txt) and the [`claude/hooks/bash-guard.py`](claude/hooks/bash-guard.py) hook refuses any matching path. The global `pre-commit` and `pre-merge-commit` git hooks refuse them too.
 
 Local-only ignores (editor cruft, scratch files, anything Claude-specific to your machine) belong in `.git/info/exclude`, NOT in `.gitignore`. `.gitignore` is shared with every contributor; `.git/info/exclude` is yours alone.
 
