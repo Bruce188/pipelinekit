@@ -549,6 +549,22 @@ def test_quick_look_needs_no_helpers(env, tmp_path):
         assert p.returncode == 2 and "guardcore" in p.stderr
 
 
+@pytest.mark.parametrize("body", [None, "raise SystemExit(0)", "def main(): pass"])
+def test_core_must_load_from_beside_the_entry(env, tmp_path, body):
+    entry = tmp_path / GUARD.name
+    shutil.copy(GUARD, entry)
+    if body:
+        (tmp_path / "guardcore.py").write_text(body)
+    p = raw(
+        env,
+        "git status",
+        tmp_path,
+        guard=entry,
+        extra={"PYTHONSAFEPATH": "1", "PYTHONPATH": str(HOOKS)},
+    )
+    assert p.returncode == 2 and "guardcore.py" in p.stderr
+
+
 def test_guard_works_without_the_log_helper(env, tmp_path):
     alone = tmp_path / "hooks"
     alone.mkdir()

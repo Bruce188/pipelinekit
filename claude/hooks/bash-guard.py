@@ -28,16 +28,22 @@ if __name__ == "__main__" and sys.argv[1:] in ([], ["merge"]):
         pass  # The full check reports invalid hook input.
     sys.stdin = io.TextIOWrapper(io.BytesIO(_input), encoding="utf-8")
 
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+hooks = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, hooks)
 if __name__ != "__main__":
     # Git hooks and in-process callers use the guard's public names.
     from guardcore import *  # noqa: F403
 else:
     try:
+        # Do not fall back to another installation on PYTHONPATH.
+        if not os.path.isfile(os.path.join(hooks, "guardcore.py")):
+            raise ImportError
         from guardcore import main
 
         status = main()
-    except Exception:
+        if status not in (0, 2, 3):
+            raise ValueError
+    except (Exception, SystemExit):
         reason = "bash-guard cannot load guardcore.py"
         try:
             import kitlog
