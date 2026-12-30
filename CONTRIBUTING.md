@@ -8,6 +8,10 @@ Branch from `main`, keep changes small, open a PR. CI runs on every pull request
 
 CI lints every Python file with ruff 0.17.7. Run the same version, so a newer ruff does not reformat code CI accepts: `uvx ruff@0.17.7 check . && uvx ruff@0.17.7 format --check .` (or `pip install ruff==0.17.7`).
 
+## Planted mistakes
+
+Run `python3 -B -m pytest -p no:cacheprovider -qs claude/hooks/tests/test_planted_mistakes.py` for the offline score. It installs the kit in a temporary home and reports catches by layer, missed mistakes and harmless commands refused. CI runs the same test. When a gap closes, remove that case from `NOT_CAUGHT_YET` to protect the new catch.
+
 ## Commit messages
 
 Commit messages follow the conventional-commit format. The accepted type set is:
