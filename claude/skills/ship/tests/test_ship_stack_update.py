@@ -149,7 +149,7 @@ class Stack:
         git(self.work, "remote", "add", "origin", URL)
         git(self.work, "config", f"url.{self.origin}.insteadOf", URL)
         write(self.work, "base.txt", "base\n", "feat: base")
-        for parent, branch in zip(BASES, STACK, strict=True):
+        for parent, branch in zip(BASES, STACK):  # noqa: B905
             git(self.work, "switch", "-q", "-c", branch, parent)
             name = branch.split("/")[1] + ".txt"
             write(self.work, name, branch + "\n", f"feat: add {name}")
@@ -233,7 +233,7 @@ def test_merges_each_base_into_its_head_bottom_up(st, capsys):
     rc, out = update(capsys, "feat/c")
     assert rc == 0, out
     assert st.sha("main") == main
-    for base, head in zip(BASES, STACK, strict=True):
+    for base, head in zip(BASES, STACK):  # noqa: B905
         assert st.holds(head, base), f"{head} lacks {base}"
         assert not st.holds(base, head), f"{base} took in {head}: wrong direction"
         assert git(st.work, "log", "-1", "--format=%P", head).split()[0] == before[head]
@@ -1063,3 +1063,21 @@ def test_an_answer_from_gh_that_cannot_be_read_stops(st, capsys):
     assert rc == 2
     assert "could not be read" in out
     assert st.refs() == refs
+
+
+def test_cannot_verify_an_open_pull_request_without_its_head(st, capsys, monkeypatch):
+    st.fix_on_main()
+    before = st.pushed()
+    guard = ship_stack_read.load_guard()
+    guard.open_prs = lambda repo, branch: [{"number": 17, "headRefOid": None}]
+    monkeypatch.setattr(ship_stack, "load_guard", lambda: guard)
+    rc, out = update(capsys, "feat/c", "--push")
+    assert_stopped(st, rc, out, before, "feat/a", "head")
+
+
+def test_forks_cannot_hide_the_local_stack_head(st, capsys):
+    st.set_prs([*(pr(i, "feat/c", "main", cross=True) for i in range(10, 30)), *PRS])
+    st.fix_on_main()
+    rc, out = update(capsys, "feat/c")
+    assert rc == 0, out
+    assert st.holds("feat/c", "main")

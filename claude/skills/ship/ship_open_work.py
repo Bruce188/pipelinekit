@@ -2,8 +2,8 @@
 
 The `criteria` gate checks each box in the issues a pull request closes.
 Each must be ticked or name the open follow-up issue or pull request that
-holds it (`#M`). Only `criteria` counts numbered and quoted boxes. The
-`tested` gate reads bullet lists.
+holds it (`#M`). Both `criteria` and `tested` count bullet, numbered and quoted
+checklist items.
 
 A passed test is not recorded while the tester's report holds a finding of
 `note` severity, or one called out of scope, that is neither fixed nor filed.
@@ -24,6 +24,7 @@ import json
 import re
 
 from ship_base import *
+from ship_checks import CHECKBOX
 from ship_judged import clean, read_plain
 from ship_links import (
     PART,
@@ -34,9 +35,10 @@ from ship_links import (
     numbers,
     prose,
     wanted,
+    work_issues,
 )
 
-UNTICKED = re.compile(r"[ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[ \][ \t]+(\S.*)")
+UNTICKED = re.compile(CHECKBOX + r"\[ \][ \t]+(\S.*)")
 FOLLOW_UP = re.compile(r"(?<![\w&])#(\d{1,9})\b")
 SHOWN = 5
 NEEDS_OWNER = "needs-owner"
@@ -99,7 +101,12 @@ def unticked(texts, own=()):
             m = UNTICKED.fullmatch(line.rstrip())
             # Keep the list marker so literal fence characters stay inline.
             if m:
-                out.append((m.group(1), set(FOLLOW_UP.findall(prose(line))) - own))
+                out.append(
+                    (
+                        m.group(1),
+                        {str(int(n)) for n in FOLLOW_UP.findall(prose(line))} - own,
+                    )
+                )
     return out
 
 
@@ -262,12 +269,23 @@ def parked_refusal(repo):
     parked = parked_findings(data.decode("utf-8", errors="replace"))
     left = []
     checked = {}
+    own = set()
+    if any(filed for refs in parked.values() for _, filed in refs):
+        pr = repo.pr()
+        issues, _, error = work_issues(repo, pr)
+        if error:
+            return error
+        own = {*issues, (pr or {}).get("number")}
     for finding, refs in parked.items():
         if not refs:
             left.append(finding)
             continue
         # A fix can be in a closed issue or merged pull request.
         for n, filed in refs:
+            n = str(int(n))
+            if filed and int(n) in own:
+                error = "this merge cannot be its own follow-up"
+                continue
             if n not in checked:
                 checked[n] = follow_up_state(repo, n)
             state, error = checked[n]

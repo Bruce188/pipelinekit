@@ -145,7 +145,8 @@ def test_status_lists_judges_in_panel_order(sb):
     lines = sb.run("status").lines
     shown = [x for x in lines if x.startswith("r") and " judged by: " not in x]
     assert shown[:2] == card
-    for line, panel in zip(card, (loop.FULL_PANEL, loop.COMBINED), strict=True):
+    assert len(card) == 2
+    for line, panel in zip(card, (loop.FULL_PANEL, loop.COMBINED)):  # noqa: B905
         judges = line.split(" | ")[1].split(", ")
         assert [j.split()[0] for j in judges] == list(panel), line
 

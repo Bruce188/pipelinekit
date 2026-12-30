@@ -32,7 +32,7 @@ def pr_head_held(repo, tip, oid):
     """`tip` holds the head commit of a pull request; one not in this clone is not
     held. The hook's own `holds` takes a failed git call for a no."""
     if not isinstance(oid, str) or not repo.guard.OID.fullmatch(oid):
-        return False
+        raise Stop("gh returned an invalid pull request head")
     return holds(repo.cwd, tip, sha(oid, repo.cwd))
 
 

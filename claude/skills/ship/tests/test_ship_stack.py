@@ -472,3 +472,40 @@ def test_the_stack_code_has_no_way_past_a_review():
     for path in STACK.parent.glob("ship_stack*.py"):
         text = path.read_text()
         assert "--admin" not in text and "--auto" not in text, path
+
+
+def test_lower_keeps_judgement_with_independent_edits_to_one_file(sb):
+    sb.git("checkout", "-q", "main")
+    path = sb.work / "shared"
+    original = "first\nsecond\nthird\nfourth\nlast\n"
+    path.write_text(original)
+    sb.git("add", "shared")
+    sb.commit("feat: shared file")
+    below = sb.head()
+    sb.git("checkout", "-q", BRANCH)
+    sb.git("merge", "-q", "-m", "merge main", "main")
+    path.write_text(original.replace("first", "judged"))
+    sb.git("add", "shared")
+    sb.commit("feat: first line")
+    lower = sb.head()
+    top = "feat/2-top"
+    sb.git("checkout", "-qb", top)
+    sb.commit("feat: top")
+    judged_stack(
+        sb,
+        "main",
+        below,
+        [{"pr": 7, "issue": 1, "branch": BRANCH}, {"pr": 8, "issue": 2, "branch": top}],
+        {"7": lower, "8": sb.head()},
+    )
+    sb.git("checkout", "-q", "main")
+    path.write_text(original.replace("last", "base"))
+    sb.git("add", "shared")
+    sb.commit("fix: last line")
+    sb.git("push", "-q")
+    sb.git("checkout", "-q", BRANCH)
+    sb.git("merge", "-q", "-m", "merge main", "main")
+    sb.git("push", "-q")
+    sb.state()
+    result = dry_run(sb)
+    assert result.returncode == 0, result.stdout

@@ -256,7 +256,7 @@ def test_each_option_names_its_commands(start):
     (row,) = [r for r in asking_rows() if r.startswith(f"| {start}")]
     options = options_of(row)
     assert len(options) == len(ROWS[start]), options
-    for segment, commands in zip(options, ROWS[start], strict=True):
+    for segment, commands in zip(options, ROWS[start]):  # noqa: B905
         for command in commands:
             literal = command.startswith("(") or "`" in command[:-1]
             want = command if literal else f"{LOOP} {command}"

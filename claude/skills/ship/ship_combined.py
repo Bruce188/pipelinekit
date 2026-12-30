@@ -68,8 +68,10 @@ def combined_gate(repo, pr, release, base):
             continue
         if not isinstance(data, dict) or data.get("result") != "pass":
             continue
-        shas = {data.get("release_sha")}
-        shas |= {p.get("sha") for p in data.get("prs") or [] if isinstance(p, dict)}
+        prs = data.get("prs")
+        if not isinstance(prs, list) or not all(isinstance(p, dict) for p in prs):
+            continue
+        shas = [data.get("release_sha"), *(p.get("sha") for p in prs)]
         if head and head in shas:
             detail = f"ship.py combined passed on {short(head)} (docs/uat/{path.name})"
             return gate("combined", "pass", detail)
@@ -278,13 +280,13 @@ def kit_home(tmp):
 
 def run_checks(work, commands, kit, tmp, timeout):
     """(the check that failed, its last output lines), or None when all passed."""
-    for command in commands:
-        rc, out = call(shlex.split(command), work, timeout)
-        if rc:
-            return command, out
-    if kit:
-        home, env = kit_home(tmp)
-        try:
+    home, env = kit_home(tmp) if kit else (None, None)
+    try:
+        for command in commands:
+            rc, out = call(shlex.split(command), work, timeout, env)
+            if rc:
+                return command, out
+        if kit:
             for label, cmd in (
                 ("install.sh", ["bash", "scripts/install.sh", "--no-serena"]),
                 (
@@ -296,7 +298,8 @@ def run_checks(work, commands, kit, tmp, timeout):
                 rc, out = call(cmd, work, timeout, env)
                 if rc:
                     return f"{KIT_CHECK} ({label})", out
-        finally:
+    finally:
+        if home is not None:
             shutil.rmtree(home, ignore_errors=True)
     return None
 
@@ -313,7 +316,9 @@ def is_kit(work):
 def clean(work):
     """Drop what the checks wrote (build output, caches): a pull request that
     adds one of those paths would not merge, and a later check would see it."""
-    call(["git", "clean", "-q", "-ffdx"], work, 120)
+    rc, out = call(["git", "clean", "-q", "-ffdx"], work, 120)
+    if rc:
+        raise Refused(EXIT_TOOL, f"git clean failed: {git_said(out, rc)}")
 
 
 def merge_one(work, remote, pr):
@@ -346,7 +351,9 @@ def culprit(work, remote, release_sha, prs, commands, kit, tmp, timeout):
     Up to len(prs) + 1 more runs of every check, so a failed `combined` can
     take that many times as long as a passed one.
     """
-    call(["git", "reset", "-q", "--hard", release_sha], work, 60)
+    rc, out = call(["git", "reset", "-q", "--hard", release_sha], work, 60)
+    if rc:
+        raise Refused(EXIT_TOOL, f"git reset failed: {git_said(out, rc)}")
     clean(work)
     if run_checks(work, commands, kit, tmp, timeout):
         return None

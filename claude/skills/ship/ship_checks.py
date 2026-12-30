@@ -9,7 +9,7 @@ import re
 
 from ship_base import *
 from ship_judged import MAX_TEXT_FILE, base_blob, show_branch
-from ship_links import links, prose, wanted
+from ship_links import prose, work_issues
 
 # `Green base: off`, `Acceptance test: off`, `Combined test: off`: on its own
 # line, after the same lead `Release files:` may have. A sentence that only
@@ -19,7 +19,8 @@ SWITCH = re.compile(
     r"[*_.\s]*(?:-->)?\s*$",
     re.I,
 )
-CRITERION = re.compile(r"^\s*[-*+]\s+\[[ xX]\]\s+(.+?)\s*$")
+CHECKBOX = r"[ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]+"
+CRITERION = re.compile(CHECKBOX + r"\[[ xX]\][ \t]+(\S.*)")
 MARKS = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 SHOWN_CRITERIA = 5
 CRITERION_WIDTH = 80
@@ -129,7 +130,12 @@ def branch_green(repo, branch, tip, name, text):
     if not found or found.get("headSha") != tip:
         return gate("green", "fail", f"no CI run on {short(tip)} of {branch}: {fix}")
     if found.get("status") != "completed":
-        return gate("green", "pending", f"CI still running on {branch}")
+        return gate(
+            "green",
+            "pending",
+            f"CI still running on {branch}",
+            hints=[f"If it fails, {fix}"],
+        )
     conclusion = found.get("conclusion") or "no conclusion"
     if conclusion != "success":
         detail = f"CI on {branch} at {short(tip)}: {conclusion}; {fix}"
@@ -180,8 +186,8 @@ def issue_checklist(repo, n):
     if not isinstance(body, str):
         return [], f"cannot read issue #{n}: unreadable answer from gh issue view"
     found = []
-    for line in prose(body).splitlines():
-        m = CRITERION.match(line)
+    for line in prose(body, keep_inline=True).splitlines():
+        m = CRITERION.fullmatch(line.rstrip())
         if m:
             found.append(m.group(1))
     return found, ""
@@ -189,14 +195,9 @@ def issue_checklist(repo, n):
 
 def current_criteria(repo, pr):
     """(["#<issue> <criterion>", ...], error) for the issues the work is for."""
-    body = ""
-    if pr:
-        data, error = links(repo, pr.get("number"))
-        if error:
-            return [], f"cannot read the pull request body: {error}"
-        body = data.get("body") or ""
-    head = (pr or {}).get("headRefName") or repo.branch
-    issues, _, part = wanted(head, body)
+    issues, part, error = work_issues(repo, pr)
+    if error:
+        return [], error
     if part and part not in issues:
         issues.append(part)  # part of an issue is tested against that issue
     if not issues:

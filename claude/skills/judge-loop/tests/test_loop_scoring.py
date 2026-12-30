@@ -276,7 +276,7 @@ def a_round(n, scores, modes, tokens, fix=None, items=(0, 0, 0)):
         "average": sum(scores.values()) / len(scores),
         "modes": modes,
         "tokens": tokens,
-        "items": dict(zip(("open", "closed", "new"), items, strict=True)),
+        "items": dict(zip(("open", "closed", "new"), items)),  # noqa: B905
     }
     if fix is not None:
         rnd["fix_tokens"] = fix
