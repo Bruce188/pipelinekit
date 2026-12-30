@@ -277,20 +277,21 @@ done
 
 # ---------- files ----------
 mkdir -p "$CLAUDE_HOME"/{hooks,git-hooks,skills,agents,config}
-# Hooks: copy runtime files only (tests stay in the repo). bash-guard.py goes
-# last: a session that runs it meanwhile finds the helpers it imports. A copy that
-# fails stops the installer before that (with \; find would hide it).
-find "$REPO_ROOT/claude/hooks" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.py' \) \
-  ! -name bash-guard.py \
-  -exec sh -c 'd=$1; shift; for f; do cp -p "$f" "$d" || exit 1; done' sh "$CLAUDE_HOME/hooks/" {} +
-# Every Bash command needs a working guard, even during an update.
-guard_tmp="$(mktemp "$CLAUDE_HOME/hooks/.bash-guard.XXXXXX")"
-trap 'rm -f "$guard_tmp"' EXIT
-cp -p "$REPO_ROOT/claude/hooks/bash-guard.py" "$guard_tmp"
-chmod +x "$guard_tmp"
-mv -f "$guard_tmp" "$CLAUDE_HOME/hooks/bash-guard.py"
-trap - EXIT
-chmod +x "$CLAUDE_HOME"/hooks/*.py
+# Publish each complete hook in place, with the guard last so its helpers
+# are already present when a session first runs it.
+copy_hook() {
+  hook_tmp="$(mktemp "$CLAUDE_HOME/hooks/.hook.XXXXXX")"
+  trap 'rm -f "$hook_tmp"' EXIT
+  cp -p "$1" "$hook_tmp"
+  chmod +x "$hook_tmp"
+  mv -f "$hook_tmp" "$CLAUDE_HOME/hooks/${1##*/}"
+  trap - EXIT
+}
+for hook in "$REPO_ROOT"/claude/hooks/*.{py,sh}; do
+  [[ -f "$hook" && ! -L "$hook" && ${hook##*/} != bash-guard.py ]] || continue
+  copy_hook "$hook"
+done
+copy_hook "$REPO_ROOT/claude/hooks/bash-guard.py"
 cp -p "$REPO_ROOT"/claude/git-hooks/* "$CLAUDE_HOME/git-hooks/"
 chmod +x "$CLAUDE_HOME"/git-hooks/*
 # Skill tests stay in the repo, as the hook tests do. A checkout on a Windows

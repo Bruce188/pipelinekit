@@ -10,6 +10,7 @@ import stat
 import sys
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 TIMEOUT = 30
 
@@ -189,7 +190,9 @@ def main():
             try:
                 passed = json.loads(path.read_bytes())["passed"]
             except FileNotFoundError:
-                passed = ""
+                passed = []
+            if isinstance(passed, str):  # older state kept only the last pass
+                passed = [passed] if passed else []
             path.unlink(missing_ok=True)
             save(path, dict(before=snapshot(), passed=passed, blocks=0, check=check))
             return
@@ -200,22 +203,26 @@ def main():
         except (OSError, ValueError) as exc:
             raise ValueError("unreadable prompt state") from exc
         if not isinstance(state, dict) or not all(
-            isinstance(state.get(k), str) for k in ("before", "passed", "check")
+            isinstance(state.get(k), str) for k in ("before", "check")
         ):
             raise ValueError("invalid prompt state")
+        passed = state.get("passed")
+        if not isinstance(passed, list) or not all(isinstance(k, str) for k in passed):
+            raise ValueError("invalid quick check cache")
         if type(state.get("blocks")) is not int or not 0 <= state["blocks"] <= 2:
             raise ValueError("invalid refusal count")
         if state["check"] != check:
             raise ValueError("quick check command changed during the turn")
         now = snapshot()
         cache = hashlib.sha256((now + cmd).encode()).hexdigest()
-        if now == state["before"] or cache == state["passed"]:
+        if now == state["before"] or cache in passed:
             return
         failure = run_check(cmd)
         if failure is None:
             return
         if not failure:
-            state.update(passed=cache, blocks=0)
+            passed.append(cache)
+            state["blocks"] = 0
             save(path, state)
             return
         if state["blocks"] >= 2:
@@ -223,7 +230,7 @@ def main():
             return
         state["blocks"] += 1
         save(path, state)
-        reason = failure + " Fix the failing tests and retry."
+        reason = failure + " [stop.quick-check]\nNext: Fix the failing tests and retry."
         if state["blocks"] == 2:
             reason += " If still failing, name the remaining failures in your reply."
     except (

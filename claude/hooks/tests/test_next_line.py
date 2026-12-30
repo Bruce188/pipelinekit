@@ -1095,6 +1095,34 @@ def test_a_loop_report_refusal_names_the_next_step(tmp_path):
     )
 
 
+def test_stop_refusals_name_the_next_step(repo, tmp_path):
+    repo.write("CLAUDE.md", "Quick check: false\n")
+    env = dict(
+        repo.env,
+        HOME=str(tmp_path),
+        CLAUDE_PROJECT_DIR=str(repo.root),
+        PIPELINEKIT_STOP_CHECK="1",
+    )
+
+    def run(event):
+        payload = dict(hook_event_name=event, session_id="s", cwd=str(repo.root))
+        return subprocess.check_output(
+            [HOOKS / "stop-check.py"],
+            input=json.dumps(payload),
+            text=True,
+            cwd=repo.root,
+            env=env,
+        )
+
+    assert not run("UserPromptSubmit")
+    repo.write("changed", "new")
+    step = "Fix the failing tests and retry."
+    for suffix in ("", " If still failing, name the remaining failures in your reply."):
+        response = json.loads(run("Stop"))
+        assert response["decision"] == "block"
+        ends_with_next(response["reason"], "stop.quick-check", step + suffix)
+
+
 # ---------------------------------------------------------------- coverage
 
 

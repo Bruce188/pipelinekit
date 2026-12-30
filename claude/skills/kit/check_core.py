@@ -785,6 +785,19 @@ def probe(c: Check) -> None:
                 [("empty input", "allow", hook(rel, [], "{}", plain))],
             )
 
+        rel = "hooks/stop-check.py"
+        if rel not in c.broken:
+            # Both entries must stay silent in a project with no quick check.
+            results = []
+            at = dict(env, CLAUDE_PROJECT_DIR=plain, PIPELINEKIT_STOP_CHECK="1")
+            for event in ("UserPromptSubmit", "Stop"):
+                data = dict(hook_event_name=event, session_id="kit-probe", cwd=plain)
+                rc, out, _ = run(
+                    [c.path(rel)], stdin=json.dumps(data), env=at, cwd=plain
+                )
+                results.append((event, "silent", session_decision(rc, out)))
+            probe_results(c, "stop-check.py", results)
+
         # The session-start check runs the installed check.py in quick mode.
         rel = "hooks/session-check.py"
         if rel not in c.broken and os.path.isfile(c.path("skills/kit/check.py")):

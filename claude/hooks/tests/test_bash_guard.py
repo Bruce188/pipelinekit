@@ -597,6 +597,8 @@ def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     rules |= found
     formatter = (HOOKS / "post-edit-format.py").read_text()
     rules.update(re.findall(r'"(format\.[a-z-]+)"', formatter))
+    stop = (HOOKS / "stop-check.py").read_text()
+    rules.update(re.findall(r'"(stop\.[a-z-]+)"', stop))
     listed = {}
     for page in sorted((REPO / "docs-source").glob("*.md")):
         for line in page.read_text().splitlines():

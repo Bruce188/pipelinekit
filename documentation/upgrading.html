@@ -995,7 +995,7 @@ workflow notes), with <code>[pre-commit.never-stage]</code>. Before, only <code>
 held the list, and only for commands Claude ran. A commit from a terminal, or
 of a path that was already in the index, now gets the same refusal. A commit
 that removes a listed file goes through, and so does a merge that brings one in
-exactly as it is on a base branch of <code>origin</code> (its default branch, <code>main</code>,
+exactly as it is on a base branch of any remote (its default branch, <code>main</code>,
 <code>master</code> or <code>release/*</code>), with a warning.</p>
 <p>If a repository tracks a listed file on purpose, a commit that changes it is
 refused as well. To allow it, put the path with a <code>!</code> in front at the end of

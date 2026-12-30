@@ -66,16 +66,13 @@ echo "old guard" >"$T/helper/.claude/hooks/bash-guard.py"
 [ "$(cat "$T/helper/.claude/hooks/bash-guard.py")" = "old guard" ] || fail "bash-guard.py was replaced without its helper"
 
 # An interrupted update must leave the working guard from the first install.
-guard="$T/order/.claude/hooks/bash-guard.py"
-echo '# previous install' >>"$guard"
-cp "$guard" "$T/previous"
 cat >"$T/fail-bin/cp" <<'SH'
 #!/bin/sh
 if [ "$1" = -p ]; then shift; fi
 case "$1" in
-  */hooks/bash-guard.py)
+  */hooks/"$INTERRUPT_HOOK")
     dst=$2
-    if [ -d "$dst" ]; then dst="$dst/bash-guard.py"; fi
+    if [ -d "$dst" ]; then dst="$dst/$INTERRUPT_HOOK"; fi
     head -c 100 "$1" >"$dst"
     echo "partial copy" >&2
     exit 1 ;;
@@ -84,12 +81,17 @@ exec "$REAL_CP" -p "$@"
 SH
 export REAL_CP
 REAL_CP="$(command -v cp)"
-(PATH="$T/fail-bin:$PATH" && install order && [ "$RC" -ne 0 ]) ||
-  fail "the update continued after a partial copy"
-grep -qxF "partial copy" "$T/order/err" || fail "did not interrupt the guard copy"
-cmp -s "$guard" "$T/previous" || fail "the update damaged the working guard"
-HOME="$T/order" "$guard" <<<'{"tool_input":{"command":"ls"}}' ||
-  fail "the previous guard no longer allows ls"
+for name in bash-guard.py gitconfigguard.py; do
+  installed_hook="$T/order/.claude/hooks/$name"
+  echo '# previous install' >>"$installed_hook"
+  cp "$installed_hook" "$T/previous"
+  (export INTERRUPT_HOOK="$name"; PATH="$T/fail-bin:$PATH" && install order && [ "$RC" -ne 0 ]) ||
+    fail "the update continued after a partial copy"
+  grep -qxF "partial copy" "$T/order/err" || fail "did not interrupt the guard copy"
+  cmp -s "$installed_hook" "$T/previous" || fail "the update damaged the working $name"
+  HOME="$T/order" "$T/order/.claude/hooks/bash-guard.py" <<<'{"tool_input":{"command":"ls"}}' ||
+    fail "the previous guard no longer allows ls"
+done
 
 # A kit skill that is a link to a folder of the user's: the link goes, named
 # with its target, and the target is left as it was.

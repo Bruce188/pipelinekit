@@ -57,6 +57,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] block-bare-repo-markers.py: 2 probes as expected",
         "[pass] post-edit-format.py: 1 probe as expected",
         "[pass] session-check.py: 2 probes as expected",
+        "[pass] stop-check.py: 2 probes as expected",
         "[pass] commit-msg: 2 probes as expected",
         "[pass] pre-commit: 3 probes as expected",
         "[pass] pre-merge-commit: 4 probes as expected",

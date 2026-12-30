@@ -250,10 +250,9 @@ def plan() -> int:
 
 def apply(expected: str) -> int:
     name, branch, _ = repository()
+    retry = f"Next: run python3 {shlex.quote(os.path.abspath(__file__))} plan"
     if name != expected:
-        raise Refused(
-            f"expected {shown(expected)}, found {name}. Next: run protect.py plan."
-        )
+        raise Refused(f"expected {shown(expected)}, found {name}. {retry}.")
     found = existing(name, branch)
     if found:
         print(
@@ -282,7 +281,7 @@ def apply(expected: str) -> int:
         if re.search(r"\bHTTP 4\d\d\b", str(exc)):
             raise  # GitHub said no: nothing was created
         reason = str(exc).partition(" Next:")[0].rstrip(".")
-        print(f"Outcome unknown: {reason}. Next: run protect.py plan to check {name}.")
+        print(f"Outcome unknown: {reason}. {retry} to check {name}.")
         return 1
     rid = made.get("id") if isinstance(made, dict) else None
     print(

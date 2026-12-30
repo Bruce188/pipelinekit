@@ -16,6 +16,7 @@ def project(tmp_path, monkeypatch):
     repo.mkdir()
     monkeypatch.chdir(repo)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / ".gitconfig"))
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
     monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.delenv("PIPELINEKIT_STOP_CHECK", raising=False)
@@ -255,3 +256,28 @@ def test_slow_git(project, monkeypatch, capsys):
             assert not out
     assert not list((project.parent / "state/stop-check").iterdir())
     assert not (project.parent / "state/events.jsonl").exists()
+
+
+def test_safe_python_path(project, monkeypatch):
+    monkeypatch.setenv("PYTHONSAFEPATH", "1")
+    hook("UserPromptSubmit")
+    Path("src").write_text("wrong")
+    reason = hook()["reason"]
+    assert "[stop.quick-check]\nNext: " in reason
+
+
+def test_stop_rule_documented():
+    docs = HOOK.parents[2] / "docs-source"
+    hooks = (docs / "hooks.md").read_text("utf-8")
+    assert "| `stop.quick-check` | `stop-check` | block |" in hooks
+    assert "PIPELINEKIT_STOP_CHECK=0" in hooks
+    assert "a base branch of `origin`" not in (docs / "upgrading.md").read_text("utf-8")
+
+
+def test_return_to_an_earlier_passing_snapshot(project):
+    Path("src").write_text("good")
+    for value in ("one", "two", "one"):
+        hook("UserPromptSubmit")
+        Path("other").write_text(value)
+        assert not hook()
+    assert project.read_text().splitlines() == ["ran", "ran"]

@@ -282,7 +282,6 @@ The guard follows git's configuration, including a sole remote, and refuses
 a remote other than `origin`. A local push to `.` is allowed.
 Check the destination before naming `origin` explicitly.
 
-
 If Claude Code refuses every Bash command after an update, open your own terminal.
 From your pipelinekit checkout, run `bash scripts/install.sh` to restore the hooks.
 
@@ -321,7 +320,7 @@ workflow notes), with `[pre-commit.never-stage]`. Before, only `bash-guard.py`
 held the list, and only for commands Claude ran. A commit from a terminal, or
 of a path that was already in the index, now gets the same refusal. A commit
 that removes a listed file goes through, and so does a merge that brings one in
-exactly as it is on a base branch of `origin` (its default branch, `main`,
+exactly as it is on a base branch of any remote (its default branch, `main`,
 `master` or `release/*`), with a warning.
 
 If a repository tracks a listed file on purpose, a commit that changes it is
