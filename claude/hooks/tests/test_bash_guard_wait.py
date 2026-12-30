@@ -22,6 +22,8 @@ DEFINITION = (
 
 # (command, the keyword of its waiting loop)
 WARN = [
+    ("while true; do if test -f x; then echo done; break; fi; done", "while"),
+    ("while true; do test -f x && break; while :; do x; break; done; done", "while"),
     ("while true; do sleep 5; done", "while"),
     ("while true; do x; sleep 5; done", "while"),
     (
@@ -78,6 +80,8 @@ WARN = [
 ]
 
 QUIET = [
+    "while true; do git status; break; done",
+    "while true; do gh pr list; break; done",
     "sleep 1",
     "sleep 5 && echo done",
     "make build; sleep 1; make test",
