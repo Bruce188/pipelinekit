@@ -898,6 +898,8 @@ the update can fail them once:</p>
 no longer crosses <code>/</code>, so <code>deploy/*.yml</code> covers <code>deploy/app.yml</code> but not
 <code>deploy/eu/app.yml</code>. Write <code>deploy/**/*.yml</code> for every level.</p>
 <h2 id="stricter-command-checks">Stricter command checks</h2>
+<p>If Claude Code refuses every Bash command after an update, open your own terminal.
+From your pipelinekit checkout, run <code>bash scripts/install.sh</code> to restore the hooks.</p>
 <p><code>bash-guard.py</code> now refuses some commands it used to let through, because it
 cannot see what git would run or which config git would read:</p>
 <table>

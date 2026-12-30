@@ -263,6 +263,9 @@ no longer crosses `/`, so `deploy/*.yml` covers `deploy/app.yml` but not
 
 ## Stricter command checks
 
+If Claude Code refuses every Bash command after an update, open your own terminal.
+From your pipelinekit checkout, run `bash scripts/install.sh` to restore the hooks.
+
 `bash-guard.py` now refuses some commands it used to let through, because it
 cannot see what git would run or which config git would read:
 

@@ -58,6 +58,32 @@ echo "old guard" >"$T/helper/.claude/hooks/bash-guard.py"
 (PATH="$T/fail-bin:$PATH" && install helper && [ "$RC" -ne 0 ]) || fail "the install went on without a helper hook" "$T/helper/out"
 [ "$(cat "$T/helper/.claude/hooks/bash-guard.py")" = "old guard" ] || fail "bash-guard.py was replaced without its helper"
 
+# An interrupted update must leave the working guard from the first install.
+guard="$T/order/.claude/hooks/bash-guard.py"
+echo '# previous install' >>"$guard"
+cp "$guard" "$T/previous"
+cat >"$T/fail-bin/cp" <<'SH'
+#!/bin/sh
+if [ "$1" = -p ]; then shift; fi
+case "$1" in
+  */hooks/bash-guard.py)
+    dst=$2
+    if [ -d "$dst" ]; then dst="$dst/bash-guard.py"; fi
+    head -c 100 "$1" >"$dst"
+    echo "partial copy" >&2
+    exit 1 ;;
+esac
+exec "$REAL_CP" -p "$@"
+SH
+export REAL_CP
+REAL_CP="$(command -v cp)"
+(PATH="$T/fail-bin:$PATH" && install order && [ "$RC" -ne 0 ]) ||
+  fail "the update continued after a partial copy"
+grep -qxF "partial copy" "$T/order/err" || fail "did not interrupt the guard copy"
+cmp -s "$guard" "$T/previous" || fail "the update damaged the working guard"
+HOME="$T/order" "$guard" <<<'{"tool_input":{"command":"ls"}}' ||
+  fail "the previous guard no longer allows ls"
+
 # A kit skill that is a link to a folder of the user's: the link goes, named
 # with its target, and the target is left as it was.
 seed link
