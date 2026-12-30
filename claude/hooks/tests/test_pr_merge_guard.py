@@ -490,3 +490,16 @@ def test_later_comparison_timeout_keeps_a_refusal(repo, capsys, monkeypatch):
     assert rc == guard.REFUSE, out
     assert "#7" in out and "the push goes on" not in out
     assert "feat/other" in out and "feat/last" in out
+
+
+def test_refusal_without_a_home_directory(repo, capsys, monkeypatch):
+    def unknown_user(uid):
+        raise KeyError(uid)
+
+    monkeypatch.delenv("HOME", raising=False)
+    monkeypatch.setattr("pwd.getpwuid", unknown_user)
+    repo.prs({"feat/base": [open_pr(7, "feat/top", repo.top)]})
+    rc, out = push(capsys, [ref("feat/base", repo.top)])
+    assert rc == guard.REFUSE, out
+    script = shlex.quote(str(HOOKS.parent / "skills/ship/ship_stack.py"))
+    assert f"python3 {script} update feat/top" in out

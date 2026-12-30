@@ -318,7 +318,7 @@ def check(argv: list[str], stdin: str) -> int:
     script = home / "skills/ship/ship_stack.py"
     command = (
         "~/.claude/skills/ship/ship_stack.py"
-        if home == Path.home() / ".claude"
+        if os.environ.get("HOME") and home == Path(os.environ["HOME"]) / ".claude"
         else shlex.quote(str(script))
     )
     for branch, pr in hits:
