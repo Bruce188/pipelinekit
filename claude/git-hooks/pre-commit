@@ -7,7 +7,7 @@
 #     ../hooks/bash-guard.py): a commit that adds or changes a listed path is
 #     refused, however it was staged. A check that fails warns and lets the
 #     commit through.
-#     In a merge, one that comes unchanged from a base branch on origin only
+#     In a merge, one that comes unchanged from a remote base branch only
 #     warns.
 #   - With MERGE_HEAD, also scan incoming commits on no remote, with what their
 #     merge commits change. Use HEAD's scan rules unless the merged file
@@ -23,8 +23,8 @@
 #   - File size limit (../hooks/filesize.py): refuse a new hand-written file
 #     over 1,500 lines or 50,000 bytes or a change that takes one past that.
 #     On a merge, only warn for files already in HEAD (including renames)
-#     and over in any parent, or for files brought in unchanged from a base
-#     branch on origin. The secret scan has no such exceptions. A failed
+#     and over in any parent, or for files brought in unchanged from a remote
+#     base branch. The secret scan has no such exceptions. A failed
 #     size check warns and lets the commit through.
 set -u
 

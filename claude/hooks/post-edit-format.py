@@ -1,8 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -E
 """PostToolUse hook for Edit|Write: run the project's own prettier.
 
 Formats ts/tsx/js/jsx/json/yaml files with node_modules/.bin/prettier from
-the nearest folder upward that holds a package.json. Files under
+the nearest package or its workspace. Files under
 node_modules, .git, dist or build are left alone, and so is a project without
 its own prettier. A prettier that another user could have put there is not run,
 and one that runs longer than 5 s is stopped, each with one event in the kit's
@@ -35,12 +35,22 @@ def edited_file(event: object) -> bytes | None:
     if not isinstance(path, str) or not path.endswith(EXTENSIONS):
         return None
     # The event uses UTF-8 even when the filesystem codec is ASCII.
-    path = path.encode("utf-8")
-    # A symlink can lead into or out of a skipped folder.
-    for candidate in (path, os.path.realpath(path)):
-        if SKIPPED.intersection(candidate.split(b"/")[:-1]):
-            return None
-    return path if os.path.isfile(path) else None
+    path = os.path.abspath(path.encode("utf-8"))
+    target = os.path.realpath(path)
+    if not os.path.isfile(target) or not target.endswith(
+        tuple(s.encode() for s in EXTENSIONS)
+    ):
+        return None
+    for candidate in (path, target):
+        folder = os.path.dirname(candidate)
+        while not os.path.isfile(os.path.join(folder, b"package.json")):
+            if os.path.basename(folder) in SKIPPED:
+                return None
+            parent = os.path.dirname(folder)
+            if parent == folder:
+                break
+            folder = parent
+    return target
 
 
 def untrusted(prettier: bytes) -> str:
@@ -59,16 +69,37 @@ def untrusted(prettier: bytes) -> str:
 
 
 def prettier_for(path: bytes) -> bytes | None:
-    """node_modules/.bin/prettier beside the nearest package.json upward."""
-    folder = os.path.dirname(os.path.abspath(path))
-    while not os.path.isfile(os.path.join(folder, b"package.json")):
+    """Prefer a package's own formatter, then a hoisted one."""
+    folder = os.path.dirname(path)
+    while True:
+        if os.path.isfile(os.path.join(folder, b"package.json")):
+            prettier = os.path.join(folder, b"node_modules", b".bin", b"prettier")
+            if os.path.lexists(prettier):
+                if os.path.isfile(prettier) and os.access(prettier, os.X_OK):
+                    return prettier
+                return None
         parent = os.path.dirname(folder)
-        if parent == folder:
+        if parent == folder or os.path.basename(folder) in SKIPPED:
             return None
         folder = parent
-    prettier = os.path.join(folder, b"node_modules", b".bin", b"prettier")
-    found = os.path.isfile(prettier) and os.access(prettier, os.X_OK)
-    return prettier if found else None
+
+
+def stop_tree(pid: int) -> None:
+    """A wrapper can start a child in another session, outside killpg."""
+    with contextlib.suppress(OSError, subprocess.SubprocessError, ValueError):
+        rows = subprocess.check_output(["/bin/ps", "-A", "-o", "pid=,ppid="], timeout=1)
+        children: dict[int, list[int]] = {}
+        for row in rows.splitlines():
+            child, parent = map(int, row.split())
+            children.setdefault(parent, []).append(child)
+        tree = [pid]
+        for parent in tree:
+            tree.extend(children.get(parent, ()))
+        for child in reversed(tree[1:]):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(child, signal.SIGKILL)
+    with contextlib.suppress(OSError):
+        os.killpg(pid, signal.SIGKILL)
 
 
 def stop(signum: int, frame: object) -> None:
@@ -99,13 +130,14 @@ def main() -> None:
     # exec is stopped with all its children: at the limit, and when Claude
     # Code stops this hook first.
     signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
-    for sig in signals[:2]:
+    for sig in signals:
         signal.signal(sig, stop)
     # Held while prettier starts and while it is stopped, so a signal cannot
     # land between the two and leave it running.
     signal.pthread_sigmask(signal.SIG_BLOCK, signals)
     proc = subprocess.Popen(
         [prettier, b"--write", b"--", path],
+        cwd=os.path.dirname(os.path.dirname(os.path.dirname(prettier))),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -121,8 +153,7 @@ def main() -> None:
     finally:
         signal.pthread_sigmask(signal.SIG_BLOCK, signals)
         if proc.poll() is None:
-            with contextlib.suppress(OSError):
-                os.killpg(proc.pid, signal.SIGKILL)
+            stop_tree(proc.pid)
             proc.wait()
     if late:
         warn("format.timeout", f"prettier was stopped after {LIMIT} s", event)

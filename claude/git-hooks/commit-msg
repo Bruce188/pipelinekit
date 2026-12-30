@@ -15,7 +15,7 @@ set -u
 
 # -I: nothing is imported from the repository the hook runs in.
 python3 -I - "$1" "$(git rev-parse --show-toplevel 2>/dev/null)" "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" <<'PY'
-import re, subprocess, sys
+import os, re, subprocess, sys
 
 msg = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 msg = msg.split("# ------------------------ >8 ------------------------")[0]
@@ -27,11 +27,14 @@ in_worktree = "/.claude/worktrees/" in sys.argv[2] + "/"
 def fail(rule, why, step):
     # The subject can be someone else's: escape what is not a visible character.
     seen = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in subject)
-    print(f"commit-msg: subject: {seen}\ncommit-msg: {why} [{rule}]\nNext: {step}", file=sys.stderr)
     try:  # one line in the kit's event log; a log that cannot be written changes nothing
         subprocess.run([sys.executable, "-I", sys.argv[3], "commit-msg", "block", rule, why], timeout=10,
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception:
+        pass
+    try:
+        os.write(2, f"commit-msg: subject: {seen}\ncommit-msg: {why} [{rule}]\nNext: {step}\n".encode("utf-8"))
+    except OSError:
         pass
     sys.exit(3)
 
@@ -45,7 +48,7 @@ if re.search(rf"(?im)^\s*co-authored-by:.*{AI}", body) or \
     fail("commit-msg.ai-attribution", "AI attribution is not allowed in commit messages",
          "take the AI attribution out of the message and commit again.")
 
-EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-⛿✅✊✋✨❌❎"
+EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-⛿\u2714\u2764\u23f0\u231b\u2b1b✅✊✋✨❌❎"
                    "❓-❕❗➕-➗➰➿⭐⭕️]")
 if EMOJI.search(body):
     fail("commit-msg.emoji", "emoji are not allowed",
@@ -66,13 +69,13 @@ if len(subject) > 100:
          "shorten the subject to 100 characters, put the detail in the body, and commit again.")
 PY
 rc=$?
-case $rc in
+case ${rc} in
   0) ;;
   3) exit 1 ;;   # refused; the check said why
-  *) why="the message was not checked: python3 is missing or failed (exit $rc)"
-     echo "commit-msg: $why [commit-msg.check-failed]
+  *) why="the message was not checked: python3 is missing or failed (exit ${rc})"
+     echo "commit-msg: ${why} [commit-msg.check-failed]
 Next: put python3 on PATH, or run /kit to see what is broken, and commit again." >&2
-     python3 -I "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" commit-msg error commit-msg.check-failed "$why" </dev/null >/dev/null 2>&1
+     python3 -I "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" commit-msg error commit-msg.check-failed "${why}" </dev/null >/dev/null 2>&1
      exit 1 ;;
 esac
 

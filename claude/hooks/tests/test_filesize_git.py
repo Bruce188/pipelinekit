@@ -168,6 +168,38 @@ def finish_merge(repo, hook):
     return repo.commit("feat: merge other")
 
 
+def test_renamed_here_and_grown_there(repo, hook):
+    repo.write("old", text(1300))
+    repo.commit_unchecked()
+    side_branch(repo, "other", {"old": text(2000)})
+    assert repo.git("mv", "old", "new").returncode == 0
+    repo.commit_unchecked()
+    if hook == "pre-commit":
+        assert repo.git("merge", "--no-commit", "other").returncode == 0
+        result = repo.commit("feat: merge other")
+    else:
+        result = merge(repo)
+    assert result.returncode == 0, result.stderr
+    assert "over the limit in a merge parent" in result.stderr
+
+
+def test_upstream_base(repo, hook):
+    repo.write("common", "base")
+    repo.commit_unchecked()
+    side_branch(repo, "other", {"big": text(2000), ".npmrc": "sample"})
+    repo.write("ours", "ours")
+    repo.commit_unchecked()
+    assert repo.git("update-ref", "refs/remotes/upstream/main", "other").returncode == 0
+    if hook == "pre-commit":
+        assert repo.git("merge", "--no-commit", "other").returncode == 0
+        result = repo.commit("feat: merge other")
+    else:
+        result = merge(repo)
+    assert result.returncode == 0, result.stderr
+    assert "[pre-commit.never-stage-base]" in result.stderr
+    assert "[pre-commit.file-size-over]" in result.stderr
+
+
 def test_new_files_from_a_side_branch_without_a_remote_are_refused(repo, hook):
     prepare_merge(repo, hook)
     p = finish_merge(repo, hook)
@@ -251,3 +283,19 @@ def test_a_base_merge_still_checks_for_secrets(repo, hook, tmp_path):
     p = finish_merge(repo, hook)
     assert p.returncode and "[pre-commit.secret]" in p.stderr
     assert repo.events()[0]["hook"] == hook
+
+
+def test_unrelated_merge_warns_for_an_edited_file_already_over_in_head(repo):
+    repo.write("big.py", text(1600))
+    repo.commit_unchecked()
+    assert repo.git("switch", "--orphan", "other").returncode == 0
+    repo.write("other.py", "x = 1")
+    repo.commit_unchecked()
+    assert repo.git("checkout", "feat").returncode == 0
+    p = repo.git("merge", "--allow-unrelated-histories", "--no-commit", "other")
+    assert p.returncode == 0, p.stderr
+    repo.write("big.py", text(2000))
+    p = repo.commit("feat: merge other")
+    assert p.returncode == 0, p.stderr
+    assert already_over("big.py", "2,000 lines, 20,012 bytes") in p.stderr
+    assert "file size check failed" not in p.stderr

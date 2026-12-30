@@ -108,8 +108,9 @@ def test_uses_the_nearest_package_json(tmp_path, root):
     inner.mkdir(parents=True)
     (inner / "package.json").write_text("{}\n")
     src = source(inner)
-    # The nearest package.json has no prettier of its own: nothing runs.
-    assert run_hook(tmp_path, edit(src))[0] == []
+    # Use the workspace formatter until the package has its own.
+    assert run_hook(tmp_path, edit(src))[0] == [f"--write -- {src}"]
+    (tmp_path / "format.log").unlink()
     fake_prettier(inner, 'echo inner >> "$FORMAT_LOG"')
     assert run_hook(tmp_path, edit(src))[0] == [f"--write -- {src}", "inner"]
 
@@ -139,7 +140,19 @@ def test_checks_the_link_name_as_well_as_its_target(tmp_path, root):
         (root / name).symlink_to(src.parent, target_is_directory=True)
     assert run_hook(tmp_path, edit(root / "dist" / src.name))[0] == []
     linked = root / "linked" / src.name
-    assert run_hook(tmp_path, edit(linked))[0] == [f"--write -- {linked}"]
+    assert run_hook(tmp_path, edit(linked))[0] == [f"--write -- {src}"]
+
+
+@pytest.mark.parametrize("folder", ["build", "dist", ".git", "node_modules"])
+def test_project_root_and_link(tmp_path, folder, monkeypatch):
+    root = tmp_path / folder / "project"
+    src = source(root)
+    (root / "package.json").write_text("{}")
+    fake_prettier(root, 'pwd >> "$FORMAT_LOG"')
+    link = tmp_path / "link.ts"
+    link.symlink_to(src)
+    monkeypatch.setenv("PYTHONIOENCODING", "not-an-encoding")
+    assert run_hook(tmp_path, edit(link))[0] == [f"--write -- {src}", str(root)]
 
 
 def test_does_nothing_without_prettier(tmp_path, root):
@@ -262,7 +275,8 @@ def test_the_event_is_logged_with_a_safe_path(tmp_path, root, monkeypatch):
     fake_prettier(root)
     src = source(root)
     root.chmod(0o777)
-    assert run_hook(tmp_path, edit(src))[:3] == ([], "", "")
+    assert run_hook(tmp_path, dict(edit(src), cwd=None))[:3] == ([], "", "")
+    assert "cwd" not in json.loads((tmp_path / "state/events.jsonl").read_text())
     assert "anyone can write to" in refusal(tmp_path)
 
 
@@ -305,7 +319,12 @@ def test_a_folder_named_like_a_source_file_is_left_alone(tmp_path, root):
 def test_a_hanging_prettier_leaves_no_process_behind(tmp_path, root):
     """A prettier behind a wrapper that does not exec: the whole group stops."""
     pidfile = tmp_path / "child.pid"
-    fake_prettier(root, f'sleep 30 &\necho $! > "{pidfile}"\nwait')
+    fake_prettier(
+        root,
+        f"""python3 -c 'import os, signal; os.setsid(); signal.pause()' &
+echo $! > "{pidfile}"
+wait""",
+    )
     src = source(root)
     _, out, err, took = run_hook(tmp_path, edit(src))
     assert out == "" and err == ""

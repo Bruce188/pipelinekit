@@ -122,8 +122,17 @@ SECTIONS = (
 )
 # Left out of an installed skill: caches, and the tests (they stay in the repo).
 SKIP_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", "tests"}
-# Letters and symbols that draw as nothing: the fillers and the braille blank.
-BLANK = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+# Blank letters, symbols and variation selectors outside the categories
+# already suppressed by clean(). U+180F is unassigned in older Unicode data.
+BLANK = frozenset(
+    ch
+    for ch in (
+        "\u115f\u1160\u3164\uffa0\u2800\u034f\u17b4\u17b5\u180b\u180c\u180d\u180f"
+        + "".join(map(chr, range(0xFE00, 0xFE10)))
+        + "".join(map(chr, range(0xE0100, 0xE01F0)))
+    )
+    if unicodedata.category(ch)[0] not in "CZ"
+)
 # What the report repeats from settings.json or the manifest has to read as a
 # name. Anything else is counted, not quoted.
 PLAIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+-]{0,39}")
@@ -193,10 +202,9 @@ def clean(text: object, limit: int = 300) -> str:
     out = []
     for ch in unicodedata.normalize("NFC", str(text)[: limit * 8]):
         kind = unicodedata.category(ch)
-        if kind[0] in "CZ" or ch in BLANK:
-            out.append(" ")
-        elif kind not in ("Mn", "Me"):
-            out.append(ch)
+        if kind in ("Mn", "Me"):
+            continue
+        out.append(" " if kind[0] in "CZ" or ch in BLANK else ch)
     return " ".join("".join(out).split())[:limit]
 
 
@@ -452,14 +460,21 @@ def as_list(value: object) -> list:
 # fragment, also written as %3F or %23, and path parameters after a ;.
 def without_credentials(url: str) -> str:
     """The manifest holds one remote, so the last @ ends any credentials."""
+    url = re.sub(r"%(?:25)*40", "@", url)
     before, at, host = url.rpartition("@")
+    if before.endswith("/"):
+        prefix = before.split("//", 1)[-1].rsplit("@", 1)[-1]
+        if re.match(r"^[^/:]+(?::[0-9]+)?/", prefix):
+            scope = "@" + host
+            before, at, host = before.rpartition("@")
+            host += scope
     if at:
         scheme = re.match(r"(?:[a-zA-Z][\w+.-]*://?|//)", before)
         if scheme:
             url = scheme[0] + host
         elif ":" in before:
             url = host
-    return re.split(r"[?#&;]|%(?:25)?(?:3[BbFf]|23|26)", url, maxsplit=1)[0]
+    return re.split(r"[?#&;]|%(?:25)*(?:3[BbFf]|23|26)", url, maxsplit=1)[0]
 
 
 def shown_path(value: object) -> str:

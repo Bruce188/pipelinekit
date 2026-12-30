@@ -390,7 +390,8 @@ def test_install_problems_come_first(home, repo):
     (home / "skills" / "kit" / "check.py").write_text(BROKEN)
     loop(repo, "1-live", "build", "blocked")
     message, context = said(run(home, repo))
-    first, second = message.split("\n")
+    first, step, second = message.split("\n")
+    assert step.startswith("Next: ")
     assert first.startswith("pipelinekit: the quick check found 1 problem")
     assert second == "pipelinekit: 1 judge loop waits for you (loop.py status)."
     assert "/kit" in context and "loop.py status" in context
@@ -616,7 +617,7 @@ def test_a_failing_count_is_logged_and_the_install_line_stays(home, repo):
     loop(repo, "1-live", "build", "blocked")
     message, _ = said(run(home, repo))
     assert message == (
-        "pipelinekit: the quick check found 1 problem in this install. "
+        "pipelinekit: the quick check found 1 problem in this install.\nNext: "
         "Run /kit for the report."
     )
     last = logged(home)[-1]

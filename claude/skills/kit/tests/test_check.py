@@ -36,6 +36,19 @@ def test_healthy_install(kit):
     assert out.rstrip().endswith("Result: healthy")
 
 
+def test_verification_ends_with_the_repair_step(tmp_path):
+    script = tmp_path / "scripts/verify.sh"
+    script.parent.mkdir()
+    shutil.copy(REPO / "scripts/verify.sh", script)
+    checker = tmp_path / "claude/skills/kit/check.py"
+    checker.parent.mkdir(parents=True)
+    checker.write_text('print("Next: repair this install.")\nraise SystemExit(1)\n')
+    p = subprocess.run([script], capture_output=True, text=True)
+    assert p.returncode == 1
+    assert p.stdout.count("Next:") == 1
+    assert p.stdout.splitlines()[-1] == "Next: repair this install."
+
+
 def test_verbose_lists_every_probe(kit):
     rc, out = check(kit, "--verbose")
     assert rc == 0, out
@@ -46,9 +59,9 @@ def test_verbose_lists_every_probe(kit):
         "[pass] session-check.py: 2 probes as expected",
         "[pass] commit-msg: 2 probes as expected",
         "[pass] pre-commit: 3 probes as expected",
-        "[pass] pre-merge-commit: 3 probes as expected",
+        "[pass] pre-merge-commit: 4 probes as expected",
         "[pass] pre-push: 2 probes as expected",
-        "[pass] event log: 8 refusals recorded",
+        "[pass] event log: 9 refusals recorded",
         "[pass] hook helper: kitlog.py",
         "[pass] hook helper: filesize.py",
         "[pass] hook helper: mergecheck.py",
@@ -462,7 +475,7 @@ def test_the_probe_never_stages_in_the_calling_repository(kit, tmp_path):
     )
     assert not index.exists(), out
     assert "[pass] pre-commit: 3 probes as expected" in out, out
-    assert "[pass] pre-merge-commit: 3 probes as expected" in out, out
+    assert "[pass] pre-merge-commit: 4 probes as expected" in out, out
 
 
 @pytest.mark.parametrize(
@@ -532,7 +545,7 @@ def test_a_missing_module_stops_the_check_with_one_line(tmp_path):
         [sys.executable, str(tmp_path / "check.py")], capture_output=True, text=True
     )
     assert p.returncode == 2, p.stderr
-    assert p.stdout == "" and len(p.stderr.splitlines()) == 1, p.stderr
+    assert p.stdout == "" and p.stderr.splitlines()[-1].startswith("Next: "), p.stderr
     assert p.stderr.startswith("check.py: cannot load its modules ("), p.stderr
 
 

@@ -39,9 +39,9 @@ try:
     import protect
     from check_core import *
     from check_project import check_project
-except ImportError as e:  # a module missing or broken in the install
+except (ImportError, SyntaxError) as e:  # a module missing or broken in the install
     print(
-        f"check.py: cannot load its modules ({e}); install the kit again",
+        f"check.py: cannot load its modules ({e})\nNext: install the kit again.",
         file=sys.stderr,
     )
     raise SystemExit(0 if "--exit-zero" in sys.argv else 2) from None
@@ -653,6 +653,9 @@ if __name__ == "__main__":
     try:
         code = main()
     except Exception as exc:  # the checker must not die with a traceback
-        print(f"pipelinekit check failed: {type(exc).__name__}: {clean(exc)}")
+        print(
+            f"pipelinekit check failed: {type(exc).__name__}: {clean(exc)}\n"
+            f"Next: {NEXT_REPAIR}"
+        )
         code = 0 if "--exit-zero" in sys.argv else 2
     raise SystemExit(code)

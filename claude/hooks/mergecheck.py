@@ -71,7 +71,9 @@ def trusted(name: str, heads: list[str]) -> bytes | None:
         head, _, path = entry.partition(b"\t")
         if path == fs.encoded(name) and head.split()[0].decode() in fs.REGULAR:
             staged = {name: head.split()[1].decode()}
-            if fs.from_base(staged, {h: fs.parent_blobs(h, [name]) for h in heads}):
+            if fs.from_base(
+                staged, {h: fs.parent_blobs(h, [name]) for h in heads}, origin_only=True
+            ):
                 blob = staged[name]
     return fs.git("cat-file", "blob", blob) if blob else None
 
@@ -172,16 +174,18 @@ def warn_hidden(what: str) -> None:
 
 
 def base_commits(heads: list[str]) -> list[tuple[str, str]]:
-    """(commit, tip) for each origin base the merge brings in: the newest
+    """(commit, tip) for each remote base the merge brings in: the newest
     commit of that base in what is merged, when HEAD does not have it yet."""
     out = []
-    for tip in sorted(fs.origin_bases()):
+    for tip in sorted(fs.base_tips()):
         for head in heads:
             p = subprocess.run(
                 ["git", "merge-base", "--all", head, tip],
                 capture_output=True,
                 timeout=fs.TIMEOUT,
             )
+            if p.returncode not in (0, 1):
+                raise RuntimeError(f"git merge-base failed (exit {p.returncode})")
             for commit in p.stdout.decode().split():
                 if fs.git("rev-list", "-1", commit, "--not", "HEAD"):
                     out.append((commit, tip))
@@ -190,7 +194,7 @@ def base_commits(heads: list[str]) -> list[tuple[str, str]]:
 
 def beyond_base(hits: list[tuple[str, str]], hook: str) -> list[tuple[str, str]]:
     """The (path, pattern) pairs a merge has to answer for. Left out, with a
-    warning: a path exactly as on a base branch of origin that this merge
+    warning: a path exactly as on a remote base branch that this merge
     brings in. The same file on a branch without that base does not count."""
     fs.HOOK = hook
     left = hits
@@ -207,7 +211,7 @@ def beyond_base(hits: list[tuple[str, str]], hook: str) -> list[tuple[str, str]]
         if (path, pattern) not in left:
             fs.warn(
                 f"{fs.shown(path)} is on the never-stage list (pattern "
-                f"'{pattern}'). It comes unchanged from a base branch on origin, "
+                f"'{pattern}'). It comes unchanged from a remote base branch, "
                 "so the merge goes on. [pre-commit.never-stage-base]"
             )
     return left

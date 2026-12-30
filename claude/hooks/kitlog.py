@@ -8,7 +8,7 @@ The log is $PIPELINEKIT_STATE_DIR/events.jsonl, by default
 ~/.local/state/pipelinekit ($XDG_STATE_HOME is honoured; a leading ~ in either
 is expanded, and a relative path is not used). Only its owner can
 read it: a log or a directory made before with a wider mode is made private (a
-directory that holds other files, or a shared one, keeps its mode). Every event
+shared directory keeps its mode). Every event
 is a single write, and at 1 MB it moves to events.jsonl.1. A log that cannot be
 moved (a read-only directory, something else at events.jsonl.1) still takes
 events until it holds 4 MB.
@@ -42,23 +42,25 @@ MAX_LINE = 2048
 # (the Hangul fillers and the blank Braille pattern; check_base.BLANK lists the
 # same letters, a test holds that).
 CONTROL = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\xad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e"
-    r"\u2060-\u206f\u2800\u3164\ufeff\uffa0\ud800-\udfff\U000e0000-\U000e007f]+"
+    r"[\x00-\x1f\x7f-\x9f\xad\u061c\u115f\u1160\u034f\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e"
+    r"\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb"
+    r"\U0001d173-\U0001d17a\U000e0100-\U000e01ef\ud800-\udfff\U000e0000-\U000e007f]+"
 )
 # Start only at the beginning of a candidate username. The colon and @
 # delimit searches so adjacent candidates cannot rescan a long suffix.
 LOGIN = r"""(?<![^\s/@:'"])[^\s/@:'"]+:"""
 SPACED_USER = re.compile(
-    LOGIN + r"(?!//|[0-9]+/)[^@:\s]*\s[^@:]*@"
-    r"|(//)[^/@:\s]*\s[^/@:]*@"
+    LOGIN + r"(?!//)(?![0-9]+/\S*\s+\S+\s)[^@:\s]+\s[^@:]*@"
+    r"|(//)[^/@:\s]+\s[^/@:\s]+@"
 )
 USER = re.compile(r"://?|//|" + LOGIN + r"(?!/)")
 # Quoted values can themselves contain spaces. Leave a surrounding quote
 # after an unquoted value in the reason.
-VALUE = r"""(?:=(?:'[^']*'|"[^"]*")?|[^\s'"=])+"""
-URL_QUERY = re.compile(r"""(?<=[^\s'"])(?:[?#&]|%(?:25)?(?:3[BbFf]|23|26))""" + VALUE)
-URL_PARAMS = re.compile(r"""([/:][^/:\s'";]*);""" + VALUE)
-# What the kit keeps in its state directory; only such a directory is made private.
+VALUE = r"""(?:=(?:'[^']*'|"[^"]*")?|[^\s'"=]|['"](?=\S))+"""
+URL_QUERY = re.compile(r"""(?<=[^\s'"])(?:[?#&]|%(?:25)*(?:3[BbFf]|23|26))""" + VALUE)
+URL_PARAMS = re.compile(r"""([/:][^/:\s'";]*|(?<=\S)(?=;[^\s;=]+=));""" + VALUE)
+ENCODED_AT = re.compile(r"%(?:25)*40", re.I)
+# Files used by the state writers.
 OWN_FILES = {
     "events.jsonl",
     "events.jsonl.1",
@@ -104,7 +106,12 @@ def without_credentials(text: str) -> str:
         # Even / and @ can occur in an unencoded password. Look for its
         # beginning once per word, only if there is an @ to end it.
         word = match[0]
+        # A scoped package in the path is not a second login.
         end = word.rfind("@")
+        if end > 0 and word[end - 1] == "/":
+            prefix = word[:end].split("//", 1)[-1].rsplit("@", 1)[-1]
+            if re.match(r"^[^/:]+(?::[0-9]+)?/", prefix):
+                end = word.rfind("@", 0, end)
         if end >= 0:
             start = USER.search(word, 0, end)
             if start:
@@ -112,6 +119,9 @@ def without_credentials(text: str) -> str:
                 return word[:keep] + word[end + 1 :]
         return word
 
+    # A literal @ may end a spaced password that itself contains %40.
+    if ENCODED_AT.search(text):
+        text = ENCODED_AT.sub("@", SPACED_USER.sub(r"\1", text))
     text = SPACED_USER.sub(r"\1", text)
     text = re.sub(r"\S+", clean_word, text)
     return URL_PARAMS.sub(r"\1", URL_QUERY.sub("", text))
@@ -144,7 +154,7 @@ def event(
         "prog": tidy(prog, 40),
         "session": tidy(as_text(data.get("session_id")), 80),
         "tool_use_id": tidy(as_text(data.get("tool_use_id")), 80),
-        "cwd": tidy(os.getcwd() if cwd is None or cwd == "" else as_text(cwd), 400),
+        "cwd": tidy(os.getcwd() if "cwd" not in data else as_text(cwd), 400),
     }
     out.update({k: v for k, v in optional.items() if v})
     if os.environ.get("CLAUDECODE") == "1":
@@ -179,11 +189,8 @@ def private_dir(directory: str) -> None:
             st.st_mode & 0o077
             and st.st_uid == os.geteuid()
             and not st.st_mode & stat.S_ISVTX  # a shared directory such as /tmp
-            and all(
-                name in OWN_FILES
-                or re.fullmatch(r"garden-reminders\.json\.[0-9]+\.tmp", name)
-                for name in os.listdir(directory)
-            )
+            and not os.path.islink(directory)
+            and not os.path.samefile(directory, "/")
         ):
             os.chmod(directory, 0o700)
     except OSError:
@@ -262,7 +269,7 @@ def log(
     try:
         if os.environ.get("PIPELINEKIT_LOG") == "0":
             return False
-        if kind not in KINDS or not HOOK.match(hook) or not RULE.match(rule):
+        if kind not in KINDS or not HOOK.fullmatch(hook) or not RULE.fullmatch(rule):
             return False
         append(encode(event(hook, kind, rule, reason, data, prog)))
         return True

@@ -474,6 +474,23 @@ def repo(tmp_path: Path) -> Repo:
     return Repo(tmp_path)
 
 
+@pytest.mark.parametrize("symbol", "\u2714\u2764\u23f0\u231b\u2b1b")
+def test_emoji_logged_without_stderr(repo, tmp_path, symbol):
+    msg = tmp_path / "msg"
+    msg.write_text("feat: x " + symbol)
+    p = subprocess.run(
+        [GIT_HOOKS / "commit-msg", msg],
+        cwd=repo.root,
+        env=repo.env,
+        preexec_fn=lambda: os.close(2),
+    )
+    assert p.returncode != 0
+    assert (
+        json.loads((tmp_path / "state/events.jsonl").read_text())["rule"]
+        == "commit-msg.emoji"
+    )
+
+
 COMMIT_MSG_CASES = [
     (
         "feat: x\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
@@ -977,6 +994,36 @@ def test_a_push_that_closes_pull_requests_names_the_next_step(
         "stack, run git merge <base> on the branch built on it."
     )
     ends_with_next(err, "pre-push.pr-merged-by-push", step)
+
+
+def test_missing_loop_helper_points_to_kit(tmp_path):
+    hook = tmp_path / "hooks" / BARE.name
+    hook.parent.mkdir()
+    shutil.copy(BARE, hook)
+    target = tmp_path / "docs/loops/1-demo/plan/report.md"
+    target.parent.mkdir(parents=True)
+    (target.parent / "state.json").write_text("{}")
+    p = subprocess.run(
+        [hook],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        input=json.dumps({"tool_input": {"file_path": str(target)}}),
+    )
+    assert p.returncode == 2 and "[loop.report]" in p.stderr
+    assert p.stderr.splitlines()[-1].startswith("Next: run /kit")
+
+
+def test_missing_loop_state(tmp_path):
+    target = tmp_path / "docs/loops/1-demo/plan/report.md"
+    target.parent.mkdir(parents=True)
+    p = bare(
+        tmp_path,
+        json.dumps({"cwd": str(tmp_path), "tool_input": {"file_path": str(target)}}),
+    )
+    assert (
+        p.returncode == 2 and "state.json" in p.stderr and "TypeError" not in p.stderr
+    )
 
 
 def test_a_loop_report_refusal_names_the_next_step(tmp_path):
