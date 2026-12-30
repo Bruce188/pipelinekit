@@ -5,6 +5,7 @@ import json
 import random
 import re
 import unicodedata
+from collections import Counter
 from itertools import product
 from time import monotonic
 
@@ -12,6 +13,7 @@ import pytest
 import ship_private
 from records_fixtures import Two
 from ship_fixtures import gates
+from ship_withheld import report
 
 LOGIN = "quen.tavrik"
 TOKEN = "ghp_" + "a1" * 18
@@ -181,6 +183,62 @@ def test_source_prefix_hides_like_slashes(hider):
 def test_source_stays_beside_hidden_path(hider, source):
     assert hider.hide(source) == source
     assert hider.hide(f"{source} /home/zork/src") == f"{source} ~/src"
+
+
+BAD_SOURCE = (
+    "//home/zork is a file:// path",
+    "n@p.file://",
+    r'"\n@pytest.mark.skip.file://"',
+)
+
+
+@pytest.mark.parametrize("line", BAD_SOURCE)
+def test_source_never_stops_an_export(hider, line):
+    for text in (line, f"before\n{line}\nafter"):
+        assert not ship_private.left("note", hider.hide(text).encode(), hider=hider)
+
+
+def test_only_the_source_line_that_failed_changes(hider):
+    first, last = 'if url.startswith("file://"):', r're.compile(r"\band\b")'
+    text = f"{first}\r\n{BAD_SOURCE[0]}\n{last}"
+    assert hider.hide(text) == f"{first}\r\n//home/zork is a // path\n{last}"
+    assert not hider.withheld
+
+
+def test_random_source_lines(hider, monkeypatch):
+    rng = random.Random(589)
+    sources = ("file://", r"\band\b", r"\n@pytest.mark.skip")
+    pieces = (
+        *sources, "n@p.", "//home/zork", "/home/zork/src", r"C:\Users\zork\src",
+        LOGIN, "*", "#", "|", ">", '"', "'", " ", "word", "is", "%", "2e",
+    )  # fmt: skip
+    never = re.compile(r"(?!)")
+    # Inside a longer word a login is no login: such a text is sent as it is.
+    private = re.compile(rf"zork|(?<!\w){re.escape(LOGIN)}(?!\w)")
+    for _ in range(2500):
+        end = rng.choice(("\n", "\r\n", "\r"))
+        text = end.join(
+            "".join(rng.choices(pieces, k=rng.randint(1, 5)))
+            for _ in range(rng.randint(1, 4))
+        )
+        hider.withheld.clear()
+        with monkeypatch.context() as patch:
+            patch.setattr(ship_private, "SOURCE", never)
+            old = hider.hide(text)
+        entries = hider.withheld.copy()
+        hider.withheld.clear()
+        new = hider.hide(text)
+        if not hider.check(old, sources=False)[0]:
+            assert not ship_private.left("note", new.encode(), hider=hider), text
+        changed = set()
+        rows = zip(old.split(end), new.split(end), strict=True)
+        for i, (before, after) in enumerate(rows, 1):
+            shown = Counter(private.findall(after))
+            assert not shown - Counter(private.findall(before)), text
+            if before != after:
+                assert any(source in after for source in sources), text
+                changed.add(i)
+        assert hider.withheld == [row for row in entries if row[1] not in changed], text
 
 
 def test_changed_or_unreadable_export(hider):
@@ -449,7 +507,7 @@ def test_export_counts_the_withheld_lines(two):
 
 def test_a_long_report_is_cut_short():
     rows = [("notes.md", n, "a coded character") for n in range(1, 401, 2)]
-    (line,) = ship_private.report(rows, ["notes.md", "other.md"])
+    (line,) = report(rows, ["notes.md", "other.md"])
     assert line.startswith("Withheld from notes.md: 200 lines, a coded character in ")
     assert line.endswith("line 199 and 100 more places")
 
