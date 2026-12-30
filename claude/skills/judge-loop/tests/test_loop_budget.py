@@ -211,7 +211,7 @@ def test_the_loop_stops_at_its_token_budget(sb):
         "STOP: the token budget is reached: 2.48M of 2.5M weighted tokens used, and "
         "the next round (about 60k) would pass it. Next: ask the user whether to "
         "spend more (the skill's options for the token budget); then loop.py resume "
-        "--tokens N, accept or abandon."
+        "--tokens N --note <summary>, accept or abandon."
     )
     assert sb.run("brief").code == 3
     assert sb.run("round").code == 3
@@ -458,3 +458,40 @@ def test_the_docs_describe_the_budget():
     for path in ("docs-source/skills.md", "documentation/skills.html"):
         assert "start job --name" in repo_text(path)
     assert "Judge budget" in repo_text("CHANGELOG.md")
+
+
+USAGE = ("--usage-left", "2M", "--usage-reset", "2099-01-01T18:00Z")
+
+
+def test_plan_budget_uses_the_written_plan(sb):
+    sb.start_plan("p1", "--tokens", "150k", plan="step" * 25000)
+    run = sb.run("brief")
+    assert run.code == 3 and "about 160k" in run.last, run
+    assert sb.run("resume", "--tokens", "200k", "--note", "continue").code == 0
+    assert "Usage: the wave needs about 160k" in sb.run("brief", *USAGE).out
+    assert sb.save("general", scored(9), "plan", "p1").code == 0
+    assert json.loads(sb.run("status", "--json").out)["cost"]["spent"] == 160000
+    assert sb.run("round").code == 1
+    assert json.loads(sb.run("status", "--json").out)["cost"]["spent"] == 160000
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_growing_build_preserves_counted_cost(sb, legacy):
+    sb.start_build("--tokens", "150k")
+    assert sb.judge({"general": scored(9)}).code == 1
+    st = sb.state()
+    first = loop.spent(st)[0]
+    if legacy:
+        st["rounds"][0].pop("input", None)
+        sb.put_state(st)
+    sb.change(lines=100, tag="x" * 1000)
+    run = sb.run("brief")
+    assert run.code == 3 and "about 110k" in run.last, run
+    assert sb.run("resume", "--tokens", "200k", "--note", "continue").code == 0
+    run = sb.run("brief", *USAGE)
+    assert run.code == 0 and "Usage: the wave needs about 110k" in run.out, run
+    cost = json.loads(sb.run("status", "--json").out)["cost"]
+    assert cost["spent"] == first
+    assert cost["next_round"] == loop.run_cost(
+        sb.state()["token_budget"]["input"], first=False
+    )

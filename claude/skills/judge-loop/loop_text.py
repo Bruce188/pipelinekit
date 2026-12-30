@@ -330,11 +330,11 @@ TEN_READ_WHOLE = (
 )
 # A judge stops at about this many tool calls: asked in the brief, not enforced.
 CALL_BUDGET = 30
-READ_CAP = (
+PART_READ = (
     f"Stop at about {CALL_BUDGET} tool calls: answer with what you found, "
-    '"read": "part", and name in "unread" what you did not finish. The whole read '
-    "before a 10 has no cap."
+    '"read": "part", and name in "unread" what you did not finish.'
 )
+READ_CAP = PART_READ + " The whole read before a 10 has no cap."
 READ_TOUCHED = (
     "This round may end in a 10: read every hand-written file the change touches "
     "whole (not the generated files the hunks name), once, before you score. The "

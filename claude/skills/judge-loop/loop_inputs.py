@@ -142,8 +142,10 @@ def marked_generated(ctx, base, names):
         if proc.returncode:
             return out
         fields = os.fsdecode(proc.stdout).split("\0")
-        for j in range(0, len(fields) - 2, 3):
-            path, attr, value = fields[j : j + 3]
+        if fields[-1] or (len(fields) - 1) % 3:
+            raise Exit(2, "Refused: incomplete output from git check-attr.")
+        for offset in range(0, len(fields) - 1, 3):
+            path, attr, value = fields[offset : offset + 3]
             if (attr, value) in GENERATED_ATTRS:
                 out.add(path)
     return out
@@ -202,11 +204,11 @@ class Hunks:
 
         patch, self.kept, self.total = unmoved(body[:MAX_DIFF], names, sources)
         starts = [m.start() for m in FILE_START.finditer(patch)] or [0]
-        ends = [*starts[1:], len(patch)]
+        starts.append(len(patch))
         self.blocks = [
-            (names[i] if i < len(names) else "", patch[start : ends[i]])
-            for i, start in enumerate(starts)
-            if ends[i] > start
+            (names[i] if i < len(names) else "", patch[start : starts[i + 1]])
+            for i, start in enumerate(starts[:-1])
+            if starts[i + 1] > start
         ]
 
     def head(self, *notes):
