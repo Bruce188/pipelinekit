@@ -525,12 +525,13 @@ get_kit() {
   [ "${rc}" = 0 ] || fail "$(why "${rc}" "${GET_LIMIT}")"
 
   # A branch is checked out as a branch, so that /kit can look for updates.
-  if kit_git show-ref --verify --quiet "refs/remotes/origin/${REF}"; then
-    checkout -B "${REF}" "origin/${REF}" || rc=$?
+  if [[ "${REF}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+    kit_git cat-file -e "${REF}^{commit}" || fail "no commit with id ${REF}"
+    checkout --detach "${REF}" || rc=$?
+  elif kit_git show-ref --verify --quiet "refs/remotes/origin/${REF}"; then
+    checkout -B "${REF}" "refs/remotes/origin/${REF}" || rc=$?
   elif kit_git show-ref --verify --quiet "refs/tags/${REF}"; then
     checkout --detach "refs/tags/${REF}" || rc=$?
-  elif [[ "${REF}" =~ ^[0-9a-f]{40}$ ]] && kit_git cat-file -e "${REF}^{commit}"; then
-    checkout --detach "${REF}" || rc=$?
   else
     fail "${REPO} has no branch, tag or full commit id named ${REF}"
   fi

@@ -268,6 +268,18 @@ killed_update() {
   done
 }
 
+# A full id pins the commit even when a tag has that name.
+git -C "$K" tag "$FIRST" old
+run "$FIRST"
+[[ "$OUT" == *"(${FIRST:0:7}) installed"* ]] || fail "commit pin: $OUT"
+git -C "$K" tag -d "$FIRST" >/dev/null
+fresh
+git -C "$K" tag origin/main old
+run main
+[[ "$OUT" == *"(${FIRST:0:7}) installed"* ]] || fail "branch selection: $OUT"
+git -C "$K" tag -d origin/main >/dev/null
+fresh
+
 disk_error
 killed_update
 download
