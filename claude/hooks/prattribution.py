@@ -16,7 +16,7 @@ MODEL = (
     rf"(?:claude(?:[ -]{VERSION})?(?:[ -](?:code|opus|sonnet|haiku|fable))?|"
     rf"opus|sonnet|haiku|fable|gpt(?:[ -]?{VERSION}[a-z]?)?(?:[ -](?:astra|codex))?|"
     r"astra|chatgpt|(?:openai )?codex|(?:github )?copilot|gemini|cursor)"
-    rf"(?:[ -]{VERSION})?(?: (?:through|via) codex)?(?: \([^(\)]*\))?"
+    rf"(?:[ -]{VERSION})?(?: (?:through|via) (?:codex|claude code))?(?: \([^(\)]*\))?"
 )
 BYLINE = re.compile(
     r"(?i)(?:(?:author(?:s)?|model|by|signed-off-by|"
@@ -25,7 +25,8 @@ BYLINE = re.compile(
 )
 
 
-LINK = re.compile(r"\[([^\[\]\n]*)\]\([^(\)\n]*\)")
+MARKUP = str.maketrans("", "", "*_`")
+LINK = re.compile(r"\[([^\[\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)")
 
 
 def has_attribution(text: str) -> bool:
@@ -35,7 +36,7 @@ def has_attribution(text: str) -> bool:
         return True
     for line in text.splitlines():
         # Markdown signatures may be bold, quoted, or set off by a dash.
-        plain = line.replace("**", "").lstrip(" \t>*#_-\u2013\u2014\ufeff\U0001f916")
+        plain = line.translate(MARKUP).lstrip(" \t>*#_-\u2013\u2014\ufeff\U0001f916")
         plain = plain.rstrip(" \t*_")
         if BYLINE.fullmatch(plain):
             return True

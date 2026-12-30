@@ -204,6 +204,10 @@ def test_other_groups_leave_gh_alone(tmp_path):
         "gh api repos/o/r/pulls -f body=\"$(cat <<'EOF'\nBuilt by: Codex\nEOF\n)\"",
         "gh api graphql -f query='mutation{updatePullRequest(input:{pullRequestId:"
         '"x",body:"Fix\\nBuilt by: Claude Opus"}){clientMutationId}}\'',
+        "gh pr edit 2 -b 'Author: `Claude Opus`'",
+        "gh pr create -b 'Author: _Claude Opus_'",
+        "gh issue create -b 'Author: [Claude Code](https://example.org/a_(b))'",
+        "gh issue create -b 'Author: Claude Opus 4.6 via Claude Code'",
     ],
 )
 def test_attribution_in_title_or_body(cmd, tmp_path):
