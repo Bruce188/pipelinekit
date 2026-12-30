@@ -331,13 +331,10 @@ def earlier_plan(loop):
     """The plan in the last folder filled by move_aside, if it can be copied."""
     if loop.kind != "plan":
         return ""
-    parent = loop.path().parent
-    i = 1
-    while os.path.lexists(parent / f"plan.{i}"):
-        i += 1
-    if i == 1:
+    index = loop.st.get("plan_archive")
+    if not is_type(index, int) or index < 1:
         return ""
-    rel = f"{loop.rel}.{i - 1}/plan.md"
+    rel = f"{loop.rel}.{index}/plan.md"
     try:
         path = check_contained(loop.ctx.root, rel)
         if (

@@ -1062,6 +1062,8 @@ def cmd_start(args):
         sweep=loop_sweep.new_sweep(args.no_sweep, args.sweep_share),
         **({"stack": stack} if stack else {}),
     )
+    if kind == "plan" and moved:
+        loop.st["plan_archive"] = int(moved.rsplit(".", 1)[1])
     loop.mkdir()
     try:
         if plan:

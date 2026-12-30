@@ -71,3 +71,15 @@ def test_plan_restart_instructions():
     for source in (text, docs):
         assert "cannot compare" in source
         assert "indentation" in source
+
+
+def test_rejudge_names_the_archive_it_filled_after_a_gap(sb, plan):
+    older = plan.parent.with_name("plan.2")
+    older.mkdir()
+    (older / "plan.md").write_text("obsolete")
+    run = sb.run("start", "plan", "--name", "p1", "--rejudge", "whether to build")
+    assert run.code == 0, run
+    path = "docs/loops/p1/plan.1/plan.md"
+    assert path in run.out
+    sb.criteria("plan", "p1")
+    assert path in sb.run("brief").last
