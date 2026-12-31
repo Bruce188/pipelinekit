@@ -92,6 +92,16 @@ def settle(
     rest = [p for p in changed if p not in hold]
     mine = [p for p in rest if p in before or p in old]
     lines = [line] if line else []
+    if kept and any(
+        p in pin.get("filtered", {}) or (p in users and users[p] is None) for p in kept
+    ):
+        lines.append(
+            "astra: for filtered or missing files, recover the patch blobs "
+            "in a subshell with GIT_INDEX_FILE exported to a nonexistent file in a "
+            "private temporary directory. Run git read-tree HEAD, then "
+            "git apply --cached <patch>, then git cat-file blob :<path> "
+            "for each file to recover."
+        )
     if unpatched := pin.get("unpatched"):
         lines.append("astra: left on disk, in no patch: " + show_paths(unpatched))
     if mine:
