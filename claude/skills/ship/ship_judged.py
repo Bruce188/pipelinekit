@@ -20,6 +20,7 @@ import unicodedata
 from pathlib import Path
 
 from ship_base import *
+from ship_changes import changes_since
 
 JUDGE_SCHEMA = 1
 ROLES = (
@@ -480,6 +481,10 @@ def load_state(data):
         st = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise Unreadable from exc
+    return checked_state(st)
+
+
+def checked_state(st):
     if not isinstance(st, dict) or not is_int(st.get("schema")):
         raise Unreadable
     if st["schema"] != JUDGE_SCHEMA:
@@ -602,33 +607,6 @@ def linked(root, name):
 
 def judged(state, detail, stop=False):
     return gate("judged", state, detail, stop=stop)
-
-
-def size_since(repo, span):
-    """('3 files, 140 lines since', ''), or ('', why git failed).
-
-    The size of the commits in `span`: the branch's own, without those merged in
-    from the base. A file counts once; its lines are added up over the commits.
-    """
-    rc, out, err = repo.try_git(
-        "log",
-        "--numstat",
-        "--format=",
-        "--no-renames",
-        "--no-ext-diff",
-        "--no-textconv",
-        *span,
-    )
-    if rc:
-        return "", clean(git_said(err or out, rc))
-    files, lines = set(), 0
-    for row in out.splitlines():
-        parts = row.split("\t", 2)
-        if len(parts) < 3:
-            continue
-        files.add(parts[2])
-        lines += sum(int(n) for n in parts[:2] if n.isdigit())
-    return f"{count(len(files), 'file')}, {count(lines, 'line')} since", ""
 
 
 def judged_by(st):
@@ -880,12 +858,13 @@ PATHSPEC_VARS = (
 )
 
 
-def tracked_loops(repo):
+def tracked_loops(repo, root=None):
     """`git ls-files` for docs/loops in any case, with the pathspec variables
     of the environment set aside for that one call."""
     saved = {k: os.environ.pop(k) for k in PATHSPEC_VARS if k in os.environ}
     try:
-        return repo.try_git("ls-files", "-z", "--", ":(icase)docs/loops")
+        prefix = ("-C", str(root)) if root else ()
+        return repo.try_git(*prefix, "ls-files", "-z", "--", ":(icase)docs/loops")
     finally:
         os.environ.update(saved)
 
@@ -928,8 +907,31 @@ def judged_gate(repo, head, base, pr_number=None):
             "files under docs/loops are tracked by git; the judge record must be a "
             "local file: git rm -r --cached docs/loops, then judge again",
         )
-    data = read_plain(repo.root / record, MAX_STATE)
-    if data is None:
+    root = repo.root
+    data = read_plain(root / record, MAX_STATE)
+    lower = None
+    if data is None and is_issue(pr_number):
+        from ship_stack_record import lower_record
+
+        lower = lower_record(repo, pr_number)
+        if lower:
+            root, folder, stack_state = lower
+            record = f"{folder}/state.json"
+            if root != repo.root:
+                rc, out, err = tracked_loops(repo, root)
+                if rc:
+                    return judged(
+                        "fail",
+                        f"git ls-files could not check the stack worktree: "
+                        f"{clean(git_said(err or out, rc))}",
+                    )
+                if out:
+                    return judged(
+                        "fail",
+                        "files under docs/loops are tracked in the stack worktree: "
+                        "untrack them there, then judge again",
+                    )
+    if data is None and not lower:
         return judged(
             "fail",
             f"no judge record ({record}, in this checkout): run "
@@ -940,7 +942,7 @@ def judged_gate(repo, head, base, pr_number=None):
     try:
         if data is False:
             raise Unreadable
-        st = load_state(data)
+        st = checked_state(stack_state) if lower else load_state(data)
     except Unreadable:
         return judged("fail", unreadable)
     if st is None:
@@ -963,10 +965,10 @@ def judged_gate(repo, head, base, pr_number=None):
     m = BRANCH_ISSUE.match(repo.branch)
     if m:
         skip.add(int(m.group(1)))
-    return outcome_gate(repo, st, head, base, unreadable, folder, skip)
+    return outcome_gate(repo, st, head, base, unreadable, folder, skip, root)
 
 
-def outcome_gate(repo, st, head, base, unreadable, folder, skip=()):
+def outcome_gate(repo, st, head, base, unreadable, folder, skip=(), root=None):
     outcome, rounds = st["outcome"], len(st["rounds"])
     if outcome in ("open", "stalled"):
         n = rounds + 1 if outcome == "open" else rounds
@@ -1024,7 +1026,7 @@ def outcome_gate(repo, st, head, base, unreadable, folder, skip=()):
                 "start build), or skip again if there is still nothing to judge",
             )
         return judged("pass", pass_reason(st, sha, 0))
-    left, problem = unfiled(repo.root, folder, st, skip)
+    left, problem = unfiled(root or repo.root, folder, st, skip)
     if problem or left:
         return judged("fail", problem or unfiled_detail(folder, left))
     gone = (
@@ -1053,23 +1055,11 @@ def outcome_gate(repo, st, head, base, unreadable, folder, skip=()):
                 f"git merge-base could not place {short(sha)} against "
                 f"{show_branch(base)}: {clean(git_said(err, rc))}",
             )
-    before, extra = 0, additions(st)
-    if sha != head:
-        span = [f"{sha}..{head}"]
-        if base:
-            span.append(f"^refs/remotes/{repo.remote}/{base}")
-        rc, out, err = repo.try_git("rev-list", "--count", *span)
-        if rc:
-            size, why = "", clean(git_said(err or out, rc))
-        elif not out.isdigit():
-            size, why = "", "git rev-list gave no count"
-        else:
-            size, why = size_since(repo, span)
-        if why:
-            return judged(
-                "fail", f"git could not measure the commits since {short(sha)}: {why}"
-            )
-        before = int(out)
+    before, size, why = changes_since(repo, sha, head, base)
+    if why:
+        return judged("fail", clean(why))
+    extra = additions(st)
+    if size:
         extra.append(size)
     reason = "; ".join([pass_reason(st, sha, before), *extra])
     result = judged("pass", reason)
