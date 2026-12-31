@@ -1,5 +1,6 @@
 """Preserve displaced Git data and detect pipes before Git reads them."""
 
+import errno
 import os
 import shutil
 import stat
@@ -13,7 +14,18 @@ def preserve(path, roots):
     folder = tempfile.mkdtemp(prefix="astra-saved-", dir=common)
     dest = os.path.join(folder, os.path.basename(path))
     if os.path.isdir(path):
-        os.rename(path, dest)
+        try:
+            os.rename(path, dest)
+        except OSError as exc:
+            os.rmdir(folder)
+            if exc.errno != errno.EXDEV:
+                raise
+            # A linked worktree may live on a different filesystem. Keep
+            # the move atomic there, including links and special files.
+            parent = os.path.dirname(os.path.dirname(path))
+            folder = tempfile.mkdtemp(prefix="astra-saved-", dir=parent)
+            dest = os.path.join(folder, os.path.basename(path))
+            os.rename(path, dest)
     else:
         # A hard link shares its mode with the original. Copy before unlinking.
         shutil.copyfile(path, dest)
