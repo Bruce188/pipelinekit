@@ -63,3 +63,10 @@ def test_file_home_followed_immediately_by_home(root):
 def test_windows_home_before_prose(tail):
     text = r"src/a+file://C:\Users\Mivra" + tail
     assert Hider(names=[]).hide(text) == "src/a+~" + tail
+
+
+@pytest.mark.parametrize("split", ["|\n| ", "| \r\n| "])
+def test_file_home_at_table_break(split):
+    hider = Hider(names=["Luma Fendrix"])
+    text = "src/a+file:///Users/Luma" + split + "Fendrix on"
+    assert hider.hide(text) == "src/a+~ on"

@@ -3,6 +3,7 @@
 import re
 
 from ship_homes import NEIGHBOUR
+from ship_line_breaks import END as ROW_END
 
 HOME_LEFT = re.compile(
     r"[\\/](?:home|users|documents and settings)[\\/]+[^\\/\s]", re.I
@@ -36,6 +37,7 @@ def adjacent_homes(text, home):
     # HOME accepts spaces in a folder name. Bound it before another cell
     # or URL so its first slash cannot end the preceding folder name.
     boundary = re.compile(r"[|\r\n]|[+]?(?:https?|file)://", re.I)
+    row_end = re.compile(ROW_END)
     for scheme in re.finditer(r"(?<=[|+])file://(?=/(?:home|Users)/)", text, re.I):
         start = scheme.end()
         stop = boundary.search(text, start)
@@ -44,7 +46,7 @@ def adjacent_homes(text, home):
         # to the scan that masks overlapping private text together.
         path = home.match(cell)
         # A name at a line break can continue on the next line.
-        if path and path.end() == len(cell) and stop and stop[0] in ("\r", "\n"):
+        if path and path.end() == len(cell) and row_end.match(text, start + path.end()):
             continue
         # Mask concatenated homes together in the normal scan. Replacing
         # only the first one here would erase the next one's left boundary.
