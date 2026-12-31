@@ -25,6 +25,7 @@ HOOKS = (
     "block-bare-repo-markers.py",
     "post-edit-format.py",
     "session-check.py",
+    "carry.py",
 )
 # Imported or called by the hooks; not wired into settings.json themselves.
 # Each with what goes missing without it.

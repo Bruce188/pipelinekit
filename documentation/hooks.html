@@ -674,6 +674,11 @@ footer {
 <td>Runs the project's own prettier on ts/tsx/js/jsx/json/yaml/yml: <code>node_modules/.bin/prettier</code> beside the nearest <code>package.json</code> upward. Files under <code>node_modules</code>, <code>.git</code>, <code>dist</code> and <code>build</code> are left alone. Without a local prettier, or after 5 s, the file stays as written and nothing is printed; the 5 s limit is in the event log (<code>format.timeout</code>). Prettier is not run when another user owns it, the project folder, <code>node_modules</code> or <code>.bin</code>, or when one of those folders can be written by anyone; that is in the event log too (<a href="#when-prettier-is-not-trusted"><code>format.untrusted</code></a>)</td>
 </tr>
 <tr>
+<td><code>carry.py</code></td>
+<td>UserPromptSubmit, Stop</td>
+<td>Tracks a request to <a href="sessions.html#working-through-open-issues-and-pull-requests">work through open issues and pull requests</a>. SessionStart names the next step. Local checks only, silent on failure</td>
+</tr>
+<tr>
 <td><code>session-check.py</code></td>
 <td>SessionStart <code>startup</code>, <code>resume</code></td>
 <td>On startup, a quick self-check: silent when healthy, else a line naming <code>/kit</code>. Also the <a href="skills.html#gardening-a-project"><code>/garden</code> reminder</a>. When something waits in the checkout, one more line counts the judge loops that stopped for you, the loops on hold (kept waiting for their judges or a usage reset, <code>loop.py wait</code>), the items waiting for your answer (open <code>owner:</code> items, unanswered <code>Q:</code> lines in <code>questions.md</code>) and the branches whose last ship round failed (<code>openwork.py</code>); a count that runs out of time says what it found so far and that more may wait; <code>PIPELINEKIT_OPEN_WORK=0</code> turns that line off. On resume, a note to Claude on finished <a href="sessions.html">side sessions</a>. Never blocks. <code>PIPELINEKIT_SESSION_CHECK=0</code> switches it all off</td>
@@ -814,6 +819,12 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>carry.next</code></td>
+<td><code>carry</code></td>
+<td>block</td>
+<td>The requesting session still has work to do or a wait to arrange</td>
+</tr>
 <tr>
 <td><code>parse.unparsable</code></td>
 <td><code>bash-guard</code></td>

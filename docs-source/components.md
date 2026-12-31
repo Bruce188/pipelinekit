@@ -19,10 +19,11 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
    "chips": [{"label": "permissions.deny", "tip": "No reading or editing secrets, keys or credentials"},
              {"label": "permissions.ask", "tip": "Prompt before editing Claude config or destructive git"},
              {"label": "attribution off", "tip": "No co-author trailer or PR footer"}]},
-  {"name": "Claude Code hooks", "color": "#f59e0b", "count": "4 scripts",
+  {"name": "Claude Code hooks", "color": "#f59e0b", "count": "5 scripts",
    "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch and SQL rules"},
              {"label": "block-bare-repo-markers.py", "tip": "PreToolUse Edit/Write"},
              {"label": "post-edit-format.py", "tip": "PostToolUse Edit/Write: prettier"},
+             {"label": "carry.py", "tip": "Continue requested work on open issues and pull requests"},
              {"label": "session-check.py", "tip": "Startup self-check and open-work count, resume side session note"}]},
   {"name": "Git hooks", "color": "#3b82f6", "count": "global core.hooksPath",
    "chips": [{"label": "commit-msg", "tip": "Conventional commits, no attribution or emoji"},
@@ -61,7 +62,7 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
 
 ## CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 102 lines of English with no imported rule files. The installer fills in `${USER_NAME}`, `${USER_EMAIL}` and `${CLAUDE_HOME}` and writes the result to `~/.claude/CLAUDE.md`. It covers:
+`claude/CLAUDE.md.template` is 110 lines of English with no imported rule files. The installer fills in `${USER_NAME}`, `${USER_EMAIL}` and `${CLAUDE_HOME}` and writes the result to `~/.claude/CLAUDE.md`. It covers:
 
 - your identity;
 - git rules: commit only when asked, conventional commits, no AI attribution, no workflow jargon in commit text, the never-stage list, `.git/info/exclude` for Claude-specific ignores, and no direct pushes to `main`;
@@ -73,7 +74,7 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
 - design: load `frontend-design` before building or reshaping anything a person looks at; the project's design system or brand wins, then the host's rules, then the skill; the `dataviz` skill, when the session has it, decides chart form; `docs-writer` pages keep the template's CSS variables; skip it for work with no visual output and small fixes inside an existing design;
 - plan, build, judge: a change that is more than a small fix is planned, built and judged with the `judge-loop` skill, to 10 out of 10 in at most four rounds each, stopping early once no real catch is left; several issues built, judged and merged as stacks of pull requests; the switch lines; and how the agents it starts read files and answer (a JSON form alone, else at most 15 lines);
 - GitHub habits with `gh`: issues with acceptance criteria before work, `<type>/<issue#>-<slug>` branches, draft PRs on a branch up to date with its base, finishing its own PRs with the `ship` skill, reading CI logs, releases when you ask;
-- archiving finished [side sessions](sessions.html);
+- [working through open issues and pull requests](sessions.html#working-through-open-issues-and-pull-requests) and archiving finished [side sessions](sessions.html);
 - gardening: friction met during a task gets a small pull request or an issue, not a workaround; a pattern an agent introduced is fixed at its cause; `/garden` reports first and changes only the findings you pick;
 - the deploy CLIs.
 

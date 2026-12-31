@@ -112,7 +112,8 @@ assert "mcp__serena__serena_repl" in p["deny"], "serena_repl not denied"
 # The default home: the path rules are the template's own, ~/.claude/... as
 # written (and named() adds the rule for the folder a linked home resolves to).
 assert p["ask"] == named(t["permissions"]["ask"], sys.argv[1]), p["ask"]
-assert "Stop" not in d["hooks"], "stale hook not pruned"
+for event in ("Stop", "UserPromptSubmit"):
+    assert [h["command"] for g in d["hooks"][event] for h in g["hooks"]] == [sys.argv[1] + "/hooks/carry.py"]
 hs = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
 cmds = [h["command"] for h in hs]
 keys = [json.dumps(h, sort_keys=True) for h in hs]
@@ -126,7 +127,7 @@ assert post == ["post-edit-format.py"], post
 assert not any(";" in c for c in cmds), "kit hook with a second command kept"
 assert "${CLAUDE_HOME}" not in json.dumps(d)
 (start,) = d["hooks"]["SessionStart"]
-assert start["matcher"] == "startup|resume"
+assert start["matcher"] == "startup|resume|compact"
 assert len(start["hooks"]) == 1, "session check wired twice"
 assert start["hooks"][0]["command"].endswith("/hooks/session-check.py")
 PY

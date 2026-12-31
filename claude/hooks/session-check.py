@@ -8,10 +8,10 @@ one JSON object: a line for the user and a short note for Claude, both naming
 /kit. Both carry the number of problems and no text from the report, so
 nothing a file holds can end up in them.
 
-On resume, prints only a fixed note for Claude about finished side sessions,
-with no text from input or files. Any other `source` (/clear, a compaction)
-is left alone, wherever the hook is wired; an input that names no source
-counts as a startup.
+On startup, resume or compaction, carry.py names the next step of a run.
+Only its own session is told to continue. Resume also gives Claude a fixed
+note about finished side sessions. Other sources are left alone. An input
+that names no source counts as a startup.
 
 On startup, after the install check, openwork.py counts what waits in the
 checkout the session starts in: judge loops that stopped for the owner, loops
@@ -462,6 +462,23 @@ def main():
     try:
         data = hook_input()
         source = data.get("source")
+        if source in ("startup", "resume", "compact"):
+            sys.dont_write_bytecode = True
+            with contextlib.suppress(
+                ImportError,
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+                OverflowError,
+            ):
+                import carry
+
+                if note := carry.reminder(
+                    data.get("cwd") or os.getcwd(), data.get("session_id")
+                ):
+                    out.say(None, note)
         if source == "resume":
             out.say(None, RESUMED)
             return

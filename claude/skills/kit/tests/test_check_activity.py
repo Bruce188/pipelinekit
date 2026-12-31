@@ -371,7 +371,7 @@ def test_session_check_keeps_quiet_about_warnings(kit):
 def test_session_check_is_wired_for_startup_and_resume(kit):
     settings = json.loads((kit["home"] / "settings.json").read_text())
     (group,) = settings["hooks"]["SessionStart"]
-    assert group["matcher"] == "startup|resume"
+    assert group["matcher"] == "startup|resume|compact"
     (hook,) = group["hooks"]
     assert hook["command"] == str(kit["home"] / "hooks" / "session-check.py")
     assert hook["timeout"] == 5 and "onFailure" not in hook

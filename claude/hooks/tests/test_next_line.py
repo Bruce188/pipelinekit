@@ -948,6 +948,22 @@ def test_a_push_that_closes_pull_requests_names_the_next_step(
     ends_with_next(err, "pre-push.pr-merged-by-push", step)
 
 
+def test_carry_names_the_next_step(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
+    (tmp_path / ".git").mkdir()
+    carry = load(HOOKS / "carry.py", "carry_next")
+    data = {"cwd": str(tmp_path), "session_id": "test"}
+    carry.hook(dict(data, hook_event_name="UserPromptSubmit", prompt="Handle open PRs"))
+    capsys.readouterr()
+    carry.hook(dict(data, hook_event_name="Stop"))
+    ends_with_next(
+        json.loads(capsys.readouterr().out)["reason"],
+        "carry.next",
+        "List open issues and pull requests and record the next steps. "
+        "Follow Carry on. Run carry.py status before acting and after each step.",
+    )
+
+
 def test_a_loop_report_refusal_names_the_next_step(tmp_path):
     folder = tmp_path / "docs" / "loops" / "1-demo" / "plan"
     folder.mkdir(parents=True)
