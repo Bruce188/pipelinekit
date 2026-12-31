@@ -27,18 +27,21 @@ from functools import lru_cache
 from itertools import accumulate, product
 
 from ship_edits import place, rewrite
+from ship_line_breaks import END, TAIL, css_rows
+from ship_name_views import name_views
 from ship_records import Refused
-from ship_source import safe_regex, source_mask
+from ship_source import (
+    BARE_URL,
+    FILE_URL,
+    SOURCE,
+    SOURCE_URL,
+    WORD_BOUNDARY,
+    adjacent_homes,
+    decorator,
+    safe_regex,
+    source_mask,
+)
 from ship_withheld import field_name, fields, withheld
-
-
-def decorator(m):
-    # A literal newline escape followed by a test decorator.
-    return (
-        m[0] == "n@pytest.mark.skip"
-        and m.string[m.start() - 1 : m.start()] == "\\"
-        and m.string[m.end() : m.end() + 1] != "/"
-    )
 
 
 def tree(words):
@@ -90,8 +93,6 @@ PROMPT = re.compile(rf"(?:[;%]|\.\.\.|PS [A-Za-z]:\\>|[0-9]{{1,4}}:){BLANK}")
 LEAD = rf"(?:{MARKER}|{PROMPT.pattern})*"
 LINE_LEAD = re.compile(LEAD)
 WITHOUT_PROMPTS = re.compile(MARKER + "*")
-# And behind them: the end of a quote or of a table row.
-TAIL = " \t\"'|+"
 # A break that is no line of its own in an editor.
 SOFT = r"\v\f\x1c-\x1e\x85\u2028\u2029"
 SOFT_BREAK = re.compile(f"[{SOFT}]+")
@@ -102,7 +103,6 @@ OPEN = (
     r"|`(?:u(?:\{[^{}\r\n]*)?)?|%[0-9a-zA-Z]{0,5}|&[#0-9a-zA-Z]*"
 )
 BYTES = r"[\xc2-\xf4][\x80-\xbf]{0,2}"
-END = rf"[^\S\r\n]*(?:[{TAIL}]+[^\S\r\n]*)?(?:\r\n?|\n)"
 OPEN_LINE = re.compile(
     rf"(?:{OPEN})(?={END})|{BYTES}(?={END}{LEAD}(?:[\r\n]{LEAD})*[\x80-\xbf])"
 )
@@ -119,13 +119,6 @@ HYPHEN = re.compile(f"[{''.join(map(chr, HYPHENS))}]")
 
 PART = r"[^\\/\s\"'`<>|:*?,;()\[\]{}]+"
 REST = rf"(?:[\\/]+{PART})*"
-# file:///x is the path /x.
-FILE_URL = re.compile(r"\bfile:(?://)?(?=[\\/])", re.I)
-SOURCE_URL = re.compile(r"\bfile:(?!//(?:[\s\"'`]|\Z))(?://)?(?=[\\/])", re.I)
-# The others are source text: they stay, but the scan reads them as //.
-BARE_URL = re.compile(r"\bfile:(?=//)", re.I)
-# What `restore` may keep: the forms of source text.
-SOURCE = re.compile(r"(?i:\bfile://)(?=[\s\"'`]|\Z)|\\band\\b|\\n@pytest\.mark\.skip")
 # A mark of a diff, a comment or a script right before a path that starts a line.
 MARKED = re.compile(
     rf"^(?=\S){LEAD}(?:(?<=[+\-<>#*|!])(?<!\*\*)(?=[\\/])|(?=[A-Za-z]:[\\/]))", re.M
@@ -411,7 +404,7 @@ def coded(match, masked, sources=False):
     if not css:
         return True
     # A regex word between two boundary assertions. Other codes still count.
-    if sources and css == "ba" and match.string.startswith(r"\band\b", match.start()):
+    if sources and WORD_BOUNDARY.match(match.string, match.start()):
         return False
     if not match["end"]:
         text, start, end = match.string, match.start(), match.end()
@@ -594,6 +587,8 @@ def split_codes(text, masked=True, hider=None, runs=None, sources=False):
     if cut:
         cut = sorted(cut)
         found += cut_codes(lines, cut, sources)
+        if plain := css_rows(lines, LINE_LEAD):
+            found += cut_codes(plain, cut, sources, lambda m: m["css"])
         found += cut_codes(inner(seen), cut, sources, likely)
         if literal or PROMPT.search(views[-1]):
             found += cut_codes(
@@ -931,7 +926,7 @@ class Hider:
             if i in bad:
                 safe = (
                     i not in omitted
-                    and r"\band\b" in line
+                    and WORD_BOUNDARY.search(line)
                     and safe_regex(line, seen_line(line, LINE_LEAD), self.scan)
                 )
             else:
@@ -993,7 +988,10 @@ class Hider:
         lines, breaks, bad = split_codes(text, masked, self, runs, sources)
         if not bad:
             return text, bad
-        if runs is not None and len(bad) < len(lines):
+        # A trailing newline can leave an empty row after every word is gone.
+        if runs is not None and any(
+            line and i not in bad for i, line in enumerate(lines)
+        ):
             text = rewrite(text, (), runs)[0]
             self.mark_across(text, names, lines, breaks, bad)
         for i in bad:
@@ -1026,7 +1024,7 @@ class Hider:
         lengths = (len(line) + len(br) for line, br in zip(lines, breaks))
         starts, pieces = [0, *accumulate(lengths)], {}
         for at, end in self.name_ranges(text, lines, starts, bad):
-            for a, b, *mark in self.scan(text[at:end], names, across=True):
+            for a, b, *mark in name_views(text[at:end], self.scan, names):
                 a, b = at + a, at + b
                 rows = range(bisect_right(starts, a) - 1, bisect_left(starts, b))
                 if any(i in bad for i in rows):
@@ -1039,6 +1037,10 @@ class Hider:
             lines[i] = self.marked(lines[i], [*found, *self.scan(lines[i], names)])
 
     def once(self, text, names, sources=False):
+        # Keep the explicit file boundary until homes beside a route or +
+        # have been recognised. Stripping the scheme loses that boundary.
+        if "file:" in text.lower():
+            text = self.marked(text, adjacent_homes(text, HOME))
         text = (SOURCE_URL if sources else FILE_URL).sub("", text)
         for root in self.roots:
             whole = r"\\?/" * root.startswith("/") + spelling(root.lstrip("/"))
