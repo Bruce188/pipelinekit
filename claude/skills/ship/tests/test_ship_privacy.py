@@ -174,7 +174,8 @@ def test_comparable_names(seed):
             [i for i, c in enumerate(value) if c.isascii() and c.isalpha()]
         )
         part = value[index]
-        for _ in range(rng.randint(1, 3)):
+        depth = rng.randint(1, 3)
+        for _ in range(depth):
             part = encode(rng, part[0]) + part[1:]
         value = value[:index] + part + value[index + 1 :]
         before, after = colour(), colour().replace("unknown", "")
@@ -182,9 +183,9 @@ def test_comparable_names(seed):
         hider = hiders[name]
         assert ship_private.left("note", text.encode(), hider=hider), text
         hidden = hider.hide(text)
-        # A percent-encoded letter still identifies the other words of a
-        # split name. Preserve the surrounding colours on uncoded lines.
-        split = "\n" in value and part.startswith("%") and len(part) == 3
+        # A single percent, numeric HTML or Unicode escape still identifies
+        # the other words. Preserve surrounding colours on uncoded lines.
+        split = "\n" in value and depth == 1 and part.startswith(("%", "&#", r"\u"))
         expected = []
         for line in text.split("\n"):
             if any(code in line for code in (part, "&nbsp;", "%20", *CODED_ESCAPES)):

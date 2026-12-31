@@ -2,14 +2,18 @@
 
 import re
 
+from ship_homes import NEIGHBOUR
+from ship_line_breaks import END as ROW_END
+
 HOME_LEFT = re.compile(
     r"[\\/](?:home|users|documents and settings)[\\/]+[^\\/\s]", re.I
 )
 
 # file:///x is the path /x. A bare scheme stays, but the scan reads it as //.
-FILE_URL = re.compile(r"\bfile:(?://)?(?=[\\/])", re.I)
+FILE_START = r"(?://(?=[A-Za-z]:\\+Users\\)|(?://)?(?=[\\/]))"
+FILE_URL = re.compile(rf"\bfile:{FILE_START}", re.I)
 END = r"(?:[\s\"'`,)]|\{path\}|\Z)"
-SOURCE_URL = re.compile(rf"\bfile:(?!//{END})(?://)?(?=[\\/])", re.I)
+SOURCE_URL = re.compile(rf"\bfile:(?!//{END}){FILE_START}", re.I)
 BARE_URL = re.compile(r"\bfile:(?=//)", re.I)
 WORD_BOUNDARY = re.compile(r"\\b(?i:and(?:\|or)?)\\b")
 DECORATOR = re.compile(r"[nt]@pytest\.mark\.skip(?:if)?")
@@ -33,18 +37,29 @@ def adjacent_homes(text, home):
     # HOME accepts spaces in a folder name. Bound it before another cell
     # or URL so its first slash cannot end the preceding folder name.
     boundary = re.compile(r"[|\r\n]|[+]?(?:https?|file)://", re.I)
-    for scheme in re.finditer(r"(?<=[|+])file://(?=/home/)", text, re.I):
+    row_end = re.compile(ROW_END)
+    for scheme in re.finditer(r"(?<=[|+])file://(?=/(?:home|Users)/)", text, re.I):
         start = scheme.end()
         stop = boundary.search(text, start)
-        cell = text[start : stop.start() if stop else len(text)]
+        # Keep the operator visible to the same matcher used after stripping file://.
+        cell = (
+            text[scheme.start() - 1] + text[start : stop.start() if stop else len(text)]
+        )
         # Leave partial matches (e.g. the start of an email address)
         # to the scan that masks overlapping private text together.
-        path = home.match(cell)
-        # A name at a line break can continue on the next line.
-        if path and path.end() == len(cell) and stop and stop[0] in ("\r", "\n"):
+        path = home.match(cell, 1)
+        if not path:
             continue
-        if path and (path.end() == len(cell) or cell[path.end()] in "/\\"):
-            matches.append((scheme.start(), start + path.end(), "~", "a home folder"))
+        end = start + path.end() - 1
+        # A name at a line break can continue on the next line.
+        if path.end() == len(cell) and row_end.match(text, end):
+            continue
+        # Mask concatenated homes together in the normal scan. Replacing
+        # only the first one here would erase the next one's left boundary.
+        if NEIGHBOUR.match(cell, path.end()):
+            continue
+        if path.end() == len(cell) or cell[path.end()] in "/\\":
+            matches.append((scheme.start(), end, "~", "a home folder"))
     return matches
 
 
