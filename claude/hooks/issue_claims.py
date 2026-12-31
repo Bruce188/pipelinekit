@@ -25,9 +25,9 @@ BUILD = re.compile(
     r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC\."
 )
 SOLVED = re.compile(rf"Solved (?:on branch `{BRANCH}`|in pull request #[1-9]\d*)\.")
-RELEASED = "Released."
+RELEASED = re.compile(rf"Released branch `({BRANCH})`\.")
 PRIVATE = re.compile(
-    r"gh[pousr]_|github_pat_|sk-|akia|token|secret|generated-by|co-authored|"
+    r"gh[pousr]_|github_pat_|\bsk-|akia|token|secret|generated-by|co-authored|"
     r"(?:^|/)(?:home|users|root)/|[a-z0-9]{32}",
     re.I,
 )
@@ -64,7 +64,7 @@ class Issue:
         pages = self.api(route + "?per_page=100", "--paginate", "--slurp")
         return (row for page in pages for row in page)
 
-    def existing(self):
+    def existing(self, resume):
         def matches(branch):
             hit = BRANCH_ISSUE.match(branch)
             return hit and int(hit[1]) == self.number
@@ -76,7 +76,7 @@ class Issue:
             ):
                 return f"pull request #{int(pr['number'])}"
         branches = {row["name"] for row in self.rows("branches")}
-        found = next((b for b in sorted(branches) if matches(b)), None)
+        found = next((b for b in sorted(branches) if b != resume and matches(b)), None)
         if not found:
             # A fix can have reached a release branch without the issue branch.
             remote = self.repo.remote
@@ -109,7 +109,7 @@ class Issue:
     def notes(self):
         active, previous = [], []
         for row in self.rows(self.path + "/comments"):
-            body = row["body"]
+            body = row["body"].replace("\r\n", "\n")
             if not body.startswith(MARK):
                 continue
             text = body[len(MARK) :]
@@ -119,10 +119,13 @@ class Issue:
                     until = datetime.fromisoformat(hit[2]).replace(tzinfo=timezone.utc)
                 except ValueError:
                     continue
-                live = until > datetime.now(timezone.utc)
+                now = datetime.now(timezone.utc)
+                if until > now + timedelta(days=1, minutes=5):
+                    continue
+                live = until > now
             elif SOLVED.fullmatch(text) and not PRIVATE.search(text):
                 live = True
-            elif text == RELEASED:
+            elif RELEASED.fullmatch(text):
                 live = False
             else:
                 continue
@@ -143,7 +146,10 @@ class Issue:
         if verb in ("check", "claim"):
             if active:
                 return blocked(active[1])
-            existing = self.existing()
+            # Only resume the same stopped branch. Still check open PRs
+            # and closing commits, including commits on that branch.
+            resume = any(f"`{target}`" in text for _, text, _ in previous)
+            existing = self.existing(target if resume else None)
             if existing:
                 return blocked(existing)
             if verb == "check":
@@ -156,7 +162,7 @@ class Issue:
             return blocked("expected an issue")
         if (
             not approved
-            and self.name.split("/")[0].lower() != user
+            and issue["repository_url"].rstrip("/").split("/")[-2].lower() != user
             and not_ours(self.repo, {"author": issue["user"]})
         ):
             return blocked("ask the user before writing a claim, then use --approved")
@@ -173,7 +179,7 @@ class Issue:
                 f"Building on branch `{target}`."
             ):
                 return blocked("no matching claim")
-            text = RELEASED
+            text = f"Released branch `{target}`."
         elif target.startswith("#"):
             text = f"Solved in pull request {target}."
         else:

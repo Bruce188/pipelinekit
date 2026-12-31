@@ -46,7 +46,8 @@ if "-X" in args:
     file.write_text(json.dumps(s))
     print(json.dumps(note))
 elif route == "issues/42":
-    print(json.dumps(dict(user=dict(login=s["author"]))))
+    print(json.dumps(dict(user=dict(login=s["author"]),
+        repository_url="https://api.github.com/repos/"+s.get("repo","me/demo"))))
 else:
     assert "--paginate" in args and "--slurp" in args
     data = {"issues/42/comments":rows, "pulls":s["prs"],
@@ -271,3 +272,39 @@ def test_instructions():
     docs = (HOOKS.parents[1] / "docs-source/sessions.md").read_text()
     for phrase in ("Issue claims: off", "24 hours", "progress note", "--approved"):
         assert phrase in docs
+
+
+def test_resume_stopped_branch(kit):
+    s, call = kit
+    call("claim", BRANCH)
+    s["notes"][0]["id"] = 3
+    s["branches"] = [dict(name=BRANCH)]
+    call("release", BRANCH)
+    assert BRANCH in call("claim", "fix/42-other", status=1)
+    assert "claimed" in call("claim", BRANCH)
+    assert len(s["notes"]) == 1
+
+
+def test_newlines_and_fake_deadline(kit):
+    s, call = kit
+    call("claim", BRANCH)
+    note = s["notes"][0]
+    note["body"] = note["body"].replace("\n", "\r\n")
+    assert BRANCH in call("check", status=1)
+    note = s["notes"][0]
+    note["body"] = note["body"].split("take over at")[0] + (
+        "take over at 9999-12-31 00:00:00 UTC."
+    )
+    assert "clear" in call("check")
+
+
+def test_public_task_branch(kit):
+    _, call = kit
+    assert "claimed" in call("claim", "fix/42-task-count")
+
+
+def test_redirected_repo(kit):
+    s, call = kit
+    s["repo"] = "elsewhere/demo"
+    assert "ask" in call("claim", BRANCH, status=1)
+    assert not s["notes"]
