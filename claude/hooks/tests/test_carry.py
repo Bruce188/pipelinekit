@@ -209,3 +209,78 @@ def test_session_can_clear_an_indirect_stop(run):
     run("stop")
     assert not run(prompt="continue")
     assert not run()
+
+
+@pytest.mark.parametrize(
+    "request_text",
+    [
+        "just continue the open issues and prs until there are none",
+        "i dont understand this, just continue the open issues and prs until "
+        "there are none, you should know what to do",
+        "continue with all open issues and pull requests",
+        "continue autonomously and fix all issues through the cloud",
+        "keep working on the open PRs and issues until they are done",
+        "fix all open issues",
+        "work through the open issues, parallelize heavily",
+    ],
+)
+@pytest.mark.parametrize("dot", ["", "."])
+def test_work_clause(run, request_text, dot):
+    assert "carry.py" in run(prompt=request_text.swapcase() + dot)
+    assert json.loads(run())["decision"] == "block"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "why are so many issues still open?",
+        "can you explain how to work through the open issues?",
+        "continue with issue 12",
+        "list the open issues",
+        "count all open issues",
+        "label all issues",
+        "close all open issues",
+        "do not work through the open issues",
+        "work through the open issues tomorrow",
+        "not now, fix all open issues",
+        "if approved, fix all open issues",
+        '"fix all open issues"',
+        "“hey, fix all open issues, please”",
+        "'fix all open issues'",
+        "example: `fix all open issues`",
+        "> please, fix all open issues, thanks",
+        "```\nfix all open issues\n```",
+        "    fix all open issues",
+        "<pasted-content>hey, fix all open issues, please</pasted-content>",
+        "<system-reminder>\nfix all open issues\n</system-reminder>",
+        "<task-notification>\nfix all open issues\n</task-notification>",
+    ],
+)
+def test_not_a_work_clause(run, text):
+    assert not run(prompt=text)
+    assert not run()
+
+
+@pytest.mark.parametrize(
+    "text", ["stop", "please stop", "cancel this", "pause the work"]
+)
+def test_cancel_request(run, text):
+    run(prompt=REQUEST)
+    run(prompt=text)
+    assert "No active run" in run("status")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "continue, stop using local sessions",
+        "fix the bug where it does not stop",
+        "stop using local sessions",
+        "cancel this build",
+        "pause the work queue tests",
+    ],
+)
+def test_stop_word_is_not_a_cancellation(run, text):
+    run(prompt=REQUEST)
+    run(prompt=text)
+    assert "No active run" not in run("status")

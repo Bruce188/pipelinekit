@@ -30,13 +30,25 @@ except ImportError:
     raise
 
 LIMIT = 256_000
-REQUEST = re.compile(
-    r"(?:please )?(?:work (?:through|on)|handle|process|tackle|finish|resolve) "
-    r"(?:(?:all|the|our) ){0,3}open (?:issues|pull requests|prs)"
+WORK = re.compile(
+    r"(?:please )?(?:just )?"
+    r"(?:continue(?: with| autonomously and fix)?|keep working on|"
+    r"work through|work on|fix|handle|process|tackle|finish|resolve) "
+    r"(?:all (?:(?:the|our) )?(?:open )?|(?:the |our )?open )"
+    r"(?:issues|pull requests|prs)"
     r"(?: (?:and|&) (?:the )?(?:open )?(?:issues|pull requests|prs))?"
-    r"(?:,? please)?[.!]?"
+    r"(?: until there are none| until they are done| through the cloud)?(?: please)?"
 )
-STOP = re.compile(r"(?:^|[,!.] )(?:please )?(?:stop|cancel|pause|halt|/stop)\b")
+UNCLEAR = re.compile(
+    r"""[?<>“”‘’"`~]|(?<!\w)'|^ {4}|^\t|"""
+    r"\b(?:no|not|never|don'?t(?! understand\b)|"
+    r"if|unless|later|tomorrow|after|when|instead)\b",
+    re.M,
+)
+STOP = re.compile(
+    r"(?:that's enough, )?(?:please )?(?:stop|cancel|pause|halt|/stop)"
+    r"(?: now| this| the work| working on these)?[.!]?"
+)
 WAITS = ("cloud", "ci", "reset")
 TERMINAL = ("owner", "done", "stalled")
 GUIDE = "Follow Carry on. Run carry.py status before acting and after each step."
@@ -116,13 +128,24 @@ def reminder(start):
         )
 
 
+def requests_work(text):
+    """Only direct instructions in unquoted, unambiguous prose."""
+    if UNCLEAR.search(text):
+        return False
+    return any(
+        WORK.fullmatch(" ".join(clause.split()))
+        for clause in re.split(r"[,;.!\n]", text)
+    )
+
+
 def prompt(path, data, session):
-    text = " ".join(data["prompt"].lower().split())
-    if STOP.search(text):
+    raw = data["prompt"].lower()
+    text = " ".join(raw.split())
+    if STOP.fullmatch(text):
         path.unlink(missing_ok=True)
         return
     state = openwork.read_json(path, LIMIT)
-    if REQUEST.fullmatch(text):
+    if requests_work(raw):
         if not state:
             state = {"items": {}}
     elif not state or text.rstrip(".!") not in ("continue", "carry on", "resume"):

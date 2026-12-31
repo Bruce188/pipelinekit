@@ -8,7 +8,9 @@ When Claude starts a side session in Claude Code Desktop, it appears under the s
 
 ## Working through open issues and pull requests
 
-Say “Work through the open issues and pull requests.” Claude keeps going in that session. A question or a single fix does not start a run. Say “stop” to end it. To disable it for a project, put `Carry on: off` on its own line in the project's CLAUDE.md.
+Say “Work through the open issues and pull requests.” Claude keeps going in that session. A direct request can be part of a longer message, such as “Fix all open issues, parallelize heavily.” Questions, single issues, requests to list or close issues, postponed work, quotes, code and pasted notifications do not start a run.
+
+Say “stop”, “cancel this” or “pause the work” to end the run. “Stop using local sessions” leaves it running. To disable it for a project, put `Carry on: off` on its own line in the project's CLAUDE.md.
 
 Independent builds and fixes start together in Codex cloud when available and allowed. Otherwise Claude explains why and uses the usual builder. It checks each finished run and branch, opens a draft pull request or tells you why it couldn't, and follows the usual test, judge, token and merge rules. After two identical results for one step it leaves that item and reports it. At the end it lists your decisions once, including releases, tags, production deploys, issue closures and unanswered questions.
 
