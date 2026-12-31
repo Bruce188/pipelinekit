@@ -69,6 +69,9 @@ def kit(tmp_path, monkeypatch):
 
     (tmp_path / "git").symlink_to(shutil.which("git"))
     monkeypatch.setenv("PATH", str(tmp_path))
+    # The hooks and settings of the machine must not reach the test repository.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     git("init", "-q")
     git("commit", "--allow-empty", "-qm", "base")
     git("remote", "add", "origin", "git@github.com:me/demo.git")
