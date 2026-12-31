@@ -93,3 +93,14 @@ def test_conjunction_inside_home(root):
 def test_text_after_added_home(root, tail):
     text = "src/a+file://" + root + "Mivra" + tail
     assert Hider(names=[]).hide(text) == "src/a+~" + tail
+
+
+@pytest.mark.parametrize("root", ["/Users/", "/home/", "C:\\Users\\"])
+def test_lowercase_conjunction_inside_home(root):
+    suffix = root[-1] + "notes"
+    assert Hider(names=[]).hide(root + "mivra and sons" + suffix) == "~" + suffix
+
+
+@pytest.mark.parametrize("tail", [" and code()", " and https://x.example/a"])
+def test_standalone_windows_home_before_prose(tail):
+    assert Hider(names=[]).hide(r"C:\Users\Mivra" + tail) == "~" + tail

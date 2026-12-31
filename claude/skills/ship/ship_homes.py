@@ -20,11 +20,13 @@ ROOT = r"(?:/(?:Users|home)/|[A-Za-z]:\\+Users\\+)"
 PATH = (
     r"(?P<path>"
     # In a sum, another operand or trailing prose is outside the path.
-    rf"(?<=\+){ROOT}[\w.-]+(?=\+|[ \t]+(?:is|or|in|was|with|for|to|on)\b)"
+    rf"(?<=\+){ROOT}[\w.-]+(?=\+|[ \t]+(?:"
+    rf"(?:is|or|in|was|with|for|to|on)\b|and[ \t]+(?![ \t]|{CAPITAL})))"
     r"|"
-    # Keep a capitalised continuation such as "and Sons" in the folder.
-    rf"{ROOT}[\w.-]+?(?=[+]?{ROOT}|\s+(?:"
-    rf"and[ \t]+(?={ROOT}|(?![ \t]|{CAPITAL}))|{ROOT}))"
+    # In a standalone path "and" can be part of the folder name.
+    rf"{ROOT}[\w.-]+?(?=[+]?{ROOT}|\s+(?:{ROOT}|"
+    # A web address starts just beyond the end of the scanned region.
+    rf"and[ \t]+(?:{ROOT}|[\w.]+\(|\Z)))"
     r"|"
     rf"(?:[\\/]+(?:wsl\$|wsl\.localhost)[\\/]+{PART}|{SHARE})?"
     r"(?:(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])[\\/]+(?i:Users|Documents and Settings)"
