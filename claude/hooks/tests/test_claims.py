@@ -289,6 +289,8 @@ def test_instructions():
         assert phrase in template
     assert "progress comment per milestone" not in template
     docs = (HOOKS.parents[1] / "docs-source/sessions.md").read_text()
+    for phrase in ("signed-in", "collaborator", "closed without merging", "own draft"):
+        assert phrase in docs
     for phrase in ("Issue claims: off", "24 hours", "progress note", "--approved"):
         assert phrase in docs
 

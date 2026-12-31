@@ -31,9 +31,13 @@ Before a local or cloud build, the session in charge fetches all branches and ch
 
 A match stops the build and names the branch or pull request. Check the code before marking anything solved. The helper looks for issue references in open pull requests, numbered branches and closing keywords in fetched commits. Inspect other branches for unmarked fixes too.
 
-The lowest active GitHub comment ID wins. Each writer reads back the comments and withdraws a losing claim. The winner updates its note as work changes. The note gives a UTC takeover time 24 hours after claiming. Check for pushed work before taking over.
+Only notes from the signed-in user, a repository owner, a member or a collaborator count. A solved note stops blocking work if the branch disappears or the pull request is missing or closed without merging. Check the code even when a target still exists.
 
-The helper writes only on issues you opened or in a repository you own. Elsewhere it asks first. Add `--approved` only after the user agrees. Without a GitHub remote, CLI or response, one line explains the skipped check and local work continues. Put `Issue claims: off` on its own line in the project's CLAUDE.md to disable claims.
+The lowest active GitHub comment ID wins among trusted notes. Each claimant reads back the comments and tries to withdraw a losing claim. The winner updates their own note as work changes. Check for leftover notes if cleanup fails. Offline builders and accounts that cannot see or trust each other's notes need separate coordination.
+
+The note gives a UTC takeover time 24 hours after claiming. Check for pushed work before taking over. To resume your own draft after expiry, run `claim` with the same branch in the same repository. Other open pull requests and closing commits still stop the build.
+
+The helper writes only on issues you opened or in a repository you own. Elsewhere it asks first. Add `--approved` only after the user agrees. Without a GitHub remote, CLI or response, one line explains the skipped check and local work continues. Put `Issue claims: off` on its own line in the project's CLAUDE.md to disable claims. The helper also skips writes if it cannot read an existing rules file safely.
 
 ## Cloud progress notes
 
