@@ -493,8 +493,10 @@ kit used to ship, so those parts are gone.
   0.1 x cache read), 2.5M or a `Judge budget: N` line: `start` prints the
   estimated cost and cuts the round budget to fit, `status` shows the cost so
   far, and a loop whose next round would pass it stops as `spent` and asks the
-  user (`resume --tokens N` adds to it). `start` on work already judged asks
-  first (`--rejudge` with the decision a new result would change).
+  user (`resume --tokens N` adds to it). `start` judges changed work again
+  without asking and says why. New commits count as changes. Clean merges of
+  the base alone do not. For unchanged work it asks first
+  (`--rejudge` with the decision a new result would change).
 
 - Before round 1 the new read-only `kit-sweeper` agent, on the builder's model,
   lists contradictions, stale pointers, words used two ways, gaps against the

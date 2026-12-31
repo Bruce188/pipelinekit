@@ -370,19 +370,349 @@ def test_a_rejudge_asks_first(sb):
     ]
 
 
-def test_a_rejudge_of_changed_work_says_so(sb):
+@pytest.mark.parametrize("n, words", [(1, "1 new commit"), (2, "2 new commits")])
+def test_new_commits_start_a_fresh_loop(sb, n, words):
     sb.start_build()
     assert sb.judge({"general": 10}).code == 0
     short = sb.head()[:7]
-    sb.change("app.py", 5)
+    for i in range(n):
+        sb.change("app.py", 4 + i)
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    assert (
+        f"Re-judge: {words} since the judged commit {short}; the earlier result: "
+        f"done after 1 round, average 10.0, 0 items left, on {short} "
+        "(the branch has changed since)"
+    ) in run.lines
+
+
+@pytest.mark.parametrize("rel", ["base.txt", "README.md"])
+def test_a_clean_merge_of_the_base_still_asks(sb, rel):
+    sb.write("README.md", "branch\nhello\n")
+    sb.start_build(lines=0)
+    assert sb.judge({"general": 10}).code == 0
+    short = sb.head()[:7]
+    sb.on_base(rel, "hello\nbase\n")
+    sb.git("merge", "-q", "--no-edit", "main")
+    assert sb.git("rev-parse", "HEAD^2") == sb.git("rev-parse", "main")
     run = sb.run("start", "build")
     assert run.code == 3, run
-    assert f"on {short} (the branch has changed since). Next: " in run.last
+    assert f"on {short} (only clean merges of the base since)" in run.last
 
 
-def test_a_rejudge_of_a_plan_asks_first(sb):
+@pytest.mark.parametrize(
+    "resolution, n, words",
+    [
+        ("mixed", 1, "1 merge with changes of its own"),
+        ("ours", 2, "2 merges with changes of their own"),
+    ],
+)
+def test_resolving_a_conflict_starts_a_fresh_loop(sb, resolution, n, words):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    short = sb.head()[:7]
+    for i in range(n):
+        sb.on_base("app.py", f"base {i}\n")
+        sb.git("merge", "-q", "--no-edit", "main", check=False)
+        assert sb.git("ls-files", "-u")
+        if resolution == "ours":
+            sb.git("checkout", "--ours", "app.py")
+        else:
+            sb.write("app.py", f"line 0\nbase {i}\n")
+        sb.commit("fix: resolve conflict")
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    assert f"Re-judge: {words} since the judged commit {short}; " in run.out
+
+
+@pytest.mark.parametrize("base, code", [("feat/1-x", 3), ("main", 0)])
+def test_only_the_loops_base_is_excluded_from_new_commits(sb, base, code):
+    lower = sb.branch()
+    sb.change("lower.py")
+    sb.git("checkout", "-qb", "feat/2-y")
+    sb.start_build("--base", base)
+    assert sb.judge({"general": 10}).code == 0
+    sb.on_base("more.py", "more\n", base=lower)
+    sb.git("merge", "-q", "--no-edit", lower)
+    run = sb.run("start", "build", "--base", base)
+    assert run.code == code, run
+    if base == lower:
+        assert "only clean merges of the base since" in run.last
+    else:
+        assert "Re-judge: 1 new commit since the judged commit" in run.out
+
+
+@pytest.mark.parametrize(
+    "command, own_commit",
+    [
+        ("rev-list", False),
+        ("log", False),
+        ("merge-tree", False),
+        ("merge-base", False),
+        ("merge-base", True),
+    ],
+)
+def test_unreadable_commits_since_the_judged_one_still_ask(
+    sb, monkeypatch, command, own_commit
+):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    if own_commit:
+        sb.change(lines=4)
+        target = sb.state()["base_ref"]
+    else:
+        sb.on_base("base.txt", "more\n")
+        sb.git("merge", "-q", "--no-edit", "main")
+        target = sb.head()
+    real = loop.Git.run
+
+    def fail(self, *args, **kwargs):
+        if args[:2] == (command, "--is-ancestor") and args[-1] == target:
+            # Let git exit 128 so the caller's accepted exit codes matter.
+            return real(self, *args[:-1], "missing-ref", **kwargs)
+        if args[0] == command and (
+            "--no-merges" in args or "--merges" in args or "--write-tree" in args
+        ):
+            raise loop.GitFailed(command, 128, "bad option")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(loop.Git, "run", fail)
+    run = sb.run("start", "build")
+    assert run.code == 3, run
+    assert "(the commits since could not be read)" in run.last
+    assert "Re-judge:" not in run.out
+
+
+def amend(sb):
+    sb.git("commit", "--amend", "-qm", "fix: amended")
+
+
+def test_an_amended_commit_starts_a_fresh_loop_and_keeps_the_result(sb):
+    sb.start_build("--tokens", "200k")
+    assert sb.judge({"general": 10}).code == 0
+    short = sb.head()[:7]
+    rounds = sb.state()["rounds"]
+    amend(sb)
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    why = f"the judged commit {short} is no longer on this branch (rebased or amended)"
+    assert (
+        f"Re-judge: {why}; the earlier result: done after 1 round, average 10.0, "
+        f"0 items left, on {short} (the branch has changed since)"
+    ) in run.lines
+    assert "Earlier loop moved to docs/loops/feat-1-x/build.1" in run.lines
+    old = sb.state("build.1")
+    assert old["outcome"] == "done" and old["rounds"] == rounds
+    assert "Token budget: 2.5M weighted tokens (the default)" in run.lines
+    assert "Budget: 4 rounds" in run.lines
+    assert sb.state()["rounds"] == []
+    assert sb.state()["notes"] == [{"round": 0, "action": "rejudge", "text": why}]
+
+
+def test_a_judged_commit_already_on_the_base_starts_again(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    short = sb.head()[:7]
+    sb.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    sb.change("app.py", 5)
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    assert f"Re-judge: the judged commit {short} is already on main; " in run.out
+
+
+def test_another_base_starts_again(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    sb.git("branch", "release", "main")
+    run = sb.run("start", "build", "--base", "release")
+    assert run.code == 0, run
+    why = "it was judged against main, this loop goes to release"
+    assert f"Re-judge: {why}; the earlier result: " in run.out
+    assert "(the checked-out commit)" in run.out
+
+
+def test_a_result_without_a_commit_still_asks(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    sb.set_state(commit="")
+    amend(sb)
+    assert sb.run("start", "build").code == 3
+
+
+@pytest.mark.parametrize("outcome", ["budget", "accepted"])
+def test_an_amendment_after_budget_or_acceptance_starts_again(sb, outcome):
+    sb.start_build()
+    if outcome == "budget":
+        sb.set_state(budget=1)
+    sb.judge({"general": scored(9)})
+    if outcome == "accepted":
+        assert sb.run("accept", "--note", "good enough").code == 0
+    assert sb.state()["outcome"] == outcome
+    amend(sb)
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    assert f"the earlier result: {loop.outcome_words(outcome)} after 1 round" in run.out
+    assert "(the branch has changed since)" in run.out
+
+
+def test_an_explicit_rejudge_after_an_amendment_keeps_the_decision(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    amend(sb)
+    decision = "whether to merge before the release"
+    run = sb.run("start", "build", "--rejudge", decision)
+    assert run.code == 0, run
+    assert f"Re-judge: {decision}; the earlier result: done " in run.out
+    assert sb.state()["notes"][0]["text"] == decision
+
+
+def test_an_amendment_does_not_replace_an_open_loop(sb):
+    sb.start_build()
+    assert sb.judge({"general": scored(9)}).code == 1
+    amend(sb)
+    run = sb.run("start", "build")
+    assert run.code == 2, run
+    assert run.last.startswith("Refused: this loop is not finished (open, ")
+
+
+@pytest.mark.parametrize(
+    "original, changed",
+    [
+        ("# Plan\n\nstep one\n", "# Plan\r\n\r\nétape deux\r\n"),
+        ("```yaml\na:\n  c: 2\n```\n", "```yaml\na:\nc: 2\n```\n"),
+        ("  step one\n", "\tstep one\n"),
+        ("- one\n  - two\n", "- one\n- two\n"),
+        ("step one\n", "step  one\n"),
+    ],
+)
+def test_a_changed_plan_starts_again(sb, original, changed):
+    sb.start_plan(plan=original)
+    assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    folder = sb.loopdir("plan", "p1")
+    judged = (folder / "plan.r1.md").read_bytes()
+    state = (folder / "state.json").read_bytes()
+    changed = changed.encode()
+    (folder / "plan.md").write_bytes(changed)
+    run = sb.run("start", "plan", "--name", "p1")
+    assert run.code == 0, run
+    why = "plan.md changed since that result"
+    assert f"Re-judge: {why}; the earlier result: done " in run.out
+    assert "plan.md copied from docs/loops/p1/plan.1/" in run.lines
+    assert run.last == (
+        "Started: plan loop p1, 1 judge, at most 4 rounds. "
+        "Next: write criteria.md, then loop.py brief."
+    )
+    old = sb.loopdir("plan.1", "p1")
+    assert (old / "plan.md").read_bytes() == changed
+    assert (old / "plan.r1.md").read_bytes() == judged
+    assert (old / "state.json").read_bytes() == state
+    assert (folder / "plan.md").read_bytes() == changed
+    sb.criteria("plan", "p1")
+    assert sb.run("brief").code == 0
+    assert (folder / "plan.r1.md").read_bytes() == changed
+
+
+def test_an_explicit_rejudge_does_not_copy_a_changed_plan(sb):
     sb.start_plan()
     assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    plan = sb.loopdir("plan", "p1") / "plan.md"
+    plan.write_text("step two\n")
+    start = ("start", "plan", "--name", "p1", "--rejudge", "whether to build")
+    run = sb.run(*start)
+    assert run.code == 0, run
+    assert not plan.exists()
+    assert "plan.md copied from" not in run.out
+    earlier = "docs/loops/p1/plan.1/plan.md"
+    notice = "The earlier plan.md was not copied; it is left in "
+    assert notice + earlier in run.lines
+    assert run.last == (
+        "Started: plan loop p1, 1 judge, at most 4 rounds. Next: write criteria.md, "
+        "copy plan.md from there or have kit-planner write a new one, "
+        "then loop.py brief."
+    )
+    sb.criteria("plan", "p1")
+    run = sb.run("brief")
+    assert run.code == 2, run
+    assert f"or copy it from {earlier}" in run.last
+    plan.write_bytes((sb.loopdir("plan.1", "p1") / "plan.md").read_bytes())
+    assert sb.run("brief").code == 0
+    assert plan.with_name("plan.r1.md").read_text() == "step two\n"
+    assert sb.save("general", 10, "plan", "p1").code == 0
+    assert sb.run("round").code == 0
+    run = sb.run(*start)
+    assert run.code == 0, run
+    assert notice + "docs/loops/p1/plan.2/plan.md" in run.lines
+
+
+def test_a_rejudge_without_an_earlier_plan_gives_no_copy_path(sb):
+    sb.start_plan()
+    assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    (sb.loopdir("plan", "p1") / "plan.md").unlink()
+    run = sb.run("start", "plan", "--name", "p1", "--rejudge", "whether to build")
+    assert run.code == 0, run
+    assert "plan.1/plan.md" not in run.out
+    assert "have kit-planner write plan.md" in run.last
+    sb.criteria("plan", "p1")
+    run = sb.run("brief")
+    assert run.code == 2, run
+    assert run.last == (
+        "Refused: docs/loops/p1/plan/plan.md is missing or empty. "
+        "Next: have kit-planner write it, then loop.py brief."
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "none",
+        "mark",
+        "blanks",
+        "trailing spaces",
+        "CRLF",
+        "no last newline",
+        "indented mark",
+        "mid-line marks",
+        "end marks",
+        "missing",
+        "empty",
+        "no copy",
+        "link",
+        "too large",
+    ],
+)
+def test_a_plan_without_a_known_change_still_asks(sb, change):
+    plan = "step one\n  step  two\n"
+    sb.start_plan(plan=plan)
+    assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    folder = sb.loopdir("plan", "p1")
+    live = folder / "plan.md"
+    if change == "mark":
+        live.write_text("step one (#12)\n  step  two\n")
+    elif change == "blanks":
+        live.write_text("\nstep one\n   \n  step  two\n\n")
+    elif change == "trailing spaces":
+        live.write_text(plan.replace("\n", "  \n"))
+    elif change == "CRLF":
+        live.write_bytes(plan.replace("\n", "\r\n").encode())
+    elif change == "no last newline":
+        live.write_text(plan.rstrip("\n"))
+    elif change == "indented mark":
+        live.write_text("(#1) step one\n  (#2) step  two\n")
+    elif change == "mid-line marks":
+        live.write_text("step (#1) one\n  step  (#2) two\n")
+    elif change == "end marks":
+        live.write_text("step one (#1) (#2)\n  step  two\n")
+    elif change == "missing":
+        live.unlink()
+    elif change == "empty":
+        live.write_text("")
+    elif change == "no copy":
+        (folder / "plan.r1.md").unlink()
+    elif change == "link":
+        live.unlink()
+        live.symlink_to("criteria.md")
+    elif change == "too large":
+        live.write_text("x" * (loop.MAX_TEXT_FILE + 1))
     run = sb.run("start", "plan", "--name", "p1")
     assert run.code == 3, run
     assert run.last.startswith(
@@ -393,15 +723,20 @@ def test_a_rejudge_of_a_plan_asks_first(sb):
 
 def test_an_abandoned_loop_starts_again_without_asking(sb):
     sb.start_build()
+    amend(sb)
     sb.published()
     assert sb.run("abandon", "--note", "x").code == 0
     run = sb.run("start", "build")
     assert run.code == 0, run
+    assert "Re-judge:" not in run.out
 
 
-def test_an_empty_rejudge_is_refused(sb):
+@pytest.mark.parametrize("changed", [False, True])
+def test_an_empty_rejudge_is_refused(sb, changed):
     sb.start_build()
     assert sb.judge({"general": 10}).code == 0
+    if changed:
+        amend(sb)
     run = sb.run("start", "build", "--rejudge", "  ")
     assert run.code == 2, run
     assert run.last == (
@@ -440,6 +775,8 @@ def test_the_skill_describes_the_budget():
         "--rejudge",
         "`spent`",
         "re-judge",
+        "commits of its own after the judged one",
+        "Only unchanged work, clean merges of the base included, exits 3",
     ):
         assert words in text, words
 
@@ -450,4 +787,9 @@ def test_the_docs_describe_the_budget():
         assert "`Judge budget: N`" in text, rel
         assert "weighted tokens" in text, rel
     assert "Judge budget: N" in repo_text("documentation/skills.html")
+    text = repo_text("docs-source/skills.md")
+    assert "judges it again without asking" in text
+    assert "there are new commits after the judged one" in text
+    assert "Clean merges of the base alone count as unchanged" in text
+    assert "a merge with a conflict resolved by hand counts as changed" in text
     assert "Judge budget" in repo_text("CHANGELOG.md")

@@ -982,6 +982,19 @@ def test_the_done_record_the_judge_loop_writes(real):
     assert stops(sb) == (True, 3)
 
 
+@pytest.mark.parametrize("change", ["amend", "another base"])
+def test_start_judges_again_when_the_judged_gate_refuses(real, change):
+    sb = real
+    sb.git("branch", "feat/2-other", "main")
+    start(sb, "--base", "feat/2-other" if change == "another base" else "main")
+    assert judge_round(sb, 10) == 0
+    if change == "amend":
+        sb.git("commit", "--amend", "-qm", "fix: amended")
+        sb.state()
+    assert judged(sb)["state"] == "fail"
+    ok(loop(sb, "start", "build"))
+
+
 def test_the_budget_and_blocked_records_the_judge_loop_writes(real):
     sb = real
     start(sb)

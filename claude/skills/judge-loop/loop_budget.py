@@ -1,6 +1,6 @@
 """The token budget of a loop: what its judges are expected to cost, the round
 cap that keeps the estimate within the budget, the cost so far, and the
-question before a loop with a judge result is judged again."""
+decision to judge a loop again."""
 
 # ruff: noqa: F403, F405
 from __future__ import annotations
@@ -234,10 +234,131 @@ def fit_lines(fit, panel, rounds, nbytes, assumed, full_final=False):
 # A re-judge ---------------------------------------------------------------------
 
 
-def earlier_result(old, kind, head):
-    """The judge result of the earlier loop in words; '' when it has none."""
-    if not old or old.get("outcome") not in JUDGE_RESULTS or not old.get("rounds"):
+def build_change(old, ctx, head, base, base_ref):
+    """Why the build changed: every refusal of the merge check in ship_judged.py,
+    plus new commits and merges with changes of their own. Return '' for unchanged
+    work and None when git cannot read the commits since the judged one."""
+    commit = old.get("commit") or ""
+    if not SHA.fullmatch(commit):
         return ""
+    if old["base"] != base:
+        was = show_branch(old["base"])
+        return f"it was judged against {was}, this loop goes to {show_branch(base)}"
+
+    def is_ancestor_of(ref):
+        proc = ctx.git.run("merge-base", "--is-ancestor", commit, ref, ok=(0, 1))
+        return proc.returncode == 0
+
+    judged = f"the judged commit {short(commit)}"
+    try:
+        if commit != head and not is_ancestor_of(head):
+            return f"{judged} is no longer on this branch (rebased or amended)"
+        if is_ancestor_of(base_ref):
+            return f"{judged} is already on {show_branch(base)}"
+        if commit == head:
+            return ""
+        since = (f"{commit}..HEAD", f"^{base_ref}")
+        commits = int(ctx.git.out("rev-list", "--count", "--no-merges", *since))
+        if commits:
+            return f"{count(commits, 'new commit')} since {judged}"
+        # As with --remerge-diff, replay each two-parent merge separately.
+        history = ctx.git.out(
+            "log",
+            "--merges",
+            "--max-parents=2",
+            "--format=%T %P",
+            "--no-show-signature",
+            *since,
+        )
+        merges = 0
+        for line in history.splitlines():
+            tree, ours, theirs = line.split()
+            replay = ctx.git.run(
+                "merge-tree",
+                "--write-tree",
+                "--name-only",
+                "--no-messages",
+                ours,
+                theirs,
+                ok=(0, 1),
+            )
+            # A conflict can leave our blob untouched. For clean replays,
+            # compare whole trees so diff settings cannot hide submodules.
+            if replay.returncode == 1 or replay.stdout.strip() != tree.encode():
+                merges += 1
+    except (GitFailed, ValueError):
+        return None
+    if merges:
+        whose = "its" if merges == 1 else "their"
+        return f"{count(merges, 'merge')} with changes of {whose} own since {judged}"
+    return ""
+
+
+def plan_lines(data):
+    """Nonblank lines without issue marks or trailing whitespace."""
+    from loop_issues import FILED
+
+    # The repeated group captures the whitespace after the last mark in a run.
+    marks = re.compile(rf"(?<!\s)(?P<before>\s*)(?:{FILED.pattern}(?P<after>\s*))+")
+
+    def spacing(match):
+        before, after = match["before"], match["after"]
+        if match.start() == 0:
+            return before
+        return max(before, after, key=len) or " "
+
+    return [
+        content
+        for line in data.decode().replace("\r", "\n").split("\n")
+        if (content := marks.sub(spacing, line).rstrip())
+    ]
+
+
+def plan_bytes(path):
+    """Skip special files such as pipes before opening a plan for comparison."""
+    if not stat.S_ISREG(path.lstat().st_mode):
+        return None
+    return read_plain(path, MAX_TEXT_FILE)
+
+
+def plan_change(loop, rnd):
+    """A change beyond issue marks, only when both plans can be read."""
+    folder = loop.path()
+    try:
+        live = plan_bytes(folder / "plan.md")
+        judged = plan_bytes(folder / f"plan.r{rnd['n']}.md")
+        if not judged or sha256(judged) != rnd["plan_sha256"]:
+            return None
+        if live and (lines := plan_lines(live)) and lines != plan_lines(judged):
+            return live
+    except (OSError, UnicodeDecodeError):
+        return None
+    return None
+
+
+def earlier_plan(loop):
+    """The plan in the last folder filled by move_aside, if it can be copied."""
+    if loop.kind != "plan":
+        return ""
+    index = loop.st.get("plan_archive")
+    if not is_type(index, int) or index < 1:
+        return ""
+    rel = f"{loop.rel}.{index}/plan.md"
+    try:
+        path = check_contained(loop.ctx.root, rel)
+        if (
+            path.is_file()
+            and (data := read_plain(path, MAX_TEXT_FILE))
+            and data.strip()
+        ):
+            return rel
+    except (OSError, Exit):
+        pass
+    return ""
+
+
+def earlier_result(old, kind, head, changed):
+    """The judge result of the earlier loop in words."""
     from loop_results import open_counts
 
     k, _ = open_counts(old)
@@ -248,16 +369,21 @@ def earlier_result(old, kind, head):
     )
     commit = old.get("commit") or ""
     if kind == "build" and SHA.fullmatch(commit):
-        now = "the checked-out commit"
-        if commit != head:
+        if commit == head:
+            now = "the checked-out commit"
+        elif changed:
             now = "the branch has changed since"
+        elif changed is None:
+            now = "the commits since could not be read"
+        else:
+            now = "only clean merges of the base since"
         words += f", on {short(commit)} ({now})"
     return words
 
 
-def rejudge_check(args, old, kind, ctx):
-    """(the decision a new result would change, the earlier result), both ''
-    for a loop with no earlier result. A loop that has one asks first."""
+def rejudge_check(args, old, loop, base, base_ref):
+    """Return the decision or reason, the earlier result and the plan to copy.
+    Ask when the result still counts."""
     text = None
     if args.rejudge is not None:
         text = clean(args.rejudge).strip()
@@ -267,24 +393,33 @@ def rejudge_check(args, old, kind, ctx):
                 "Refused: --rejudge is empty. Next: the same command with the decision "
                 "a new result would change in a few words.",
             )
-    earlier = earlier_result(old, kind, ctx.head() if kind == "build" else "")
-    if text is None:
-        if earlier:
-            raise Exit(
-                3,
-                f"STOP: this {kind} loop already has a judge result: {earlier}. Next: "
-                "ask the user what decision a new result would change (the skill's "
-                "options for a re-judge); with their answer, the same command with "
-                "--rejudge and that decision in a few words.",
-            )
-        return "", ""
-    if not earlier:
+    if not old or old.get("outcome") not in JUDGE_RESULTS or not old.get("rounds"):
+        if text is None:
+            return "", "", None
         raise Exit(
             2,
             "Refused: this loop has no earlier judge result. Next: the same command "
             "without --rejudge.",
         )
-    return text, earlier
+    kind = loop.kind
+    changed_plan = None
+    if kind == "build":
+        head = loop.ctx.head()
+        reason = build_change(old, loop.ctx, head, base, base_ref)
+    else:
+        head = ""
+        changed_plan = None if text else plan_change(loop, old["rounds"][-1])
+        reason = "plan.md changed since that result" if changed_plan else ""
+    earlier = earlier_result(old, kind, head, reason)
+    if text or reason:
+        return text or reason, earlier, changed_plan
+    raise Exit(
+        3,
+        f"STOP: this {kind} loop already has a judge result: {earlier}. Next: "
+        "ask the user what decision a new result would change (the skill's "
+        "options for a re-judge); with their answer, the same command with "
+        "--rejudge and that decision in a few words.",
+    )
 
 
 # The cost so far ----------------------------------------------------------------
