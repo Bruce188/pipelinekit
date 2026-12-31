@@ -211,3 +211,14 @@ def test_failed_final_cannot_merge_on_retry(sb):
     for _ in range(2):
         assert sb.ship("merge", "--stay").returncode != 0
     assert not sb.calls("pr merge")
+
+
+def test_merge_error_after_server_success(sb):
+    prepare(sb)
+    sb.state(
+        merge_error="connection closed",
+        after_ready_sequence=[{}, {}, {"state": "MERGED"}],
+    )
+    done = sb.ship("merge", "--stay", "--settle", "0")
+    assert done.returncode == 0 and sb.calls("pr merge")
+    assert "#7" in batch(sb, "deploy", code=1)

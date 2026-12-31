@@ -518,6 +518,18 @@ def finish(args, repo, pr, head_due=False):
             sys.path.pop(0)
     rc, out, err = repo.gh(*cmd, timeout=120)
     if step is not None:
+        if rc:
+            # A lost response can follow a successful merge. Keep the reservation
+            # until GitHub confirms what happened to this exact head.
+            remote = repo.gh_json("pr", "view", number, "--json", "state,headRefOid")
+            if remote.get("headRefOid") != repo.head or remote.get("state") not in (
+                "OPEN",
+                "CLOSED",
+                "MERGED",
+            ):
+                raise ToolError(f"cannot confirm merge of #{number}, deploy held")
+            if remote["state"] == "MERGED":
+                rc = 0
         loop_batch.finish(step, rc == 0, config)
     if rc:
         why = said(err or out, rc).rstrip(".")
