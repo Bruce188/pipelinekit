@@ -858,12 +858,13 @@ PATHSPEC_VARS = (
 )
 
 
-def tracked_loops(repo):
+def tracked_loops(repo, root=None):
     """`git ls-files` for docs/loops in any case, with the pathspec variables
     of the environment set aside for that one call."""
     saved = {k: os.environ.pop(k) for k in PATHSPEC_VARS if k in os.environ}
     try:
-        return repo.try_git("ls-files", "-z", "--", ":(icase)docs/loops")
+        prefix = ("-C", str(root)) if root else ()
+        return repo.try_git(*prefix, "ls-files", "-z", "--", ":(icase)docs/loops")
     finally:
         os.environ.update(saved)
 
@@ -916,6 +917,20 @@ def judged_gate(repo, head, base, pr_number=None):
         if lower:
             root, folder, stack_state = lower
             record = f"{folder}/state.json"
+            if root != repo.root:
+                rc, out, err = tracked_loops(repo, root)
+                if rc:
+                    return judged(
+                        "fail",
+                        f"git ls-files could not check the stack worktree: "
+                        f"{clean(git_said(err or out, rc))}",
+                    )
+                if out:
+                    return judged(
+                        "fail",
+                        "files under docs/loops are tracked in the stack worktree: "
+                        "untrack them there, then judge again",
+                    )
     if data is None and not lower:
         return judged(
             "fail",

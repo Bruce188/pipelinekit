@@ -178,3 +178,31 @@ def test_submodule_even_when_hidden(sb):
     sb.commit("fix: add library")
     result = status(sb)["judged"]
     assert result["state"] == "fail", result
+
+
+def test_stack_record_tracked_in_other_worktree(sb):
+    lower = sb.head()
+    top = "feat/2-top"
+    prs = [{"pr": 7, "branch": BRANCH}, {"pr": 8, "branch": top}]
+    sb.git("checkout", "-b", top)
+    change(sb, "top.py", "top")
+    path = sb.judged(
+        stack={"base": "main", "prs": prs},
+        rounds=[{"n": 1, "commit": sb.head(), "heads": {"7": lower, "8": sb.head()}}],
+    )
+    sb.git("add", "-f", str(path))
+    sb.commit("test: track record")
+    sb.git("checkout", BRANCH)
+    sb.git("worktree", "add", str(sb.work.parent / "other"), top)
+    result = status(sb)["judged"]
+    assert result["state"] == "fail", result
+
+    assert "tracked" in result["detail"]
+    sb.git(
+        "-C",
+        str(sb.work.parent / "other"),
+        "rm",
+        "--cached",
+        str(path.relative_to(sb.work)),
+    )
+    assert status(sb)["judged"]["state"] == "pass"
