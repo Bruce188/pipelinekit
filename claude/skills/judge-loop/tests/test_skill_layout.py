@@ -44,3 +44,14 @@ def test_abandon_cancels_the_waiting_sweep(sb):
     run = sb.run("abandon", "--note", "drop the change")
     assert run.code == 0 and "SWEEP.md" not in run.last, run
     assert "SWEEP.md" not in json.loads(sb.run("status", "--json").out)["next"]
+
+
+def test_docs_only_lists_indentation_sensitive_files():
+    from loop_stops import INDENTED, INDENTED_NAMES
+
+    text = (SKILL.parent / "references" / "stopping.md").read_text(encoding="utf-8")
+    rule = next(line for line in text.splitlines() if line.startswith("| `docs-only`"))
+    missing = [
+        name for name in INDENTED + INDENTED_NAMES if f"`{name}`" not in rule.lower()
+    ]
+    assert not missing

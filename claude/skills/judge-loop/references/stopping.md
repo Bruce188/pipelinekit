@@ -30,7 +30,7 @@ The counts are the items still open after that round; items without a label are 
 |---|---|
 | `all-nits` | a round leaves only nits open: no blocker, no should |
 | `two-dry` | two rounds in a row with no blocker and no should; the backstop when `all-nits` is off |
-| `docs-only` | the fixes after a round changed only documentation, comments, blank lines or formatting, measured at the next `brief` between the round's commit and the new head; leading whitespace counts as code in `.py`, `.yml`, `.yaml`, `.sh`, `.mk` and Makefiles, rendered pages and files the judged base's `.gitattributes` marks generated are left out, and a changed lockfile is never docs-only |
+| `docs-only` | the fixes after a round changed only documentation, comments, blank lines or formatting, measured at the next `brief` between the round's commit and the new head; leading whitespace counts as code in `.py`, `.pyi`, `.yml`, `.yaml`, `.mk`, `.sh`, `.bash`, `.zsh`, `.hs`, `.sass`, `.pug`, `.cfg`, `.ini`, `Makefile` and `GNUmakefile` (case-insensitive). Rendered pages and files the judged base's `.gitattributes` marks generated are left out, and a changed lockfile is never docs-only |
 | `growth` | the fixes after a round added more than 400 lines (`Judge growth: N` sets the limit), measured the same way, generated files and lockfiles left out |
 
 All four are on by default. Turning one off means that rule never ends a loop; the others and the round budget still do.
