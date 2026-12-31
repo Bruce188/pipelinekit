@@ -597,20 +597,18 @@ def write_state(path, state):
 def prune(folder):
     """Remove state files of sessions older than KEEP_DAYS (at most 100)."""
     old = time.time() - KEEP_DAYS * 86400
-    try:
-        # A session can resume months later. Keep its empty .asked marker.
-        names = [name for name in os.listdir(folder) if name.endswith(".json")][:1000]
-    except OSError:
-        return
     gone = 0
-    for name in names:
-        full = os.path.join(folder, name)
-        try:
-            if gone < 100 and os.path.getmtime(full) < old:
-                os.remove(full)
-                gone += 1
-        except OSError:
-            pass
+    with contextlib.suppress(OSError), os.scandir(folder) as entries:
+        for entry in entries:
+            # Keep the .asked marker even if the session resumes months later.
+            if not entry.name.endswith(".json"):
+                continue
+            with contextlib.suppress(OSError):
+                if entry.stat().st_mtime < old:
+                    os.remove(entry.path)
+                    gone += 1
+                    if gone == 100:
+                        return
 
 
 def size(n):
