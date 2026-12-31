@@ -24,6 +24,10 @@ def workflow(action, run):
     "setup, run, installs",
     [
         ("node", "npm clean-install", True),
+        ("node", "npm clean-install --dry-run=$DRY", False),
+        ("node", "npm install --workspace web --dry-run=${{ inputs.preview }}", False),
+        ("node", "npm install --loglevel error --dry-run=1", False),
+        ("node", "npm clean-install --dry-run=false", True),
         ("node", "npm.cmd ci", True),
         ("node", "npm install 2>&1", True),
         ("node", "npm install --loglevel error", True),

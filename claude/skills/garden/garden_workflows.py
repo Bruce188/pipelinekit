@@ -225,6 +225,7 @@ NODE_VALUES = {
     "-C",
     "-F",
 }
+NPM_VALUES = {"--loglevel", "--workspace"}
 PIP_VALUES = {"-r", "--requirement", "-e", "--editable"}
 VALUE_OPTIONS = {
     "dotnet": {
@@ -240,7 +241,7 @@ VALUE_OPTIONS = {
         "-o",
         "--output",
     },
-    "npm": NODE_VALUES | {"--loglevel", "--workspace"},
+    "npm": NODE_VALUES | NPM_VALUES,
     "pnpm": NODE_VALUES,
     "yarn": NODE_VALUES,
     "pip": PIP_VALUES,
@@ -277,10 +278,25 @@ PYTHON = re.compile(r"py|python(?:3(?:\.\d+)?)?")
 EXECUTABLES = {"npm.cmd": "npm", "dotnet.exe": "dotnet"}
 
 
+def npm_dry_run(argv):
+    return any(
+        arg.startswith("--dry-run=") and arg != "--dry-run=false"
+        for arg in before_separator(argv)
+    )
+
+
 def install_commands(run):
     for command in commands(run):
         argv = executable(command)
         if not argv:
+            continue
+        if npm_dry_run(argv) and (
+            argv[0] == "npm.cmd"
+            or (
+                argv[0] == "npm"
+                and ("clean-install" in argv or NPM_VALUES.intersection(argv))
+            )
+        ):
             continue
         argv[0] = EXECUTABLES.get(argv[0], argv[0])
         if PYTHON.fullmatch(argv[0]) and argv[1:3] == ["-m", "pip"]:
