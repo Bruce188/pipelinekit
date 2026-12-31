@@ -327,3 +327,37 @@ def test_trusted_writer(kit, role):
     call("claim", BRANCH)
     s["notes"][0].update(user={"login": "writer"}, author_association=role)
     assert BRANCH in call("check", status=1)
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        "fix/12-token-limit",
+        "feat/9-secret-scan",
+        "feat/42-recalculateavailableinventoryquantities",
+        "fix/42-alaskian-skiing",
+        "fix/42-sk-shortcut",
+    ],
+)
+def test_public_branch(kit, branch):
+    _, call = kit
+    assert "claimed" in call("claim", branch)
+    assert branch in call("check", status=1)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "github_pat_" + "x" * 50,
+        "sk-" + "x" * 40,
+        "AKIA" + "Z" * 16,
+        "abcd1234" * 4,
+        "aZ9k" * 10,
+        "token-" + "a" * 24,
+        "secret_" + "9" * 24,
+    ],
+)
+def test_credential_shapes(kit, key):
+    s, call = kit
+    assert key not in call("solved", "fix/42-" + key, status=1)
+    assert not s["notes"]

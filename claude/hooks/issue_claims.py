@@ -27,8 +27,9 @@ BUILD = re.compile(
 SOLVED = re.compile(rf"Solved (?:on branch `{BRANCH}`|in pull request #[1-9]\d*)\.")
 RELEASED = re.compile(rf"Released branch `({BRANCH})`\.")
 PRIVATE = re.compile(
-    r"gh[pousr]_|github_pat_|\bsk-|akia|token|secret|generated-by|co-authored|"
-    r"(?:^|/)(?:home|users|root)/|[a-z0-9]{32}",
+    r"gh[pousr]_|github_pat_|\bsk-[a-z0-9_-]{20}|(?:akia|asia)[a-z0-9]{16}|"
+    r"(?:token|secret)[_-][a-z0-9]{20}|[a-f0-9]{32}|(?=[a-z0-9]*[0-9])[a-z0-9]{32}|"
+    r"generated-by|co-authored|(?:^|/)(?:home|users|root)/",
     re.I,
 )
 
