@@ -76,3 +76,20 @@ def test_file_home_at_table_break(split):
 def test_conjunction_inside_home(root):
     suffix = root[-1] + "notes"
     assert Hider(names=[]).hide(root + "Mivra and Sons" + suffix) == "~" + suffix
+
+
+@pytest.mark.parametrize("root", ["/Users/", "/home/", "C:\\Users\\"])
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "+code()",
+        "+code(a/b)",
+        "+src/a",
+        "+https://x.example/a",
+        " is valid",
+        " or src/a",
+    ],
+)
+def test_text_after_added_home(root, tail):
+    text = "src/a+file://" + root + "Mivra" + tail
+    assert Hider(names=[]).hide(text) == "src/a+~" + tail

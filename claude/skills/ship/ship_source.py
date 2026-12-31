@@ -41,19 +41,25 @@ def adjacent_homes(text, home):
     for scheme in re.finditer(r"(?<=[|+])file://(?=/(?:home|Users)/)", text, re.I):
         start = scheme.end()
         stop = boundary.search(text, start)
-        cell = text[start : stop.start() if stop else len(text)]
+        # Keep the operator visible to the same matcher used after stripping file://.
+        cell = (
+            text[scheme.start() - 1] + text[start : stop.start() if stop else len(text)]
+        )
         # Leave partial matches (e.g. the start of an email address)
         # to the scan that masks overlapping private text together.
-        path = home.match(cell)
+        path = home.match(cell, 1)
+        if not path:
+            continue
+        end = start + path.end() - 1
         # A name at a line break can continue on the next line.
-        if path and path.end() == len(cell) and row_end.match(text, start + path.end()):
+        if path.end() == len(cell) and row_end.match(text, end):
             continue
         # Mask concatenated homes together in the normal scan. Replacing
         # only the first one here would erase the next one's left boundary.
-        if path and NEIGHBOUR.match(cell, path.end()):
+        if NEIGHBOUR.match(cell, path.end()):
             continue
-        if path and (path.end() == len(cell) or cell[path.end()] in "/\\"):
-            matches.append((scheme.start(), start + path.end(), "~", "a home folder"))
+        if path.end() == len(cell) or cell[path.end()] in "/\\":
+            matches.append((scheme.start(), end, "~", "a home folder"))
     return matches
 
 
