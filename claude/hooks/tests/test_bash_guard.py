@@ -594,6 +594,10 @@ def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     rules |= found
     formatter = (HOOKS / "post-edit-format.py").read_text()
     rules.update(re.findall(r'"(format\.[a-z-]+)"', formatter))
+    carry = (HOOKS / "carry.py").read_text()
+    carried = set(re.findall(r'"(carry\.[a-z-]+)"', carry))
+    assert carried, "no rule id found in carry.py"
+    rules |= carried
     listed = {}
     for page in sorted((REPO / "docs-source").glob("*.md")):
         for line in page.read_text().splitlines():
