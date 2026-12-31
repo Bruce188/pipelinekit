@@ -19,7 +19,8 @@ ROOT = r"(?:/(?:Users|home)/|[A-Za-z]:\\+Users\\+)"
 # or at that slash. Keep the separator outside the first match.
 PATH = (
     r"(?P<path>"
-    rf"{ROOT}[\w.-]+?(?=[+]?{ROOT}|\s+(?:and\s|{ROOT}))"
+    # Keep a capitalised continuation such as "and Sons" in the folder.
+    rf"{ROOT}[\w.-]+?(?=[+]?{ROOT}|\s+(?:and[ \t]+(?={ROOT}|(?![ \t]|{CAPITAL}))|{ROOT}))"
     r"|"
     rf"(?:[\\/]+(?:wsl\$|wsl\.localhost)[\\/]+{PART}|{SHARE})?"
     r"(?:(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])[\\/]+(?i:Users|Documents and Settings)"

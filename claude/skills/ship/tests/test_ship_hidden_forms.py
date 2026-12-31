@@ -70,3 +70,9 @@ def test_file_home_at_table_break(split):
     hider = Hider(names=["Luma Fendrix"])
     text = "src/a+file:///Users/Luma" + split + "Fendrix on"
     assert hider.hide(text) == "src/a+~ on"
+
+
+@pytest.mark.parametrize("root", ["/Users/", "/home/", "C:\\Users\\"])
+def test_conjunction_inside_home(root):
+    suffix = root[-1] + "notes"
+    assert Hider(names=[]).hide(root + "Mivra and Sons" + suffix) == "~" + suffix
