@@ -49,7 +49,12 @@ def test_issues_that_touch_the_same_files_form_one_stack(sb):
     )
     assert "  2. #5 fix/5-i5 on feat/4-i4" in run.lines
     assert "Cap: 5 pull requests and 2500 changed lines per stack" in run.lines
-    ends(run, 0, "Planned: 3 stacks for 5 issues. Next: build each stack bottom-up")
+    ends(
+        run,
+        0,
+        "Planned: 3 stacks for 5 issues. Next: read STACKS.md, then "
+        "build each stack bottom-up",
+    )
 
 
 def test_an_issue_comes_after_the_issues_it_waits_on(sb):
@@ -160,6 +165,7 @@ def test_a_stack_says_round_one_of_four(sb, flags):
     assert sb.state()["budget"] == 4
     run = sb.run("brief")
     assert run.last.startswith("Open: round 1 of 4 briefed"), run
+    assert "STACKS.md" in run.last
 
 
 def tens(**others):
@@ -190,7 +196,8 @@ def test_a_stack_loop_has_the_full_panel_and_at_most_five_rounds(sb, lines, budg
     assert [e["pr"] for e in st["stack"]["prs"]] == [21, 22]
     assert "Stack: #21 feat/11-a, #22 feat/12-b, bottom first, on main" in run.lines
     assert run.last.endswith(
-        "Next: write criteria.md, one section per issue (## #N), then loop.py brief."
+        "Next: read STACKS.md, then "
+        "write criteria.md, one section per issue (## #N), then loop.py brief."
     )
 
 
@@ -234,7 +241,8 @@ def test_a_stack_on_its_base_branch_names_its_top_branch(sb):
     ends(
         run,
         2,
-        "Refused: main is the base branch. Next: git switch feat/12-b (the top of "
+        "Refused: main is the base branch. Next: read STACKS.md, then "
+        "git switch feat/12-b (the top of "
         "the stack), then the same command.",
     )
     assert not (sb.root / "docs" / "loops").exists()
@@ -363,7 +371,8 @@ def test_an_item_keeps_its_pull_request_and_the_fix_names_it(sb):
     assert sb.state()["items"][f"{ROLE}:I1"]["pr"] == 21
     assert any(line.startswith(f"  [{ROLE} I1 on #21] ") for line in run.lines), run
     assert run.last.endswith(
-        "Next: one fixer per pull request, bottom first: check out its branch, have "
+        "Next: read STACKS.md, then "
+        "one fixer per pull request, bottom first: check out its branch, have "
         "kit-builder fix only its items (on #N) and commit, then merge that "
         "branch into the next pull request up (python3 ~/.claude/skills/ship/"
         "ship_stack.py update <the branch above>; never rebase) before the next "
@@ -452,7 +461,7 @@ def test_a_stack_waits_for_its_judges(sb):
         run,
         0,
         "Waiting: the stack feat-12-b waits for its judges (the model limit).",
-        WAIT_NEXT,
+        WAIT_NEXT.replace("Next: ", "Next: read STACKS.md, then "),
     )
     assert sb.state()["waiting"]["note"] == "the model limit"
     status = sb.run("status")
@@ -460,6 +469,7 @@ def test_a_stack_waits_for_its_judges(sb):
         line.startswith("Waiting since ") and line.endswith(": the model limit")
         for line in status.lines
     ), status
+    assert "STACKS.md" in status.last
     assert "loop.py brief once the judges can run again" in status.last
     assert sb.run("brief").code == 0
     assert "waiting" not in sb.state()

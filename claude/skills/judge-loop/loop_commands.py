@@ -16,6 +16,20 @@ from loop_rounds import *
 # status -----------------------------------------------------------------------
 
 
+def next_reading(st, *, stack=False, sweep=False):
+    """The side files needed for the next step, including a sweep on a stack."""
+    files = []
+    if stack or st.get("stack"):
+        files.append("STACKS.md")
+    config = st.get("sweep")
+    final_sweep = (
+        st.get("final") and config and not config["off"] and len(config["steps"]) == 1
+    )
+    if sweep or open_sweep(st) or final_sweep:
+        files.append("SWEEP.md")
+    return f"read {' and '.join(files)}, then " if files else ""
+
+
 def next_text(loop):
     """What comes next for this loop, the text after "Next: "."""
     st = loop.st
@@ -102,7 +116,7 @@ def status_data(loop):
             for k, it in st["items"].items()
             if it["settled"] and not it["settled"]["raised_again"]
         ],
-        "next": qualify_next(next_text(loop)),
+        "next": next_reading(st) + qualify_next(next_text(loop)),
         "cost": cost_data(st),
         "sweep": st.get("sweep"),
         "stop": stop_now(st),
@@ -829,6 +843,7 @@ def main(argv=None):
 
 def dispatch(argv):
     QUALIFY.clear()
+    args = None
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")
     argv = sys.argv[1:] if argv is None else list(argv)
@@ -853,7 +868,13 @@ def dispatch(argv):
     except SystemExit as err:
         return err.code if isinstance(err.code, int) else 0
     except Exit as err:
-        say(qualify(err.line))
+        loop = getattr(args, "active_loop", None)
+        prefix = next_reading(
+            loop.st if loop else {},
+            stack=getattr(args, "stack", False),
+            sweep=err.code == 0 and getattr(args, "no_sweep", None) is False,
+        )
+        say(qualify(err.line, prefix))
         return err.code
     except GitFailed as err:
         if err.said:
