@@ -503,9 +503,10 @@ def scan(path, end, *, session=None):
                             hashlib.sha256(tail).hexdigest(),
                         ]
                     else:
-                        for key in ("head", "tail"):
-                            if key in session.cache:
-                                state[key] = session.cache[key]
+                        # Only the LF survives an oversized complete row.
+                        gap = [stop - 1, 1, hashlib.sha256(b"\n").hexdigest()]
+                        state["head"] = session.cache.get("head", gap)
+                        state["tail"] = session.cache.get("tail", gap)
                     session.cache = state
             transcript.in_time(end)
         except TimeoutError:

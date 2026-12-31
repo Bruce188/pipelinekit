@@ -130,3 +130,17 @@ def test_longer_rewrite_discards_jobs(home, tmp_path):
     assert run(home, path) is None
     transcript(tmp_path, prompt("new", "x" * 500), call(20000), call(150000))
     assert run(home, path)["decision"] == "block"
+
+
+def test_oversized_unfinished_row_is_one_gap(home, tmp_path):
+    path = transcript(tmp_path, prompt("p"), call(20000))
+    offset = path.stat().st_size
+    with path.open("ab") as stream:
+        stream.write(b'{"type":"user","pad":"' + b"x" * (4 * 1024 * 1024))
+    assert run(home, path) is None
+    state = tmp_path / "state/fresh-session/s1.json"
+    assert json.loads(state.read_text())["scan"]["offset"] == offset
+    with path.open("ab") as stream:
+        stream.write(b'","compactMetadata":{}}\n')
+    append(path, call(150000))
+    assert run(home, path) is None

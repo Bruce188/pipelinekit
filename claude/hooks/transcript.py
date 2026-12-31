@@ -343,7 +343,8 @@ def chunks(fh, remaining, tail, end):
                 continue
             if oversized:
                 # One unreadable row. A marker also invalidates older restarts.
-                yield offset, length, b'"compact\n' if marked else b"\n"
+                gap = b'"compact' if marked else b" "
+                yield offset, length, gap + (b"\n" if cut else b"")
             else:
                 yield offset, length, bytes(partial)
             offset += length
@@ -358,7 +359,7 @@ def chunks(fh, remaining, tail, end):
         length = len(partial)
     if length:
         if length >= LINE_CAP:
-            yield offset, length, b'"compact\n' if MARKER.search(partial) else b"\n"
+            yield offset, length, b'"compact' if MARKER.search(partial) else b" "
         else:
             yield offset, length, bytes(partial)
 
