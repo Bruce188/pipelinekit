@@ -7,9 +7,10 @@ HOME_LEFT = re.compile(
 )
 
 # file:///x is the path /x. A bare scheme stays, but the scan reads it as //.
-FILE_URL = re.compile(r"\bfile:(?://)?(?=[\\/])", re.I)
+FILE_START = r"(?://(?=[A-Za-z]:\\+Users\\)|(?://)?(?=[\\/]))"
+FILE_URL = re.compile(rf"\bfile:{FILE_START}", re.I)
 END = r"(?:[\s\"'`,)]|\{path\}|\Z)"
-SOURCE_URL = re.compile(rf"\bfile:(?!//{END})(?://)?(?=[\\/])", re.I)
+SOURCE_URL = re.compile(rf"\bfile:(?!//{END}){FILE_START}", re.I)
 BARE_URL = re.compile(r"\bfile:(?=//)", re.I)
 WORD_BOUNDARY = re.compile(r"\\b(?i:and(?:\|or)?)\\b")
 DECORATOR = re.compile(r"[nt]@pytest\.mark\.skip(?:if)?")

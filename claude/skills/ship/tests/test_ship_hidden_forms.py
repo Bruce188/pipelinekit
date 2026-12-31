@@ -32,3 +32,20 @@ def test_windows_homes_in_prose(gap):
 def test_neighbouring_file_homes():
     text = "src/a+file:///Users/Mivra+file:///Users/Nolvik/x"
     assert Hider(names=[]).hide(text) == "src/a+~+~/x"
+
+
+@pytest.mark.parametrize("root", ["/Users/", "/home/", "C:\\Users\\"])
+@pytest.mark.parametrize("prefix", ["https://x.example/home/page|", "src/a+"])
+@pytest.mark.parametrize("end", ["", "\nnext", "\r\nnext"])
+def test_home_at_end(root, prefix, end):
+    text = prefix + root + "Nolvik" + end
+    assert Hider(names=[]).hide(text) == prefix + "~" + end
+
+
+@pytest.mark.parametrize("root", ["/Users/", "/home/", "C:\\Users\\"])
+@pytest.mark.parametrize("prefix", ["https://x.example/home/page|", "src/a+"])
+def test_file_home_at_line_break(root, prefix):
+    hider = Hider(names=["Luma Fendrix"])
+    text = prefix + "file://" + root
+    assert hider.hide(text + "Nolvik\nnext") == prefix + "~\nnext"
+    assert hider.hide(text + "Luma\n> Fendrix on") == prefix + "~ on"

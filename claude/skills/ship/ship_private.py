@@ -208,10 +208,10 @@ NAMED = (
     rf"|(?<=/)(?<![\w./-].)(?:{either('api')}|[Vv][0-9]+)/)"
 )
 PORT = re.compile(r":[0-9]+/")
-WEB = re.compile(rf"{NAMED}[^\s\"'<>?#]*")
+WEB = re.compile(rf"{NAMED}[^\s\"'<>?#|]*")
 WEB_WITH_PORT = re.compile(
     rf"(?:{NAMED}|[\w.-](?<![\w.-].)[\w.-]*{PORT.pattern}|\[[A-Fa-f0-9:]+\]{PORT.pattern})"
-    r"[^\s\"'<>?#]*"
+    r"[^\s\"'<>?#|]*"
 )
 FOLDERS = (
     ("a home folder", ROOT_HOME, "~"),

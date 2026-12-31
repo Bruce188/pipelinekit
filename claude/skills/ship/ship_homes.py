@@ -12,7 +12,7 @@ CAPITAL = r"(?!_)[^\W\da-z]"
 START = (
     # A compiler flag, a grep's line number and a remote editor authority also
     # introduce absolute paths, repository components never do.
-    r"""(?=[\\/v]|[A-Za-z]:)(?:(?<![^\s=:("'<>|\x60\[{,;])|(?<=-[IL])|(?<=[0-9]-)|(?<=[\s"'][+-])|vscode-remote://[^/\s]+)"""
+    r"""(?=[\\/v]|[A-Za-z]:)(?:(?<![^\s=:("'<>|+\x60\[{,;])|(?<=-[IL])|(?<=[0-9]-)|(?<=[\s"'][+-])|vscode-remote://[^/\s]+)"""
 )
 ROOT = r"(?:/(?:Users|home)/|[A-Za-z]:\\+Users\\+)"
 # A neighbouring home can start before the next slash (a drive letter)
