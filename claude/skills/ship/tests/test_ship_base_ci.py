@@ -144,3 +144,27 @@ def test_replacement_run_needs_a_second_read(sb):
     done = merge(sb)
     assert done.returncode == 0, done.stdout + done.stderr
     assert len(sb.calls("run list")) == 3
+
+
+def test_issue_search_checks_beyond_200_and_stops_at_github_limit():
+    import json
+
+    from ship_base_ci import red_issue
+
+    class Repo:
+        def gh(self, *args):
+            assert args[:2] == ("issue", "list")
+            limit = int(args[args.index("--limit") + 1])
+            return 0, json.dumps(issues[:limit]), ""
+
+    pr = {"number": 7, "baseRefName": "main"}
+    other = [
+        {"number": n, "title": f"CI fails on main during build {n}"}
+        for n in range(2, 1002)
+    ]
+    issues = other[:200] + [{"number": 1, "title": "CI fails on main after #6"}]
+    assert red_issue(Repo(), pr, "a" * 40, []) == ("#1 already holds it", "")
+
+    issues = other
+    where, error = red_issue(Repo(), pr, "a" * 40, [])
+    assert not where and "limit" in error

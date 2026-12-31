@@ -231,9 +231,12 @@ def open_owner_issue(repo, title):
 
 def open_issue(repo, matches, *filters):
     """(number, error) for the first open issue with a matching title."""
+    # GitHub search returns at most 1,000 hits, including partial title matches.
+    searching = "--search" in filters
+    limit = 1000 if searching else 200
     rc, out, err = repo.gh(
         "issue", "list", "--state", "open", *filters,
-        "--json", "number,title", "--limit", "200",
+        "--json", "number,title", "--limit", str(limit),
     )  # fmt: skip
     if rc:
         return None, answer(err or out, rc).rstrip(".")
@@ -246,6 +249,8 @@ def open_issue(repo, matches, *filters):
     for item in found:
         if isinstance(item, dict) and matches(item.get("title")):
             return item.get("number"), ""
+    if searching and len(found) >= limit:
+        return None, "issue search reached GitHub's result limit"
     return None, ""
 
 
