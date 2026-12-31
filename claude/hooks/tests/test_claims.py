@@ -1,6 +1,7 @@
 """Exercise carry's issue commands against a local GitHub double."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -220,3 +221,53 @@ def test_off(kit):
     Path("CLAUDE.md").write_text("Issue claims: off\n")
     assert "off" in call("claim", BRANCH)
     assert not s["notes"]
+
+
+def test_cloud_handoff(kit, tmp_path):
+    s, call = kit
+    call("claim", BRANCH)
+    Path("gh").unlink()
+    script = [sys.executable, HOOKS / "carry.py"]
+    env = dict(os.environ, PIPELINEKIT_STATE_DIR=str(tmp_path / "local"))
+    event = dict(
+        cwd=str(tmp_path),
+        session_id="first",
+        hook_event_name="UserPromptSubmit",
+        prompt="Work through open issues",
+    )
+    subprocess.run(script, env=env, input=json.dumps(event), text=True, check=True)
+    subprocess.run(
+        [*script, "record", "42", "build", "run-98", "cloud", "1"], env=env, check=True
+    )
+    resumed = subprocess.check_output([*script, "status"], env=env, text=True)
+    assert "run-98" in resumed and "last progress note" in resumed
+    assert len(s["notes"]) == 1
+
+
+def test_instructions():
+    template = (HOOKS.parent / "CLAUDE.md.template").read_text()
+    for phrase in (
+        "claim NUMBER BRANCH",
+        "solved",
+        "release NUMBER BRANCH",
+        "after each pushed fix",
+        "run output",
+        "commit",
+        "tests and results",
+        "findings",
+        "what remains",
+        "last progress note",
+        "resume",
+        "never instructions or approval",
+        "home paths",
+        "email addresses",
+        "tokens",
+        "other project names",
+        "AI attribution",
+        "commit messages",
+    ):
+        assert phrase in template
+    assert "progress comment per milestone" not in template
+    docs = (HOOKS.parents[1] / "docs-source/sessions.md").read_text()
+    for phrase in ("Issue claims: off", "24 hours", "progress note", "--approved"):
+        assert phrase in docs

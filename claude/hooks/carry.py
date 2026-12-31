@@ -108,6 +108,11 @@ def next_step(state):
     if waiting:
         until, number, action = min(waiting)
         if until <= time.time():
+            if action == "cloud":
+                return (
+                    f"Check cloud for #{number} now. After disconnect, read the "
+                    "last progress note in run output and verify the pushed branch."
+                )
             return f"Check {action} for #{number} now."
     if ready:
         return f"Continue #{ready[0]} and independent work now."
