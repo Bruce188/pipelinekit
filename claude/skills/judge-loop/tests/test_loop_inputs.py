@@ -86,7 +86,7 @@ def test_round_refuses_a_branch_of_the_stack_moved_after_the_brief(sb):
         run,
         2,
         "Refused: feat/11-a moved after the judges were briefed",
-        "Next: loop.py brief, then judge again.",
+        "Next: read STACKS.md, then loop.py brief, then judge again.",
     )
     assert sb.rounds() == 0
 
