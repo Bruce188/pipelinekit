@@ -47,6 +47,8 @@ if "-X" in args:
             rows.remove(note)
     file.write_text(json.dumps(s))
     print(json.dumps(note))
+elif route == "pulls/5":
+    print(json.dumps(dict(state="closed", merged=s.get("merged",False))))
 elif route == "issues/42":
     print(json.dumps(dict(user=dict(login=s["author"]),
         repository_url="https://api.github.com/repos/"+s.get("repo","me/demo"))))
@@ -109,6 +111,7 @@ def test_lifecycle(kit):
     assert BRANCH in call("check", status=1)
     call("release", BRANCH)
     assert "clear" in call("check")
+    s["branches"] = [dict(name="release/v1")]
     call("solved", "release/v1")
     assert len(s["notes"]) == 1 and s["notes"][0]["id"] == note["id"]
     assert "Solved on branch `release/v1`" in s["notes"][0]["body"]
@@ -385,6 +388,7 @@ def test_withdraw_solved(kit, target, wrong):
 
 def test_cannot_withdraw_someone_elses_solution(kit):
     s, call = kit
+    s["branches"] = [dict(name=BRANCH)]
     call("solved", BRANCH)
     s["notes"][0].update(user={"login": "writer"}, author_association="MEMBER")
     call("release", BRANCH, "--approved", status=1)
@@ -460,3 +464,20 @@ def test_unrelated_commit(kit, message):
     git("update-ref", "refs/remotes/origin/main", "HEAD")
     s["branches"] = [dict(name="main")]
     assert "clear" in call("check")
+
+
+@pytest.mark.parametrize("target", ["release/deleted", "#5"])
+def test_stale_solution(kit, target):
+    s, call = kit
+    call("solved", target)
+    s["notes"][0]["id"] = 3
+    assert "clear" in call("check")
+    assert "claimed" in call("claim", BRANCH)
+    assert len(s["notes"]) == 1
+
+
+def test_merged_solution(kit):
+    s, call = kit
+    s["merged"] = True
+    call("solved", "#5")
+    assert "#5" in call("check", status=1)

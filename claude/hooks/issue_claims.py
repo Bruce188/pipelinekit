@@ -24,7 +24,7 @@ BUILD = re.compile(
     rf"Building on branch `({BRANCH})`\. May take over at "
     r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC\."
 )
-SOLVED = re.compile(rf"Solved (?:on branch `{BRANCH}`|in pull request #[1-9]\d*)\.")
+SOLVED = re.compile(rf"Solved (?:on branch `({BRANCH})`|in pull request #([1-9]\d*))\.")
 RELEASED = re.compile(rf"Released (?:branch `{BRANCH}`|pull request #[1-9]\d*)\.")
 PRIVATE = re.compile(
     r"gh[pousr]_|github_pat_|\bsk-[a-z0-9_-]{20}|(?:akia|asia)[a-z0-9]{16}|"
@@ -84,7 +84,7 @@ class Issue:
             text = pr["title"] + "\n" + (pr["body"] or "")
             if matches(head["ref"]) or self.number in listed_issues(text, self.name):
                 return f"pull request #{int(pr['number'])}"
-        branches = {row["name"] for row in self.rows("branches")}
+        branches = self.branches()
         found = next((b for b in sorted(branches) if b != resume and matches(b)), None)
         if not found:
             # A fix can have reached a release branch without the issue branch.
@@ -116,7 +116,19 @@ class Issue:
         if found:
             return f"branch {found}" if safe(found) else "branch (name withheld)"
 
-    def notes(self):
+    def solution_exists(self, solution):
+        branch, number = solution.groups()
+        if branch:
+            return branch in self.branches()
+        pr = self.api(f"pulls/{number}")
+        return pr["state"] == "open" or pr["merged"] is True
+
+    def branches(self):
+        if not hasattr(self, "_branches"):
+            self._branches = {row["name"] for row in self.rows("branches")}
+        return self._branches
+
+    def notes(self, verify=False):
         active, previous = [], []
         for row in self.rows(self.path + "/comments"):
             login = ((row.get("user") or {}).get("login") or "").lower()
@@ -140,8 +152,10 @@ class Issue:
                 if until > now + timedelta(days=1, minutes=5):
                     continue
                 live = until > now
-            elif SOLVED.fullmatch(text) and not PRIVATE.search(text):
-                live = True
+            elif solution := SOLVED.fullmatch(text):
+                if solution[1] and not safe(solution[1]):
+                    continue
+                live = not verify or self.solution_exists(solution)
             elif RELEASED.fullmatch(text):
                 live = False
             else:
@@ -157,14 +171,16 @@ class Issue:
             self.api(route, "-X", "PATCH", "-f", "body=" + MARK + text)
 
     def run(self, verb, target, approved):
-        active, previous = self.notes()
+        active, previous = self.notes(verify=verb in ("claim", "check"))
         if verb in ("check", "claim"):
             if active:
                 return blocked(active[1])
             # Only resume the same stopped branch. Still check open PRs
             # and closing commits, including commits on that branch.
             stopped = [
-                (text, login) for _, text, login in previous if f"`{target}`" in text
+                (text, login)
+                for _, text, login in previous
+                if not SOLVED.fullmatch(text) and f"`{target}`" in text
             ]
             own_expired = any(
                 BUILD.fullmatch(text) and login == self.repo.user().lower()
@@ -220,7 +236,7 @@ class Issue:
                 self.path + "/comments", "-X", "POST", "-f", "body=" + MARK + text
             )
             mine = int(new["id"])
-            winner, _ = self.notes()
+            winner, _ = self.notes(verify=verb == "claim")
             if not winner:
                 return blocked("unconfirmed claim")
             if winner[0] != mine:
