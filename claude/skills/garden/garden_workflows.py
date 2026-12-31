@@ -307,8 +307,18 @@ def install_commands(run):
         ) and "-?" in before_separator(argv):
             continue
         argv[0] = EXECUTABLES.get(argv[0], argv[0])
+        versioned_python = False
         if PYTHON.fullmatch(argv[0]) and argv[1:3] == ["-m", "pip"]:
+            versioned_python = argv[0].startswith("python3.")
             argv = argv[2:]
+        if versioned_python or (
+            argv[0] in {"pip", "pip3"} and argv[1:2] == ["--quiet"]
+        ):
+            args = before_separator(argv)
+            if args[-1] in PIP_VALUES or {"--requirement=", "--editable="}.intersection(
+                args
+            ):
+                continue
         if known_flags(argv):
             yield argv
 
