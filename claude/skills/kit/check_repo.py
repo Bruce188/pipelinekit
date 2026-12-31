@@ -114,8 +114,8 @@ def stale_branches(
 ) -> list[tuple[str, int]]:
     """(branch, pull request) for each branch whose pull request merged and that
     still points at the commit that was merged. A branch that is protected on
-    GitHub, or that a merged pull request went into (a long-lived branch such as
-    `develop`), stays; so does the base of any open pull request, a fork's too."""
+    GitHub or targeted by a merge in the surveyed history stays, as does the
+    base of any open pull request, a fork's too."""
     bases = {p.get("baseRefName") for p in merged}
     found = {}
     for p in own(merged):
