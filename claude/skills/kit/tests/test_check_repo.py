@@ -390,3 +390,9 @@ def test_full_check_caches_one_day_but_tidy_reads_live(kit, repo, tmp_path):
         check=True,
     )
     assert "repository not checked" in report()
+
+
+def test_skill_description_covers_cleanup_and_stacks():
+    lines = (KIT / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    description = next(line for line in lines if line.startswith("description:"))
+    assert "merged branches" in description and "stacks" in description
