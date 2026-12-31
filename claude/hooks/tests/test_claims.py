@@ -481,3 +481,20 @@ def test_merged_solution(kit):
     s["merged"] = True
     call("solved", "#5")
     assert "#5" in call("check", status=1)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "fix/42-glpat-" + "x" * 20,
+        "fix/42-sk-proj-" + "x" * 24,
+        "fix/42-xoxb-123456789-123456789-abcdef",
+        "fix/42-built-by-ai",
+        "fix/42-home/user/private",
+        "fix/42-Users/user/private",
+    ],
+)
+def test_private_note_targets(kit, target):
+    s, call = kit
+    assert target not in call("solved", target, status=1)
+    assert not s["notes"]

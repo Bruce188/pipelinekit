@@ -29,7 +29,7 @@ RELEASED = re.compile(rf"Released (?:branch `{BRANCH}`|pull request #[1-9]\d*)\.
 PRIVATE = re.compile(
     r"gh[pousr]_|github_pat_|\bsk-[a-z0-9_-]{20}|(?:akia|asia)[a-z0-9]{16}|"
     r"(?:token|secret)[_-][a-z0-9]{20}|[a-f0-9]{32}|(?=[a-z0-9]*[0-9])[a-z0-9]{32}|"
-    r"generated-by|co-authored|(?:^|/)(?:home|users|root)/",
+    r"glpat-|xox[baprs]-|built-by-ai|generated-by|co-authored|(?:^|[/._-])(?:home|users|root)/",
     re.I,
 )
 
