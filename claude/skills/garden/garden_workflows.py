@@ -260,7 +260,12 @@ def known_flags(argv):
     for word in argv:
         if word == "--":
             return True
-        property_value = argv[0] == "dotnet" and re.match(r"/p:\w+=", word)
+        # A second expansion can append flags after the property value.
+        property_value = (
+            argv[0] == "dotnet"
+            and re.match(r"/p:\w+=", word)
+            and word.count(DYNAMIC) == 1
+        )
         option = (
             word.partition("=")[0] if word.startswith("-") or property_value else word
         )

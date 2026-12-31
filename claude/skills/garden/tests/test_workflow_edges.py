@@ -24,6 +24,7 @@ def workflow(action, run):
     "setup, run, installs",
     [
         ("node", "npm clean-install", True),
+        ("dotnet", "dotnet pack /p:V=${{ inputs.version }}$FLAGS", False),
         ("python", "python3.12 -m pip install -r", False),
         ("python", "python -m pip --quiet install --requirement", False),
         ("python", "pip --quiet install -e --", False),
