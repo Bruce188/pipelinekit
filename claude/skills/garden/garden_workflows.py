@@ -373,6 +373,8 @@ def python_installs(argv):
 
 def java_installs(argv):
     tool = argv[0].removeprefix("./")
+    if tool == "gradlew.bat" and {"--status", "-m", "-?"}.intersection(argv):
+        return False
     return (
         tool in {"mvn", "mvnw", "gradle", "gradlew", "gradlew.bat"}
         and len(argv) > 1

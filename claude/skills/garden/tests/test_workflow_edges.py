@@ -24,6 +24,9 @@ def workflow(action, run):
     "setup, run, installs",
     [
         ("node", "npm clean-install", True),
+        ("java", "./gradlew.bat --status", False),
+        ("java", "gradlew.bat -m build", False),
+        ("java", "./gradlew.bat -?", False),
         ("node", "npm.cmd ci --versions", False),
         ("node", "npm clean-install --versions", False),
         ("node", "npm install --workspace web --versions", False),
