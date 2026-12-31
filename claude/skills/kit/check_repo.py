@@ -231,6 +231,7 @@ def repository_summary() -> tuple[dict, str]:
             and now - 86400 < at <= now
             and isinstance(cached.get("repo"), str)
             and re.fullmatch(r"[\w.-]+/[\w.-]+", cached["repo"])
+            and cached["repo"].lower() == origin.lower()
             and "auto_delete" in cached
             and type(cached["auto_delete"]) in (bool, type(None))
             and isinstance(stack, list)

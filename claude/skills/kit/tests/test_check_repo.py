@@ -418,3 +418,17 @@ def test_changes_clear_cached_warnings(kit, repo, action):
         assert result[0] == 0
     rc, out = check(kit, cwd=repo["work"], env=repo["env"])
     assert rc == 0 and warning not in out
+
+
+def test_cache_must_name_the_origin(repo, monkeypatch):
+    monkeypatch.chdir(repo["work"])
+    for key, value in repo["env"].items():
+        monkeypatch.setenv(key, value)
+    repo["set"](auto=False)
+    assert check_repo.repository_summary()[0]["repo"] == "o/r"
+    path = repo["work"].parent / "state"
+    (record,) = path.glob("repository-*.json")
+    data = json.loads(record.read_text())
+    data["repo"] = "other/repo"
+    record.write_text(json.dumps(data))
+    assert check_repo.repository_summary()[0]["repo"] == "o/r"
