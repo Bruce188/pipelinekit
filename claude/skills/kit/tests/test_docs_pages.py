@@ -32,6 +32,20 @@ def test_a_docs_source_page_stays_under_the_file_size_limit(page):
     assert data.count(b"\n") <= 1_500
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "kit-judge.md has frontmatter keys other than name, description, "
+        "model and tools",
+        "kit-judge.md does not have the kit's tools line",
+    ],
+)
+def test_install_row_lists_judge_failures(message):
+    lines = (SOURCE / "self-check.md").read_text(encoding="utf-8").splitlines()
+    install = next(line for line in lines if line.startswith("| Install |"))
+    assert message in install
+
+
 def test_every_link_to_a_section_leads_to_it():
     found, broken = 0, []
     for f in texts():
