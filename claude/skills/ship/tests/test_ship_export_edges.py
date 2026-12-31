@@ -77,3 +77,18 @@ def test_split_css(hider, middle):
     text = "it is \\\n" + middle + "\neb here"
     assert hider.hide(text) == "***\n" + "*" * len(middle) + "\n***"
     assert [row for _, row, _ in hider.withheld] == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    "tail, expected",
+    [
+        ("|/home/alice/x", "|~/x"),
+        ("@example.org", ""),
+        ("|file:///home/alice", "|~"),
+        ("|https://x.example/home/a/b", "|https://x.example/home/a/b"),
+        (" and https://x.example/a", " and https://x.example/a"),
+        ("+file:///home/alice/x", "+~/x"),
+    ],
+)
+def test_adjacent_home_stops_at_next_path(hider, tail, expected):
+    assert hider.hide("|file:///home/zork" + tail) == "|~" + expected

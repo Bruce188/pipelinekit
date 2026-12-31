@@ -30,9 +30,18 @@ def decorator(m):
 def adjacent_homes(text, home):
     """The colon in a file URL introduces a path even inside a table row."""
     matches = []
-    for scheme in re.finditer(r"(?<=[|+])file:(?=///home/)", text, re.I):
-        if path := home.match(text, scheme.end()):
-            matches.append((scheme.start(), path.end(), "~", "a home folder"))
+    # HOME accepts spaces in a folder name. Bound it before another cell
+    # or URL so its first slash cannot end the preceding folder name.
+    boundary = re.compile(r"[|\r\n]|[+]?(?:https?|file)://", re.I)
+    for scheme in re.finditer(r"(?<=[|+])file://(?=/home/)", text, re.I):
+        start = scheme.end()
+        stop = boundary.search(text, start)
+        cell = text[start : stop.start() if stop else len(text)]
+        # Leave partial matches (e.g. the start of an email address)
+        # to the scan that masks overlapping private text together.
+        path = home.match(cell)
+        if path and (path.end() == len(cell) or cell[path.end()] in "/\\"):
+            matches.append((scheme.start(), start + path.end(), "~", "a home folder"))
     return matches
 
 
