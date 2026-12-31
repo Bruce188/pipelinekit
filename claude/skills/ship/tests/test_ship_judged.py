@@ -959,7 +959,7 @@ def more(sb, n):
 
 
 @pytest.fixture
-def real(sb):
+def real(sb, claude_roles):
     repo_file(LOOP)
     sb.change("app.py", "a\n", "a\nb\nc\n")
     return sb
