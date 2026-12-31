@@ -20,13 +20,14 @@ that neither line makes it ask again.
 
 The suggestion comes at most once per task boundary, a prompt the user typed,
 and after one the context has to grow or shrink by REPEAT_GROWTH tokens before
-the next. A task started in the background (a background command or agent)
-counts as running until its notification arrives, or for STALE_HOURS (from
+the next, unless a compaction intervenes. A background command or agent counts
+as running until its notification arrives, or for STALE_HOURS (from
 the last timestamp the scan read, or the file time when there is none). Sessions
 run from the SDK or `claude -p` are left alone. It is on in every project that
 uses the kit; there is no switch. Stdlib only. It never holds up a turn: a
-transcript it cannot read, or one too long to scan in SCAN_SECONDS, means no
-suggestion, and its own failures go to the event log as `fresh-session.failed`.
+transcript it cannot read means no suggestion. A scan that runs out of
+time resumes at the last complete batch on the next Stop. Failures go to
+the event log as `fresh-session.failed`.
 transcript.py, next to this file, reads the transcript.
 """
 
@@ -54,8 +55,6 @@ REPEAT_GROWTH = 25_000  # change in tokens before a later suggestion
 CALLS = 100  # compare the two sessions over this many calls
 NOTE_TOKENS = 2_000  # what a short hand-off note adds to a fresh session
 CACHE_READ = 0.1  # weight of a re-sent (cached) token in the weekly limit
-TAIL = 4 * 1024 * 1024  # bytes read from the end for the last call
-DEFER_JOBS = 32 * 1024 * 1024  # above this size, check for a warning first
 SCAN_SECONDS = 4  # for all reading; settings.json gives the hook 10
 FULL_SHARE = 0.75  # a restart above this share of the compaction size is full
 CLOSE_SECONDS = 30 * 60  # two compactions within this leave no room either
@@ -136,14 +135,22 @@ def hook_input():
 
 
 def last_call(tail, size):
-    """Last call and entrypoint in the bounded suffix already read."""
+    """Last call and entrypoint in a batch, excluding a cut first row."""
     lines = tail.split(b"\n")
-    if not lines[-1]:
+    if size > len(tail):
+        lines = lines[1:]
+    if lines and not lines[-1]:
         lines.pop()
-    if size > TAIL:
-        lines = lines[1:]  # the first line is cut
     tokens, entrypoint = None, ""
     for line in reversed(lines):
+        if not line or (
+            b'"entrypoint"' not in line
+            and b"assistant" not in line
+            and b"compact" not in line
+            and b"\\u00" not in line
+            and (COMPACT_TOOL.search(line) or TOOL.search(line) or META.search(line))
+        ):
+            continue
         entry = transcript.decode_entry(line)
         if entry is None or entry.get("isSidechain") is True:
             continue
@@ -161,7 +168,7 @@ def last_call(tail, size):
                 tokens = 0
         if tokens is not None and entrypoint:
             break
-    return tokens or 0, entrypoint
+    return tokens, entrypoint
 
 
 def is_prompt(entry):
@@ -198,8 +205,6 @@ LAUNCH_KEYS = (b'"run_in_background"', *(text.encode() for text in LAUNCHED))
 ERROR = re.compile(rb'"is_error"[ \t\r]*:[ \t\r]*true')
 NOTICE = b"<tool-use-id>"
 ESCAPE = re.compile(rb"\\u00[2-7]")
-RESULT_ID = re.compile(rb'"tool_use_id"\s*:\s*"([^"\\]*)"')
-NOTICE_ID = re.compile(rb"<tool-use-id>([^<\\\s]+)</tool-use-id>")
 META = re.compile(rb'"isMeta"\s*:\s*true[^{}\[\]]*}\s*$')
 COMPACT_TOOL = re.compile(
     rb'"message":\{"role":"user","content":\[\{'
@@ -242,219 +247,156 @@ def hits(data, pattern):
         start = right + 1
 
 
-def backwards(fh, size, tail, end):
-    """Join cut rows across reverse reads, retaining at most one capped row."""
-    pos = size - len(tail)
-    data = tail
-    partial = b""
-    while True:
-        transcript.in_time(end)
-        rows = data.split(b"\n")
-        rows[-1] += partial
-        if pos:
-            partial = rows.pop(0)[: transcript.LINE_CAP]
-        yield rows
-        if not pos:
-            return
-        length = min(pos, transcript.CHUNK)
-        pos -= length
-        fh.seek(pos)
-        data = fh.read(length)
-        if len(data) != length:
-            raise OSError("transcript shortened")
-
-
-def earlier_entrypoint(path, size, tail, end):
-    """Recover the launch mode when the suffix has no complete source row."""
-    with open(path, "rb") as fh:
-        for rows in backwards(fh, size, tail, end):
-            for raw in reversed(rows):
-                if b'"entrypoint"' not in raw or len(raw) >= transcript.LINE_CAP:
-                    continue
-                transcript.in_time(end)
-                entry = parse(raw)
-                source = entry and entry.get("entrypoint")
-                if isinstance(source, str) and source:
-                    return source
+def latest_prompt(rows, base):
+    """Look backwards only within the new batch, skipping common tool rows."""
+    for i in reversed(range(len(rows))):
+        raw = rows[i]
+        if b'"queued_command"' not in raw:
+            if b'"user"' not in raw:
+                continue
+            tool = COMPACT_TOOL.search(raw) or TOOL.search(raw)
+            if (
+                tool
+                and raw.find(b'"message"') == tool.start()
+                and raw.find(b'"message"', tool.end()) < 0
+            ):
+                continue
+            if META.search(raw) and raw.count(b'"isMeta"') == 1:
+                continue
+        entry = parse(raw)
+        if entry and (
+            queued_prompt(entry)
+            or (is_prompt(entry) and not entry.get("isCompactSummary"))
+        ):
+            uuid = entry.get("uuid")
+            return (
+                uuid
+                if isinstance(uuid, str) and SAFE_ID.fullmatch(uuid)
+                else str(base + i)
+            )
     return ""
 
 
+def job_events(data):
+    """Parse only possible launches, errors and notifications, in file order."""
+    patterns = (*LAUNCH_KEYS, ERROR, NOTICE, ESCAPE)
+    previous = -1
+    for left, right in heapq.merge(*(hits(data, p) for p in patterns)):
+        if left != previous:
+            previous = left
+            entry = parse(data[left:right])
+            if entry:
+                yield entry
+
+
+def reusable(cache, initial):
+    """Only resume a well-formed checkpoint of this append-only transcript."""
+    if not isinstance(cache, dict):
+        return False
+    valid = transcript.valid_count
+    if not (
+        cache.get("file") == [initial.st_dev, initial.st_ino]
+        and valid(cache.get("offset"))
+        and valid(cache.get("size"))
+        and cache["offset"] <= cache["size"] <= initial.st_size
+        and (
+            cache["size"] < initial.st_size or cache.get("mtime") == initial.st_mtime_ns
+        )
+    ):
+        return False
+
+    def timestamp(value):
+        return value is None or type(value) in (float, int)
+
+    def names(value):
+        return isinstance(value, list) and all(isinstance(s, str) for s in value)
+
+    rows = cache.get("restarts")
+    return (
+        all(valid(cache.get(k)) for k in ("lines", "tokens", "compactions"))
+        and (cache.get("first") is None or valid(cache["first"]))
+        and isinstance(cache.get("prompt"), str)
+        and isinstance(cache.get("sdk"), bool)
+        and isinstance(cache.get("damaged"), bool)
+        and timestamp(cache.get("at"))
+        and isinstance(cache.get("started"), dict)
+        and all(timestamp(at) for at in cache["started"].values())
+        and names(cache.get("done"))
+        and isinstance(rows, list)
+        and len(rows) <= 2
+        and all(
+            isinstance(row, dict)
+            and all(valid(row.get(k)) for k in ("pre", "restart", "offset"))
+            and "at" in row
+            and timestamp(row["at"])
+            for row in rows
+        )
+        and ("ancestors" not in cache or (bool(rows) and names(cache["ancestors"])))
+    )
+
+
 class Session:
-    """Index possible task events during history(), then resolve only live jobs."""
+    """Summarize complete batches without retaining any conversation text."""
 
-    def __init__(self, fh, size, tail, end):
-        self.fh, self.size, self.tail, self.end = fh, size, tail, end
-        self.first = self.first_offset = self.first_line = None
-        self.lines = 0
-        self.launches = []
-        self.settlements = {}
-        self.doubtful = set()
+    def __init__(self, cache):
+        self.cache = cache
+        self.history = history = transcript.History(2)
+        history.found.extend(dict(row) for row in cache.get("restarts", []))
+        history.damaged = cache.get("damaged", False)
+        history.count = cache.get("compactions", 0)
+        if "ancestors" in cache:
+            history.active = transcript.Restart(0, {})
+            history.active.result = history.found[-1]
+            history.active.ancestors.update(cache["ancestors"])
+        self.first = cache.get("first")
+        self.prompt = cache.get("prompt", "")
+        self.lines = cache.get("lines", 0)
+        self.tokens = cache.get("tokens", 0)
+        self.sdk = cache.get("sdk", False)
+        self.at = cache.get("at")
+        self.started = dict(cache.get("started", {}))
+        self.done = set(cache.get("done", []))
 
-    def collect(self, offset, data):
-        if self.first == 0:
-            return
-        escaped = hits(data, ESCAPE)
+    def collect(self, offset, data, end):
+        self.history.feed(offset, data, end)
+        rows = data.split(b"\n")
+        first_index = -1
         if self.first is None:
-            # An ASCII escape can hide both the first call and a task event.
-            # Reuse those hits below. Stop the assistant search at the first call.
-            escaped = list(escaped)
-            previous = -1
-            for left, right in heapq.merge(hits(data, b"assistant"), escaped):
-                if left == previous:
-                    continue
-                previous = left
-                entry = parse(data[left:right].decode(errors="replace"))
-                if entry and entry.get("type") == "assistant":
-                    self.first_offset = offset + left
-                    self.first_line = self.lines + data.count(b"\n", 0, left)
-                    self.first = context_of(entry)
-                    if not self.first:
-                        return
-                    break
-        # A gap from chunks() contributes exactly one LF, even for a huge row.
+            first_index = len(rows)
+            for i, raw in enumerate(rows):
+                if b"assistant" in raw or ESCAPE.search(raw):
+                    entry = parse(raw)
+                    if entry and entry.get("type") == "assistant":
+                        first_index = i
+                        self.first = context_of(entry)
+                        break
+        tokens, source = last_call(data, len(data))
+        if tokens is not None:
+            self.tokens = tokens
+        if source:
+            self.sdk = source.startswith("sdk")
+        self.prompt = latest_prompt(rows, self.lines) or self.prompt
         self.lines += data.count(b"\n")
-        for pattern in LAUNCH_KEYS:
-            for a, b in hits(data, pattern):
-                self.launches.append((offset + a, b - a))
-        for pattern, ids in ((ERROR, RESULT_ID), (NOTICE, NOTICE_ID)):
-            for a, b in hits(data, pattern):
-                ref = (offset + a, b - a)
-                raw = data[a:b]
-                names = ids.findall(raw)
-                marker = b'"tool_use_id"' if pattern is ERROR else NOTICE
-                if not names or (b"\\" in raw and len(names) < raw.count(marker)):
-                    self.doubtful.add(ref)
-                for name in names:
-                    self.settlements.setdefault(
-                        name.decode(errors="replace"), []
-                    ).append(ref)
-        for a, b in escaped:
-            ref = (offset + a, b - a)
-            self.launches.append(ref)
-            self.doubtful.add(ref)
-
-    def entry(self, offset, length):
-        transcript.in_time(self.end)
-        prefix = self.size - len(self.tail)
-        raw = b""
-        if offset < prefix:
-            self.fh.seek(offset)
-            raw = self.fh.read(min(length, prefix - offset))
-        if offset + length > prefix:
-            raw += self.tail[max(0, offset - prefix) : offset + length - prefix]
-        return self.event(raw, offset > self.first_offset)
-
-    @staticmethod
-    def event(raw, after_first):
-        # Preserve the original session filter, including its timestamp scope.
-        line = raw.decode(errors="replace")
-        if after_first:
-            squeezed = line.replace(" ", "").replace("\t", "").replace("\r", "")
-            if not (
-                '"run_in_background":true' in squeezed
-                or '"type":"user"' in squeezed
-                or '"queued_command"' in squeezed
-            ):
-                return None
-        return parse(line)
-
-    def latest(self, timestamp=False):
-        # The final empty field of a terminated file counts in the reverse split.
-        number = self.lines
-        for rows in backwards(self.fh, self.size, self.tail, self.end):
-            base = number - len(rows) + 1
-            if timestamp:
-                candidates = [
-                    i
-                    for i, r in enumerate(rows)
-                    if b'"timestamp"' in r or b"\\u00" in r
-                ]
-            else:
-                candidates = [
-                    i
-                    for i, r in enumerate(rows)
-                    if r.find(b'"user"') >= 0 or r.find(b'"queued_command"') >= 0
-                ]
-            for i in reversed(candidates):
-                raw = rows[i]
-                if len(raw) >= transcript.LINE_CAP:
-                    continue
-                if not timestamp and raw.find(b'"queued_command"') < 0:
-                    tool = COMPACT_TOOL.search(raw) or TOOL.search(raw)
-                    if (
-                        tool
-                        and raw.find(b'"message"') == tool.start()
-                        and raw.find(b'"message"', tool.end()) < 0
-                    ):
-                        continue
-                    if META.search(raw) and raw.count(b'"isMeta"') == 1:
-                        continue
-                entry = self.event(raw, base + i > self.first_line)
-                if not entry:
-                    continue
-                if timestamp:
-                    if at := epoch(entry.get("timestamp")):
-                        return at
-                elif queued_prompt(entry) or (
-                    is_prompt(entry) and not entry.get("isCompactSummary")
+        # After the first call, only task events and user rows supply
+        # fallback timestamps. A compaction may carry a much older time.
+        for i in reversed(range(len(rows))):
+            raw = rows[i]
+            if b'"timestamp"' not in raw and b"\\u00" not in raw:
+                continue
+            if i > first_index:
+                squeezed = raw.translate(None, b" \t\r")
+                if not (
+                    b'"run_in_background":true' in squeezed
+                    or b'"type":"user"' in squeezed
+                    or b'"queued_command"' in squeezed
                 ):
-                    uuid = entry.get("uuid")
-                    return (
-                        uuid
-                        if isinstance(uuid, str) and SAFE_ID.fullmatch(uuid)
-                        else str(base + i)
-                    )
-            number = base - 1
-        return None if timestamp else ""
-
-    def running(self, path):
-        # The newest explicit launch wins. Without one, setdefault in
-        # chronological order means the earliest launch result wins.
-        since = time.time() - STALE_HOURS * 3600
-        fallback = None
-        explicit = set()
-        implicit = {}
-        settled = set()
-        checked = set()
-
-        def live(tid, at):
-            nonlocal fallback
-            if not at:
-                if fallback is None:
-                    fallback = self.latest(timestamp=True) or os.path.getmtime(path)
-                at = fallback
-            if at <= since or tid in settled:
-                return False
-            refs = self.settlements.get(tid, [])
-            if self.doubtful:
-                refs.extend(self.doubtful)
-                self.doubtful.clear()
-            for ref in refs:
-                if ref in checked:
                     continue
-                checked.add(ref)
-                row = self.entry(*ref)
-                if row:
-                    settled.update(notified(row))
-                    for block in blocks(row):
-                        if (
-                            block.get("type") == "tool_result"
-                            and block.get("is_error") is True
-                        ):
-                            name = block.get("tool_use_id")
-                            if isinstance(name, str):
-                                settled.add(name)
-            return tid not in settled
-
-        previous = None
-        self.launches.sort(reverse=True)
-        for ref in self.launches:
-            if previous == ref:
-                continue
-            previous = ref
-            entry = self.entry(*ref)
-            if not entry:
-                continue
+            entry = parse(raw)
+            if entry and (at := epoch(entry.get("timestamp"))):
+                self.at = at
+                break
+        for entry in job_events(data):
+            self.done.update(notified(entry))
             at = epoch(entry.get("timestamp"))
             for block in blocks(entry):
                 args = block.get("input")
@@ -462,60 +404,72 @@ class Session:
                     block.get("type") == "tool_use"
                     and isinstance(args, dict)
                     and args.get("run_in_background") is True
+                    and isinstance(block.get("id"), str)
                 ):
-                    tid = block.get("id")
-                    if isinstance(tid, str) and tid not in explicit:
-                        explicit.add(tid)
-                        if live(tid, at):
-                            return {tid}
-                elif (
-                    block.get("type") == "tool_result"
-                    and block.get("is_error") is not True
-                    and result_text(block).startswith(LAUNCHED)
-                ):
+                    self.started[block["id"]] = at
+                elif block.get("type") == "tool_result":
                     tid = block.get("tool_use_id")
                     if isinstance(tid, str):
-                        implicit[tid] = at
-        for tid, at in implicit.items():
-            if tid not in explicit and live(tid, at):
-                return {tid}
-        return set()
+                        if block.get("is_error") is True:
+                            self.done.add(tid)
+                        elif result_text(block).startswith(LAUNCHED):
+                            self.started.setdefault(tid, at)
+
+    def checkpoint(self, offset):
+        history = self.history
+        state = dict(
+            offset=offset,
+            lines=self.lines,
+            first=self.first,
+            prompt=self.prompt,
+            tokens=self.tokens,
+            sdk=self.sdk,
+            at=self.at,
+            started=self.started.copy(),
+            done=sorted(self.done),
+            compactions=history.count,
+            damaged=history.damaged,
+            restarts=[
+                {k: row[k] for k in ("pre", "restart", "at", "offset")}
+                for row in history.found
+            ],
+        )
+        if history.active:
+            state["ancestors"] = sorted(history.active.ancestors)
+        return state
+
+    def running(self, path):
+        fallback = self.at or os.path.getmtime(path)
+        since = time.time() - STALE_HOURS * 3600
+        return {
+            tid
+            for tid, at in self.started.items()
+            if tid not in self.done and (at or fallback) > since
+        }
 
 
-def scan(path, end, *, tail=b"", visit=True, restarts=None, warned=-1):
-    """Collect prompts and active jobs alongside the latest two restarts."""
+def scan(path, end, *, session=None):
+    """Advance the checkpoint only after processing a whole batch."""
     size = os.path.getsize(path)
-    if size > transcript.MAX_TRANSCRIPT or size < len(tail):
+    if session is None:
+        session = Session({})
+    start = session.cache.get("offset", 0)
+    if not start <= size <= transcript.MAX_TRANSCRIPT:
         return None
     with open(path, "rb") as fh:
+        fh.seek(start)
         try:
-            if visit and not tail:
-                fh.seek(max(0, size - TAIL))
-                tail = fh.read(TAIL)
-                fh.seek(0)
-            session = Session(fh, size, tail, end)
-            batches = transcript.chunks(fh, size - len(tail), tail, end)
-            # On large transcripts a full restart makes the job index wasted
-            # work. Keep the shared pass for small files and standalone scans.
-            defer = visit and restarts is not None and size > DEFER_JOBS
-            found = transcript.history(
-                batches, 2, end, session.collect if visit and not defer else None
-            )
-            if defer and not no_room(found, warned):
-                fh.seek(0)
-                for offset, data in transcript.chunks(fh, size - len(tail), tail, end):
-                    session.collect(offset, data)
-                transcript.in_time(end)
-            if restarts is not None:
-                restarts.extend(found)
-            if not session.first:
-                return session.first, "", set()
-            running = session.running(path)
-            prompt = "" if running and restarts is not None else session.latest()
+            for offset, length, data in transcript.chunks(fh, size - start, b"", end):
+                session.collect(start + offset, data, end)
+                # A writer may still be appending the last JSON record.
+                if data.endswith(b"\n"):
+                    session.cache = session.checkpoint(start + offset + length)
             transcript.in_time(end)
-            return session.first, prompt, running
         except TimeoutError:
             return None
+    if session.history.damaged:
+        return None
+    return session.first, session.prompt, session.running(path)
 
 
 def queued(entry):
@@ -561,7 +515,7 @@ def last_suggestion(path):
     return data if isinstance(data, dict) else None
 
 
-def remember(path, saved, seen):
+def remember(path, saved, seen, *, progress=False):
     """Commit only if no competing Stop has updated this session."""
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
@@ -569,6 +523,9 @@ def remember(path, saved, seen):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         if (last_suggestion(path) or {}) != saved:
+            return None
+        if progress:
+            write_state(path, seen)
             return None
         write_state(path, dict(seen, asked=True))
         asked = seen.get("asked") is True
@@ -719,72 +676,63 @@ def main():
     length = initial.st_size
     if length > transcript.MAX_TRANSCRIPT:
         return
-    prefix = max(0, length - TAIL)
-    with open(path, "rb") as fh:
-        fh.seek(prefix)
-        tail = fh.read(TAIL)
-    tokens, entrypoint = last_call(tail, length)
-    if entrypoint.startswith("sdk"):
-        return
     state = state_file(data.get("session_id"))
     if state is None:
         return
     saved = last_suggestion(state) or {}
+    cache = saved.get("scan")
+    session = Session(cache.copy() if reusable(cache, initial) else {})
+    result = scan(path, end, session=session)
+    cache = session.cache
+    current = os.stat(path)
+    if (
+        not os.path.samestat(initial, current)
+        or current.st_size != length
+        or current.st_mtime_ns != initial.st_mtime_ns
+    ):
+        return
+    if cache:
+        cache.update(
+            file=[initial.st_dev, initial.st_ino],
+            size=length,
+            mtime=initial.st_mtime_ns,
+        )
+    tokens = session.tokens
+    count = session.history.count
     before = saved.get("tokens")
-    if not transcript.valid_count(before):
-        before = None
     warned = saved.get("full")
-    if not transcript.valid_count(warned) or warned >= os.path.getsize(path):
+    if not transcript.valid_count(warned) or warned >= length:
         warned = -1
-    seen = {"tokens": tokens, "asked": saved.get("asked") is True or warned >= 0}
+    seen = {
+        "tokens": tokens,
+        "asked": saved.get("asked") is True or warned >= 0,
+        "compactions": count,
+        "scan": cache,
+    }
     if warned >= 0:
         seen["full"] = warned
     previous = saved.get("prompt")
     if isinstance(previous, str) and SAFE_ID.fullmatch(previous):
         seen["prompt"] = previous
-    suggest = tokens > LIMIT and (
-        before is None or abs(tokens - before) >= REPEAT_GROWTH
-    )
-    try:
-        # A full restart in the suffix needs only the earlier boundary time.
-        # Exclude a possibly cut first line until its prefix is available.
-        cut = (tail.find(b"\n") + 1 or len(tail)) if prefix else 0
-        visit = suggest
-        if prefix and suggest:
-            recent = transcript.history([(prefix + cut, tail[cut:])], 2, end)
-            visit = not no_room(recent, warned)
-        restarts = []
-        result = scan(
-            path, end, tail=tail, visit=visit, restarts=restarts, warned=warned
+    if result is not None and not session.sdk:
+        full = no_room(session.history.found, warned)
+        if full:
+            line, seen["full"] = full
+            notify(state, saved, seen, line, FULL_OFFER, path)
+            return
+        first, prompt, running = result
+        suggest = tokens > LIMIT and (
+            not transcript.valid_count(before)
+            or abs(tokens - before) >= REPEAT_GROWTH
+            or count != saved.get("compactions", 0)
         )
-        # Never combine a cached suffix with a prefix from a changed file.
-        current = os.stat(path)
-        if (
-            not os.path.samestat(initial, current)
-            or current.st_size != length
-            or current.st_mtime_ns != initial.st_mtime_ns
-        ):
+        if suggest and not running and first and seen.get("prompt") != prompt:
+            seen["prompt"] = prompt
+            notify(state, saved, seen, suggestion(tokens, first), OFFER, path)
             return
-        if result is None:
-            return
-        full = no_room(restarts, warned)
-        if prefix and not entrypoint and (full or suggest):
-            if earlier_entrypoint(path, length, tail, end).startswith("sdk"):
-                return
-            transcript.in_time(end)
-    except (transcript.DamagedBoundary, TimeoutError):
-        return
-    if full:
-        line, seen["full"] = full
-        notify(state, saved, seen, line, FULL_OFFER, path)
-        return
-    if not suggest:
-        return
-    first, prompt, running = result
-    if running or not first or seen.get("prompt") == prompt:
-        return
-    seen["prompt"] = prompt
-    notify(state, saved, seen, suggestion(tokens, first), OFFER, path)
+    if cache and cache != saved.get("scan"):
+        with contextlib.suppress(OSError):
+            remember(state, saved, dict(saved, scan=cache), progress=True)
 
 
 if __name__ == "__main__":

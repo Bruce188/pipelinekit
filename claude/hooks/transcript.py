@@ -313,7 +313,7 @@ class Restart:
 
 
 def chunks(fh, remaining, tail, end):
-    """Row-aligned batches. The hook already has the tail in memory.
+    """Yield (offset, original length, row-aligned data) for each batch.
     Represent an oversized row by one gap, preserving offsets and numbering.
     """
     offset = 0
@@ -343,66 +343,63 @@ def chunks(fh, remaining, tail, end):
                 continue
             if oversized:
                 # One unreadable row. A marker also invalidates older restarts.
-                yield offset, b'"compact\n' if marked else b"\n"
+                yield offset, length, b'"compact\n' if marked else b"\n"
             else:
-                yield offset, bytes(partial)
+                yield offset, length, bytes(partial)
             offset += length
             partial.clear()
             length, marked = 0, False
             data = data[len(piece) :]
         cut = data.rfind(b"\n") + 1
         if cut:
-            yield offset, data[:cut]
+            yield offset, cut, data[:cut]
             offset += cut
         partial.extend(data[cut:])
         length = len(partial)
     if length:
         if length >= LINE_CAP:
-            yield offset, b'"compact\n' if MARKER.search(partial) else b"\n"
+            yield offset, length, b'"compact\n' if MARKER.search(partial) else b"\n"
         else:
-            yield offset, bytes(partial)
+            yield offset, length, bytes(partial)
 
 
-def history(batches, want, end, visit=None):
-    """Share each batch with the prompt scan. A damaged marker invalidates
-    older results, but a later intact boundary can still start a new interval.
-    """
-    found = deque(maxlen=want)
-    active = None
-    damaged = False
-    for offset, data in batches:
-        if visit:
-            visit(offset, data)
-        if active is None and not MARKER.search(data):
-            continue
+class History:
+    """Track recent restarts, including a boundary awaiting its first call."""
+
+    def __init__(self, want):
+        self.found = deque(maxlen=want)
+        self.active = None
+        self.damaged = False
+        self.count = 0
+
+    def feed(self, offset, data, end):
+        if self.active is None and not MARKER.search(data):
+            return
         lines = data.split(b"\n")
         if not lines[-1]:
             lines.pop()
         for line in lines:
             marker = MARKER.search(line)
-            if marker or active:
+            if marker or self.active:
                 in_time(end)
                 valid = len(line) < LINE_CAP
                 entry = decode_entry(line) if valid else None
-                if active and not active.more(entry):
-                    active = None
+                if self.active and not self.active.more(entry):
+                    self.active = None
                 if marker:
                     if not readable(entry) or (
                         not entry.get("isSidechain")
                         and is_boundary(entry)
                         and entry["type"] != "system"
                     ):
-                        found.clear()
-                        damaged = True
+                        self.found.clear()
+                        self.damaged = True
                     elif not entry.get("isSidechain") and is_boundary(entry):
-                        active = Restart(offset, entry)
-                        found.append(active.result)
-                        damaged = False
+                        self.active = Restart(offset, entry)
+                        self.count += 1
+                        self.found.append(self.active.result)
+                        self.damaged = False
             offset += len(line) + 1
-    in_time(end)
-    if damaged:
-        raise DamagedBoundary
-    return list(found)
 
 
 def compactions(path, want, end):
@@ -412,6 +409,10 @@ def compactions(path, want, end):
         if size > MAX_TRANSCRIPT:
             return []
         try:
-            return history(chunks(fh, size, b"", end), want, end)
-        except (DamagedBoundary, TimeoutError):
+            history = History(want)
+            for offset, _, data in chunks(fh, size, b"", end):
+                history.feed(offset, data, end)
+            in_time(end)
+            return [] if history.damaged else list(history.found)
+        except TimeoutError:
             return []

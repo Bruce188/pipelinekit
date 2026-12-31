@@ -153,29 +153,29 @@ def test_irrelevant_history_work(tmp_path, monkeypatch, kind):
     parsed = 0
     assert hook["scan"](path, float("inf")) == (20000, "last", set())
     assert consumed == len(data)
-    assert parsed == 2 + len(jobs)
+    # Each chunk can include one split row. Track the last prompt, time,
+    # entrypoint and call per batch, plus every job event for later Stops.
+    events = data.count(b'"is_error":true') + len(jobs)
+    bound = 12 * (1 + len(data) // reader.CHUNK) + events
+    assert parsed <= bound
 
-    # Include the last-call lookup. Its suffix must be reused by both scans.
+    # The Stop hook must also read every byte exactly once.
     reads.clear()
     consumed = parsed = 0
     namespace = hook["main"].__globals__
     payload = {"session_id": "sample", "transcript_path": str(path)}
     sent = []
-    monkeypatch.setitem(namespace, "TAIL", reader.CHUNK)
     monkeypatch.setitem(namespace, "hook_input", lambda: payload)
     monkeypatch.setitem(namespace, "last_suggestion", lambda _: None)
     monkeypatch.setitem(namespace, "notify", lambda *args: sent.append(args))
     hook["main"]()
     assert len(sent) == 1
-    for job in jobs:
-        start = data.index(job)
-        reads.remove((start, start + len(job) - 1))
     cursor = 0
     for start, stop in sorted(reads):
         assert start == cursor
         cursor = stop
     assert cursor == len(data)
-    assert parsed == 3 + len(jobs)
+    assert parsed <= bound
 
 
 def test_mixed_history_across_small_batches(tmp_path, monkeypatch):
@@ -220,7 +220,6 @@ def test_adjacent_settlements_and_reused_ids(tmp_path):
 def test_prompt_behind_results_and_meta(tmp_path, monkeypatch):
     monkeypatch.setattr(reader, "CHUNK", 197)
     hook = runpy.run_path(str(HOOKS / "fresh-session.py"))
-    monkeypatch.setitem(hook["scan"].__globals__, "TAIL", 59)
     path = tmp_path / "session.jsonl"
     last = result("last")
     block = last["message"]["content"][0]
@@ -241,13 +240,14 @@ def test_prompt_behind_results_and_meta(tmp_path, monkeypatch):
 
     monkeypatch.setattr(reader, "decode_entry", counted)
     assert hook["scan"](path, float("inf")) == (20000, "1", set())
-    assert len(parsed) == 2
+    # With chunks smaller than a row, each row can itself be a checkpoint.
+    # Only timestamp, entrypoint and job lookups should touch these results.
+    assert sum(b'"tool_result"' in r for r in parsed) <= 2 * 500 + 1
 
 
 def test_escaped_events_and_ambiguous_prompt(tmp_path, monkeypatch):
     hook = runpy.run_path(str(HOOKS / "fresh-session.py"))
     path = tmp_path / "session.jsonl"
-    monkeypatch.setitem(hook["scan"].__globals__, "TAIL", 37)
     monkeypatch.setattr(reader, "CHUNK", 103)
     data = (
         row(call(20000, background("error"), background("a/b")))
@@ -267,7 +267,7 @@ def test_escaped_events_and_ambiguous_prompt(tmp_path, monkeypatch):
     assert hook["scan"](path, float("inf")) == (20000, "last", {"new"})
 
 
-def test_full_restart_before_tail_skips_job_index(tmp_path, monkeypatch, capsys):
+def test_full_restart_keeps_jobs_for_later_stops(tmp_path, monkeypatch, capsys):
     from test_restart_size import compacted
 
     hook = runpy.run_path(str(HOOKS / "fresh-session.py"))
@@ -284,32 +284,36 @@ def test_full_restart_before_tail_skips_job_index(tmp_path, monkeypatch, capsys)
     namespace = hook["main"].__globals__
     monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path))
     monkeypatch.setitem(namespace, "hook_input", lambda: payload)
-    monkeypatch.setitem(namespace, "TAIL", 4096)
-    monkeypatch.setitem(namespace, "DEFER_JOBS", 8192)
     monkeypatch.setattr(reader, "CHUNK", 1024)
     collected = []
     collect = hook["Session"].collect
 
-    def counted(session, offset, data):
+    def counted(session, offset, data, end):
         collected.append(offset)
-        collect(session, offset, data)
+        collect(session, offset, data, end)
 
     monkeypatch.setattr(hook["Session"], "collect", counted)
     hook["main"]()
     assert "restarted at 150k" in json.loads(capsys.readouterr().out)["systemMessage"]
     state = tmp_path / "fresh-session" / "sample.json"
-    assert json.loads(state.read_text()) == {
+    saved = json.loads(state.read_text())
+    progress = saved.pop("scan")
+    assert progress["offset"] == path.stat().st_size
+    assert "pending" in progress["started"]
+    assert saved == {
+        "compactions": 1,
         "tokens": 155000,
         "asked": True,
         "full": len(before),
     }
-    assert not collected
+    assert collected[0] == 0
+    collected.clear()
 
     # Once warned, the pending job still suppresses the ordinary suggestion.
     with path.open("ab") as stream:
         stream.write(row(prompt("next")) + row(call(185000)))
     hook["main"]()
-    assert collected and not capsys.readouterr().out
+    assert collected == [progress["offset"]] and not capsys.readouterr().out
     with path.open("ab") as stream:
         stream.write(row(notification("pending")) + row(call(185000)))
     hook["main"]()
