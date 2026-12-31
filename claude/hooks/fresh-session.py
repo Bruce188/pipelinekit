@@ -290,13 +290,25 @@ def job_events(data):
                 yield entry
 
 
-def checkpoint_sample(path, offset):
-    """Detect in-place rewrites without rereading the entire prefix."""
+def matches_samples(path, cache):
+    """Check small samples of the first and last batches after growth."""
     with open(path, "rb") as stream:
-        first = stream.read(min(offset, 4096))
-        stream.seek(max(len(first), offset - 4096))
-        last = stream.read(offset - stream.tell())
-    return hashlib.sha256(first + last).hexdigest()
+        for key in ("head", "tail"):
+            sample = cache.get(key)
+            if not isinstance(sample, list) or len(sample) != 3:
+                return False
+            start, length, digest = sample
+            if not (
+                transcript.valid_count(start)
+                and transcript.valid_count(length)
+                and 0 < length <= 4096
+                and start + length <= cache["offset"]
+            ):
+                return False
+            stream.seek(start)
+            if hashlib.sha256(stream.read(length)).hexdigest() != digest:
+                return False
+    return True
 
 
 def reusable(cache, initial, path):
@@ -310,7 +322,7 @@ def reusable(cache, initial, path):
         and valid(cache.get("size"))
         and cache["offset"] <= cache["size"] <= initial.st_size
         and (
-            cache.get("sample") == checkpoint_sample(path, cache["offset"])
+            matches_samples(path, cache)
             if cache["size"] < initial.st_size
             else cache.get("mtime") == initial.st_mtime_ns
         )
@@ -475,7 +487,26 @@ def scan(path, end, *, session=None):
                 session.collect(start + offset, data, end)
                 # A writer may still be appending the last JSON record.
                 if data.endswith(b"\n"):
-                    session.cache = session.checkpoint(start + offset + length)
+                    stop = start + offset + length
+                    state = session.checkpoint(stop)
+                    if len(data) == length:
+                        head = data[:4096]
+                        tail = data[-4096:]
+                        state["head"] = session.cache.get("head") or [
+                            start + offset,
+                            len(head),
+                            hashlib.sha256(head).hexdigest(),
+                        ]
+                        state["tail"] = [
+                            stop - len(tail),
+                            len(tail),
+                            hashlib.sha256(tail).hexdigest(),
+                        ]
+                    else:
+                        for key in ("head", "tail"):
+                            if key in session.cache:
+                                state[key] = session.cache[key]
+                    session.cache = state
             transcript.in_time(end)
         except TimeoutError:
             return None
@@ -696,8 +727,6 @@ def main():
     session = Session(cache.copy() if reusable(cache, initial, path) else {})
     result = scan(path, end, session=session)
     cache = session.cache
-    if cache and "sample" not in cache:
-        cache["sample"] = checkpoint_sample(path, cache["offset"])
     current = os.stat(path)
     if (
         not os.path.samestat(initial, current)
