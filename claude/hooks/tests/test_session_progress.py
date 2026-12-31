@@ -152,3 +152,12 @@ def test_assistant_text_cannot_finish_job(home, tmp_path):
     assert run(home, path) is None
     append(path, echo, call(150000))
     assert run(home, path) is None
+
+
+def test_silent_sessions_also_expire_state(home, tmp_path):
+    old = tmp_path / "state/fresh-session/old.json"
+    old.parent.mkdir(parents=True)
+    old.write_text("{}")
+    os.utime(old, (1, 1))
+    assert run(home, transcript(tmp_path, call(20000))) is None
+    assert not old.exists()

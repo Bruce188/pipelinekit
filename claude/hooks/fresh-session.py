@@ -570,6 +570,8 @@ def remember(path, saved, seen, *, progress=False):
         if (last_suggestion(path) or {}) != saved:
             return None
         if progress:
+            if not saved:
+                prune(folder)
             write_state(path, seen)
             return None
         write_state(path, dict(seen, asked=True))
