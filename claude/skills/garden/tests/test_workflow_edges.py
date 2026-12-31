@@ -114,3 +114,5 @@ def test_workflow_limits():
     limits = (GARDEN / "SKILL.md").read_text(encoding="utf-8").split("## Limits")[1]
     for term in ("five", "--json", "bash -c", "$SLN"):
         assert term in limits
+    assert "inline" in limits and "github.run_id" in limits
+    assert "even when `cancel-in-progress` is an expression" in limits
