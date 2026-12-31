@@ -30,7 +30,6 @@ Stdlib only.
 from __future__ import annotations
 
 import fnmatch
-import json
 import os
 import re
 import shlex
@@ -123,10 +122,11 @@ ENV_CODE = re.compile(
 RUNS_FILE = re.compile(
     r"^((ba|z|da|k)?sh|fish|source|\.|python3?(\.\d+)?|perl|ruby|node)$"
 )
-# A curl or wget call to GitHub's API, and a body it reads from a file.
+# Signs of GitHub in a curl or wget command.
 GITHUB = re.compile(
-    r"(?i)api\.github\.com|/api/v3/|gh auth token"
-    r"|\$\{?(GH|GITHUB)_(ENTERPRISE_)?TOKEN"
+    r"(?i)(?:^|[=/.\s])(?:github|ghe)\.com\.?(?=[:/\s]|$)|/api/v3/|gh auth token"
+    r"|\bgh[pousr]_\w|\bgithub_pat_\w|/(?:repos/[^/\s]+/[^/\s]+|repositories/\d+)/"
+    r"|\$\{?(GH|GITHUB)_(ENTERPRISE_)?(TOKEN|PAT)\b"
 )
 # A URL written out in full, the hosts of GitHub's cloud, and the start of a
 # GitHub token or of the name of a variable that holds one.
@@ -135,10 +135,7 @@ PLAIN_URL = re.compile(
 )
 GITHUB_HOST = re.compile(r"(?i)(^|\.)(github\.com|ghe\.com)\.?$")
 GITHUB_TOKEN = re.compile(r"(?i)(?<![a-z])(gh[a-z]?|github)_\w")
-FILE_BODY = re.compile(
-    r"(?:^|\s)(?:-[A-Za-z]*[dF]|--data(?:-binary|-raw|-urlencode|-ascii)?|--json|-F|--form)"
-    r"(?:=|\s*)@|--(?:post|body)-file|--upload-file|(?:^|\s)-[A-Za-z]*[TK]|--config"
-)
+CONFIG = re.compile(r"(?:^|\s)-[A-Za-z]*K|--config")
 HEADER_FLAGS = {"-H", "--header", "-u", "--user", "--oauth2-bearer", "-A", "-e", "-b"}
 
 
@@ -333,14 +330,27 @@ BODY = re.compile(r"^(-[a-zA-Z]*[dFT]|--(?:data|json|form|upload-file|post-|body
 API_URL = re.compile(r"(?i)^(?:https?://)?(?:api\.github\.com(?::\d+)?/|[^/]+/api/v3/)")
 
 
-def check_fetch(args: list[str], Block: type) -> None:  # noqa: N803
+def fetch_word(word: str, values: dict) -> str:
+    """Fill a URL from a literal assignment, keeping unknown shell words intact."""
+    start = runtime(word)
+    if start < 0:
+        return word
+    match = VARIABLE.match(word, start)
+    if not match:
+        return word
+    value = values.get(match[1] or match[2])
+    if value is None or runtime(value) >= 0:
+        return word
+    return word[:start] + value + (match[3] or "") + word[match.end() :]
+
+
+def check_fetch(name: str, args: list[str], Block: type, cwd: str, stdin: str) -> None:
     """Check methods and bodies separately from download destinations."""
     visible = unheaded(args)
     method = ""
-    body = False
     payloads = []
     urls = []
-    whole = False
+    options = False
     skip = False
     for i, a in enumerate(visible):
         if skip:
@@ -349,49 +359,46 @@ def check_fetch(args: list[str], Block: type) -> None:  # noqa: N803
         if m := METHOD.match(a):
             skip = not m[1]
             method = (m[1] or (visible[i + 1] if i + 1 < len(visible) else "")).upper()
+        elif name == "wget" and a.startswith("-T"):
+            skip = a == "-T"
         elif body_flag := BODY.match(a):
-            body = True
-            skip = "=" not in a and (a.startswith("--") or a.endswith(("d", "F", "T")))
-            if skip and i + 1 < len(visible):
-                payloads.append(visible[i + 1])
-            elif not skip:
-                payloads.append(a[body_flag.end() :].lstrip("="))
+            flag = a.partition("=")[0] if a.startswith("--") else body_flag[0]
+            skip = a == flag
+            value = (
+                (visible[i + 1] if i + 1 < len(visible) else "")
+                if skip
+                else a[len(flag) :].lstrip("=")
+            )
+            if flag.endswith(("T", "-file")):
+                value = "@" + value
+            payloads.append(value)
         elif API_URL.match(url := a.removeprefix("--url=")):
             urls.append(url)
         elif ghguard.UNKNOWN.match(url):
-            whole = True
-    write = method not in ghguard.READS if method else body
+            options |= ghguard.splits(a)
+    write = method not in ghguard.READS if method else bool(payloads)
+    checked_body = False
     if write:
         for url in urls:
             path = ghguard.path_of(url if "://" in url else "https://" + url)
             if ghguard.CONTENTS.search(path):
-                for payload in payloads:
-                    try:
-                        data = json.loads(payload)
-                    except (ValueError, RecursionError):
-                        continue
-                    if isinstance(data, dict) and data.get("branch") in (
-                        "main",
-                        "master",
-                    ):
-                        ghguard.check_path("git/refs", Block)
-            if ghguard.guarded(path):
+                checked_body = len(urls) == 1
+                text = payloads[0] if len(payloads) == 1 else ""
+                if text.startswith("@"):
+                    text = ghguard.input_text(text[1:], cwd, stdin)
+                ghguard.check_contents(ghguard.body_branch(text), Block)
+            elif ghguard.guarded(path):
                 ghguard.check_path(path, Block)
     unknown = any(ghguard.UNKNOWN.search(a) for a in visible)
-    if (whole and (method or body)) or (
-        github_call(args)
-        and (
-            FILE_BODY.search(" ".join(visible))
-            or whole
-            or (
-                unknown
-                and (
-                    method
-                    or body
-                    or any(
-                        a.startswith("-") and ghguard.UNKNOWN.search(a) for a in visible
-                    )
-                )
+    if github_call(args) and (
+        CONFIG.search(" ".join(visible))
+        or (not checked_body and any(p.startswith("@") for p in payloads))
+        or options
+        or (
+            unknown
+            and (
+                write
+                or any(a.startswith("-") and ghguard.UNKNOWN.search(a) for a in visible)
             )
         )
     ):
@@ -567,15 +574,19 @@ def check(  # noqa: N803
     depth: int = 0,
     config_changed: bool = False,
     gh: bool = True,
+    cwd: str = ".",
+    values: dict | None = None,
 ) -> None:
     """Refuse a gh, curl or wget command that merges a pull request.
     `wrappers`: what the command runs under, such as xargs."""
     args = argv[1:]
     if name != "gh":
+        if values:
+            args = [fetch_word(a, values) for a in args]
         text = " ".join(args)
         if merges(text):
             raise Block(REASON, "fetch.pr-merge", step=STEP)
-        check_fetch(args, Block)
+        check_fetch(name, args, Block, cwd, getattr(argv, "fed", ""))
         return
     words = command_words(args)
     names = [w.lower() for _, w in words]
@@ -621,9 +632,17 @@ def check(  # noqa: N803
             if gh:
                 check_shell_alias(fill(expansion, rest), Block)
         else:
-            check(name, ["gh", *expand(expansion, rest)], Block, wrappers, 1, gh=gh)
+            check(
+                name,
+                ["gh", *expand(expansion, rest)],
+                Block,
+                wrappers,
+                1,
+                gh=gh,
+                cwd=cwd,
+            )
         return
-    api = check_gh(argv, Block, wrappers, STEP, protect=gh)
+    api = check_gh(argv, Block, wrappers, STEP, protect=gh, cwd=cwd)
     if api:
         path, write, queries = api
         pull_merge = PULL_MERGE.search(path)

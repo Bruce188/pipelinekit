@@ -711,7 +711,14 @@ def probe(c: Check) -> None:
             if "hooks/kitlog.py" in c.broken or not expected:
                 return
             events = read_events(env["PIPELINEKIT_STATE_DIR"])
-            logged = {(e["hook"], e["rule"]) for e in events}
+            # The Bash ref probe also logs gh.refs-write. Only an MCP
+            # refusal can satisfy either of the two GitHub MCP probes.
+            logged = {
+                (e["hook"], e["rule"])
+                for e in events
+                if e["rule"] not in ("gh.pr-merge", "gh.refs-write")
+                or (e.get("prog") == "mcp" and e["kind"] == "block")
+            }
             silent = list(  # a hook probed for two rules is named once
                 dict.fromkeys(
                     hook for hook, rule in expected if (hook, rule) not in logged
