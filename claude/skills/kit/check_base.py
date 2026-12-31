@@ -38,9 +38,11 @@ HELPERS = (
     "gitconfigguard.py",
     "waitloop.py",
     "openwork.py",
+    "issue_claims.py",
     "pr_merge_guard.py",
 )
 HELPER_LOSS = {
+    "issue_claims.py": "carry.py cannot check or update issue claims",
     "kitlog.py": "the hooks still decide, but nothing is recorded",
     "openwork.py": (
         "a new session is not told about judge loops, owner questions or "
