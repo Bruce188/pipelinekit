@@ -243,3 +243,18 @@ def test_inflight_step_counts_toward_limit(sb):
     )
     assert sb.ship("merge", "--stay").returncode != 0
     assert len(sb.calls("pr merge")) == 1
+
+
+@pytest.mark.parametrize("command", [("status",), ("merge", "--dry-run")])
+def test_preflight_holds_critical_change_without_reserving(sb, command):
+    prepare(sb, critical=["app.py"])
+    done = sb.ship(*command)
+    assert done.returncode != 0 and "final pass required" in done.stdout
+    assert not sb.calls("pr merge")
+    assert not (sb.work / ".git/pipelinekit-final.sqlite").exists()
+
+
+def test_preflight_does_not_create_pending_step(sb):
+    prepare(sb)
+    assert sb.ship("merge", "--dry-run").returncode == 0
+    assert not (sb.work / ".git/pipelinekit-final.sqlite").exists()

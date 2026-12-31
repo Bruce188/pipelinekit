@@ -23,7 +23,11 @@ def database_path():
     return folder / "pipelinekit-final.sqlite"
 
 
-def database():
+def database(preview=False):
+    if preview:
+        db = sqlite3.connect(database_path().resolve().as_uri() + "?mode=ro", uri=True)
+        db.row_factory = sqlite3.Row
+        return db
     db = sqlite3.connect(database_path())
     db.row_factory = sqlite3.Row
     db.execute("""CREATE TABLE IF NOT EXISTS steps (
@@ -40,7 +44,7 @@ def due(db, config):
     return count >= config.get("steps", 3) or (lines or 0) >= config.get("lines", 800)
 
 
-def reserve(repo, pr, config):
+def reserve(repo, pr, config, preview=False):
     """Record the exact diff before calling gh. An interrupted merge holds deploy."""
     from ship_judged import MAX_STATE, linked, read_plain, slug
 
@@ -93,8 +97,12 @@ def reserve(repo, pr, config):
         raise ValueError("regular judges must review the fix before the final pass")
     if not fix and (final or p["timing"] == "per-step"):
         return None
-    with closing(database()) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    if preview and not database_path().exists():
+        if fix:
+            raise ValueError("unknown blocked batch")
+        return None
+    with closing(database(preview)) as db, db:
+        db.execute("BEGIN" if preview else "BEGIN IMMEDIATE")
         active = db.execute("SELECT pr FROM steps WHERE status='merging'").fetchone()
         if active:
             raise ValueError(f"merge of #{active['pr']} is still pending")
@@ -107,6 +115,8 @@ def reserve(repo, pr, config):
             ).fetchone()
         ):
             raise ValueError("unknown blocked batch")
+        if preview:
+            return None
         patch = ctx.git.run(
             "diff", "--binary", "--no-ext-diff", "--no-textconv", base, repo.head
         ).stdout
