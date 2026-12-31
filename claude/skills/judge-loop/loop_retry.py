@@ -477,6 +477,16 @@ def problem_identity(role, item):
     return role, item.get("pr"), words, places(item.get("evidence", ""))
 
 
+def same_steps(named):
+    # Ignore the plan qualifier for equality, but keep it in apart() so
+    # plan.md step 1 and deploy.md step 1 still conflict.
+    return frozenset(
+        spot
+        for spot in named
+        if not (spot[0] == "document step" and spot[1].startswith("plan.md "))
+    )
+
+
 def spots(named):
     """The places without the line of a file, which moves with the work."""
     return frozenset(place[:2] for place in named)
@@ -501,10 +511,10 @@ def match_of(role, entry, item, same_id, exact):
         prior = problem_identity(role, text)
         if prior[:3] != identity[:3]:
             continue
-        if prior[3] == identity[3]:
+        if same_steps(prior[3]) == same_steps(identity[3]):
             if prior[3] or same_id:
                 return 2
-        elif spots(prior[3]) == spots(identity[3]) and (
+        elif spots(same_steps(prior[3])) == spots(same_steps(identity[3])) and (
             same_id
             or not (exact or (text is item and "primary" in item.get("held_texts", {})))
         ):
@@ -579,14 +589,14 @@ def problem_key(
 
 
 def remember(item, text):
-    """Keep distinct refused wording with the answer that contains it."""
+    """Keep distinct wording with the answer that contains it."""
     identity, named = problem_identity("", text)[:3], places(text["evidence"])
     for known in item_texts(item):
         prior = problem_identity("", known)
         if named and not prior[3] and prior[:3] == identity:
             # Keep the place for the next comparison and cite its answer.
             known["evidence"] = text["evidence"]
-            if "refused" in known:
+            if "refused" in known and "refused" in text:
                 known["refused"] = text["refused"]
                 if known.get("text_round", item.get("last")) != text["text_round"]:
                     known["text_round"] = text["text_round"]
@@ -594,7 +604,7 @@ def remember(item, text):
         # A counted primary can itself be a held text. Store only its
         # provenance and fields that differ, so a later partial read can
         # replace the primary without losing the refusal.
-        if "refused" not in item:
+        if "refused" not in item and "refused" in text:
             details = {
                 k: v for k, v in text.items() if k not in LATER_TEXT or item.get(k) != v
             }
@@ -622,7 +632,8 @@ def move_item(st, key, dest):
         target = items[dest] = items.pop(key)
         if source:
             for text in source.get("held_texts", {}).get("others", ()):
-                remember(target, text)
+                if "refused" in text or effective_open(source):
+                    remember(target, text)
             target["first"] = min(target["first"], source["first"])
             if not target["settled"]:
                 target["settled"] = source["settled"]
@@ -677,7 +688,8 @@ def hold(st, entry, held, key):
     held["key"] = key
 
 
-def retained_texts(key, item):
+def retained_texts(key, item, partial):
+    live = effective_open(item)
     held = item.get("held_texts", {})
     if "refused" in item:
         yield refused_text(
@@ -688,7 +700,18 @@ def retained_texts(key, item):
         )
     elif "primary" in held:
         yield {**{k: item.get(k, "") for k in LATER_TEXT}, **held["primary"]}
-    yield from held.get("others", ())
+    elif partial and live:
+        # A part read can replace the counted wording without checking it.
+        # Keep its original answer path just as for a refused finding.
+        yield {
+            **{k: item.get(k, "") for k in LATER_TEXT},
+            **({"pr": item["pr"]} if "pr" in item else {}),
+            "text_round": item.get("text_round", item["last"]),
+            "judge": item.get("judge", key.partition(":")[0]),
+        }
+    for text in held.get("others", ()):
+        if live or "refused" in text:
+            yield text
 
 
 def record_counted(st, role, key, entry, n):
@@ -776,8 +799,8 @@ def refusal_key(items, groups, held, shown, claimed, given):
             prior = problem_identity(owner, text)
             if prior[:3] != identity[:3]:
                 continue
-            if spots(prior[3]) == spots(identity[3]):
-                same[key] = prior[3] == identity[3]
+            if spots(same_steps(prior[3])) == spots(same_steps(identity[3])):
+                same[key] = same_steps(prior[3]) == same_steps(identity[3])
             elif not (prior[3] and identity[3]):
                 compatible.add(key)
             elif key == f"{owner}:{held['id']}" and key in shown:
@@ -886,7 +909,10 @@ def update_items(st, role, result, n):
     moves = {}
     origins = {}
     survivors = keep | {
-        k for k, v in items.items() if "refused" in v or v.get("held_texts")
+        k
+        for k, v in items.items()
+        if "primary" in v.get("held_texts", {})
+        or any("refused" in text for text in item_texts(v))
     }
     for key in entries:
         if key not in survivors or matches.get(key) == key:
@@ -933,16 +959,33 @@ def update_items(st, role, result, n):
         moves[source] = dest
         origins[dest] = source
 
+    # A part read can give separate ids to problems that used to share one.
+    # Carry over only counted texts that the answer did not repeat elsewhere.
+    def counted_identity(key, text):
+        owner, pr, words, named = problem_identity(key.partition(":")[0], text)
+        return owner, pr, words, same_steps(named)
+
+    repeated = (
+        {counted_identity(k, v) for k, v in entries.items()}
+        if partial and len(entries) > 1
+        else set()
+    )
     for key, entry in entries.items():
         old = items.get(key, {}).copy()
         origin = origins.get(key, key)
         retained = ()
         if old and (result["read"] != "full" or origin not in shown):
-            retained = retained_texts(key, old)
+            retained = list(retained_texts(key, old, partial))
         if old:
             items[key].pop("held_texts", None)
         record_counted(st, role, key, entry, n)
         for text in retained:
+            if (
+                repeated
+                and "refused" not in text
+                and counted_identity(key, text) in repeated
+            ):
+                continue
             remember(items[key], text)
         if (
             "refused" in old
