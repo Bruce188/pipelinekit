@@ -28,6 +28,7 @@ ship = load_ship()
 FAKE_GH = r"""#!/usr/bin/env python3
 import json
 import os
+import subprocess
 import sys
 
 d = os.environ["FAKE_GH"]
@@ -63,7 +64,6 @@ elif kind == ["pr", "view"]:
         f.write(str(n + 1))
     hook = state.get("on_view", {}).get(str(n))
     if hook:
-        import subprocess
         subprocess.run(hook, check=True)
     seq = state.get("pr_sequence")
     pr = seq[min(n, len(seq) - 1)] if seq else state.get("pr")
@@ -76,7 +76,6 @@ elif kind == ["pr", "view"]:
             f.write(str(k + 1))
         hook = state.get("on_ready_view", {}).get(str(k))
         if hook:
-            import subprocess
             subprocess.run(hook, check=True)
         if pr.get("isDraft"):
             now = state.get("after_ready", "CLEAN")
@@ -101,7 +100,6 @@ elif kind == ["pr", "merge"]:
     if state.get("merge_error"):
         sys.exit(state["merge_error"])
     if state.get("on_merge"):
-        import subprocess
         subprocess.run(state["on_merge"], check=True)
 elif kind == ["pr", "list"] and "--head" in args and "all" in args:
     pr = state.get("pr")
@@ -209,7 +207,6 @@ elif kind == ["run", "list"]:
     if branch in runs:
         print(json.dumps(runs[branch]))
         sys.exit()
-    import subprocess
     def git(*more):
         done = subprocess.run(["git", *more], capture_output=True, text=True)
         return done.stdout.strip()
