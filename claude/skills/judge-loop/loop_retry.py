@@ -959,6 +959,17 @@ def update_items(st, role, result, n):
         moves[source] = dest
         origins[dest] = source
 
+    # A part read can give separate ids to problems that used to share one.
+    # Carry over only counted texts that the answer did not repeat elsewhere.
+    def counted_identity(key, text):
+        owner, pr, words, named = problem_identity(key.partition(":")[0], text)
+        return owner, pr, words, same_steps(named)
+
+    repeated = (
+        {counted_identity(k, v) for k, v in entries.items()}
+        if partial and len(entries) > 1
+        else set()
+    )
     for key, entry in entries.items():
         old = items.get(key, {}).copy()
         origin = origins.get(key, key)
@@ -969,6 +980,12 @@ def update_items(st, role, result, n):
             items[key].pop("held_texts", None)
         record_counted(st, role, key, entry, n)
         for text in retained:
+            if (
+                repeated
+                and "refused" not in text
+                and counted_identity(key, text) in repeated
+            ):
+                continue
             remember(items[key], text)
         if (
             "refused" in old

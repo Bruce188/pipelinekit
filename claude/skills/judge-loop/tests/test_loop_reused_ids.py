@@ -97,3 +97,22 @@ def test_part_keeps_steps_in_different_documents(sb):
     assert sb.save("general", result(9, [second], read="part")).code == 0
     assert sb.run("round").code == 1
     assert len(loop.serious_open(sb.state())) == 2
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_part_lists_split_problems_once(sb, reverse):
+    sb.start_build()
+    assert sb.judge({"general": result(8, [SQL])}).code == 1
+    next_brief(sb, 2)
+    assert sb.save("general", result(9, [TOKEN], read="part")).code == 0
+    assert sb.run("round").code == 1
+    next_brief(sb, 3)
+    entries = [TOKEN, dict(SQL, id="B2")]
+    if reverse:
+        entries.reverse()
+    assert sb.save("general", result(9.5, entries, read="part")).code == 0
+    run = sb.run("round")
+    assert run.code == 1
+    prompt = next_brief(sb, 4)
+    for problem in (SQL["problem"], TOKEN["problem"]):
+        assert run.out.count(problem) == prompt.count(problem) == 1
