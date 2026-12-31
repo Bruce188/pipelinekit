@@ -88,6 +88,19 @@ def main(argv: list[str]) -> int:
             print(f"Skipped {name}: not a merged branch that is safe to delete.")
             continue
         ref = urllib.parse.quote(name, safe="/")
+        rc, sha, _ = run(
+            [
+                "gh",
+                "api",
+                f"repos/{found['repo']}/git/ref/heads/{ref}",
+                "-q",
+                ".object.sha",
+            ]
+        )
+        if rc != 0 or sha.strip() != found["tips"][name]:
+            failed += 1
+            print(f"Skipped {name}: tip changed or could not be read.")
+            continue
         rc, out, err = run(
             ["gh", "api", "-X", "DELETE", f"repos/{found['repo']}/git/refs/heads/{ref}"]
         )

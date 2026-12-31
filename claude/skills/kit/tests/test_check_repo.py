@@ -40,6 +40,12 @@ elif args[:2] == ["pr", "list"]:
 elif args[:2] == ["api", "--paginate"]:
     for name, sha in state["branches"].items():
         print(f"{name}\t{sha}\t{str(name in state['protected']).lower()}")
+elif args[0] == "api" and args[1].startswith("repos/o/r/git/ref/heads/"):
+    name = args[1].split("/heads/")[1]
+    if name == "missing":
+        sys.exit("HTTP 404")
+    assert args[2:] == ["-q", ".object.sha"]
+    print("changed" if name == "moved" else state["branches"][name])
 elif args[:3] == ["api", "-X", "DELETE"]:
     if args[3].endswith("/locked"):
         sys.exit("HTTP 422: Reference cannot be deleted")
@@ -332,3 +338,21 @@ def test_too_many_open_pull_requests_deletes_nothing(repo, monkeypatch):
         monkeypatch.setenv(key, value)
     found, error = check_repo.survey()
     assert found == {} and "2 or more open pull requests" in error
+
+
+def test_delete_rechecks_each_tip_immediately_before_deleting(repo):
+    names = ["first", "moved", "missing", "last"]
+    repo["set"](
+        merged=[pr(i, name) for i, name in enumerate(names, 1)],
+        branches={name: tip(i) for i, name in enumerate(names, 1)},
+    )
+    rc, out = tidy(repo, "delete", *names)
+    assert rc == 1 and "Skipped moved" in out and "Skipped missing" in out
+    assert [arg for c in calls(repo) for arg in c if "/git/ref" in arg] == [
+        "repos/o/r/git/ref/heads/first",
+        "repos/o/r/git/refs/heads/first",
+        "repos/o/r/git/ref/heads/moved",
+        "repos/o/r/git/ref/heads/missing",
+        "repos/o/r/git/ref/heads/last",
+        "repos/o/r/git/refs/heads/last",
+    ]

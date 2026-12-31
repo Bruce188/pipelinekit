@@ -193,6 +193,7 @@ def survey() -> tuple[dict, str]:
     return {
         **settings,
         "open": open_prs,
+        "tips": tips,
         "stale": stale_branches(tips, merged, open_prs, settings["default"], guarded),
     }, ""
 
