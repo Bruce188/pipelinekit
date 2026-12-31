@@ -112,6 +112,8 @@ def tier3_reasons(loop, results):
     if loop.kind != "build":
         return reasons
     rnd = loop.st["rounds"][-1]
+    if loop.st.get("project", {}).get("group") == "important":
+        reasons.append("important change")
     return reasons + work_reasons(loop, rnd["base_sha"], rnd["commit"])
 
 
@@ -176,6 +178,13 @@ def escalated_line(st):
 def judge_model(loop, role, mode):
     """(model, why) of a briefed judge: the strongest judge runs on Opus only for
     a re-check of fixes when no round since its last read shows a T3 case."""
+    policy = loop.st.get("project")
+    if policy and role == "strongest":
+        return policy["roles"]["final"], "project final judge"
+    if policy and role == "codex":
+        if "fallback" in policy:
+            return "opus", policy["fallback"]
+        return "codex", "Astra max"
     if role == "codex":
         return "codex", "second model family"
     if role != "strongest":

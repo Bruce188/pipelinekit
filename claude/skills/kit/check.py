@@ -102,11 +102,17 @@ def check_project_lines(c: Check) -> None:
     loop_dir = os.path.join(here, "..", "judge-loop")
     sys.path.insert(0, os.path.normpath(loop_dir))
     try:
+        import loop_project
         from loop_start import parse_switches
     except Exception:  # noqa: BLE001 - no judge loop next to the kit: show nothing
         return
     finally:
         sys.path.pop(0)
+    try:
+        for line in loop_project.describe(loop_project.settings()):
+            c.add("environment", "info", clean(line))
+    except (ValueError, OSError):
+        c.add("environment", "info", "Cannot read project roles")
     for rel in ("CLAUDE.md", ".claude/CLAUDE.md"):
         path = os.path.join(top, rel)
         try:
