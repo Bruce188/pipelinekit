@@ -428,7 +428,7 @@ def repo_text(rel):
 
 
 def test_the_skill_describes_the_budget():
-    text = repo_text("claude/skills/judge-loop/SKILL.md")
+    text = repo_text("claude/skills/judge-loop/BUDGET.md")
     for words in (
         "Judge budget:",
         "2.5M weighted tokens",
