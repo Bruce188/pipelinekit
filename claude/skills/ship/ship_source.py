@@ -40,6 +40,9 @@ def adjacent_homes(text, home):
         # Leave partial matches (e.g. the start of an email address)
         # to the scan that masks overlapping private text together.
         path = home.match(cell)
+        # A name at a line break can continue on the next line.
+        if path and path.end() == len(cell) and stop and stop[0] in ("\r", "\n"):
+            continue
         if path and (path.end() == len(cell) or cell[path.end()] in "/\\"):
             matches.append((scheme.start(), start + path.end(), "~", "a home folder"))
     return matches

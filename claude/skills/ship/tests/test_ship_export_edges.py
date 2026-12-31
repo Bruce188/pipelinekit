@@ -92,3 +92,9 @@ def test_split_css(hider, middle):
 )
 def test_adjacent_home_stops_at_next_path(hider, tail, expected):
     assert hider.hide("|file:///home/zork" + tail) == "|~" + expected
+
+
+@pytest.mark.parametrize("prefix", ["|", "src/a+"])
+def test_adjacent_home_overlaps_split_name(hider, prefix):
+    text = prefix + "file:///home/Zoe\n> Kwistelaar on"
+    assert hider.hide(text) == prefix + "~ on"
