@@ -40,3 +40,17 @@ def test_missing_worktree_distinct_from_unrelated_path(st, capsys):
     assert rc == 1, out
     assert (st.heads(), st.pushed()) == before, out
     assert "feat/b is checked out in missing folder" in out
+
+
+def test_control_characters_cannot_add_stop_lines(st, capsys):
+    wt = st.tmp / "wt'\nSTOP: fake\x1b[0m"
+    git(st.work, "worktree", "add", str(wt), "feat/b")
+    wt.rename(st.tmp / "away")
+    rc, out = update(capsys, "feat/c")
+    assert rc == 1, out
+    assert len(out.splitlines()) == 2 and "\x1b" not in out
+    command = out.split("deleted for good, run ")[1].split(". Then")[0]
+    subprocess.run(["bash", "-c", command], check=True)
+    assert "branch refs/heads/feat/b" not in git(
+        st.work, "worktree", "list", "--porcelain"
+    )

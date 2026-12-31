@@ -28,6 +28,17 @@ class Failed(Exception):
 # ---------------------------------------------------------------- worktrees
 
 
+def worktree_argument(path):
+    """Keep control characters off the terminal and preserve the path in Bash."""
+    if path.isprintable():
+        return shlex.quote(path)
+    escaped = "".join(
+        chr(b) if 32 <= b < 127 and chr(b) not in "'\\" else f"\\{b:03o}"
+        for b in os.fsencode(path)
+    )
+    return f"$'{escaped}'"
+
+
 def checked_out(cwd, branches):
     """Map stack branches to worktrees, refusing missing folders."""
     rc, out, err = git("worktree", "list", "--porcelain", "-z", cwd=cwd, paths=True)
@@ -46,12 +57,13 @@ def checked_out(cwd, branches):
             if branch not in branches:
                 continue
             if not os.path.isdir(path):
-                quoted = shlex.quote(path)
+                quoted = worktree_argument(path)
+                folder = path if path.isprintable() else quoted
                 command = f"git worktree remove {quoted}"
                 if any(f.partition(" ")[0] == "locked" for f in fields):
                     command = f"git worktree unlock {quoted} && {command}"
                 raise Stop(
-                    f"{name(branch)} is checked out in missing folder {path}. "
+                    f"{name(branch)} is checked out in missing folder {folder}. "
                     "If temporarily unavailable, restore the folder "
                     "or remount the drive. "
                     f"If deleted for good, run {command}. "
