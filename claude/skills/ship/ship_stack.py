@@ -362,8 +362,9 @@ def stopped(repo, args, top, pairs, i, failed):
     pr = pairs[i]
     head, base = name(pr["head"]), name(pr["base"])
     left = ", ".join(name(p["head"]) for p in pairs[i:])
+    reason = str(failed).rstrip(".")
     lines = [
-        f"STOP: Stopped at {head} (#{pr['number']}): merging {base} into it: {failed}.",
+        f"STOP: Stopped at {head} (#{pr['number']}): merging {base} into it: {reason}.",
         f"Left: {left}",
     ]
     if isinstance(failed, Failed) and failed.by_hand:
@@ -420,7 +421,7 @@ def update(args):
         [name(repo.bottom)] + [f"{name(p['head'])} (#{p['number']})" for p in pairs]
     )
     print(f"Stack, bottom-up: {chain}")
-    trees = checked_out(cwd)
+    trees = checked_out(cwd, {pr["head"] for pr in pairs})
     preflight(repo, pairs, trees)
     for i, pr in enumerate(pairs):
         try:

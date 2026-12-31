@@ -53,8 +53,8 @@ def why(err, rc):
     return clean(git_said(err, rc))
 
 
-def git(*args, cwd, timeout=GIT_TIMEOUT):
-    return run(["git", *args], cwd=cwd, timeout=timeout)
+def git(*args, cwd, timeout=GIT_TIMEOUT, paths=False):
+    return run(["git", *args], cwd=cwd, timeout=timeout, paths=paths)
 
 
 def sha(ref, cwd):

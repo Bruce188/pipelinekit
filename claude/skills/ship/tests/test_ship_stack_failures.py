@@ -331,3 +331,18 @@ def test_failed_update_ref(st, capsys, monkeypatch, case):
     elif case == "unreadable":
         assert read_failed
         assert "left as it was" not in out and "at the merge" not in out
+
+
+@pytest.mark.parametrize("reason", ["File exists.", "File exists"])
+def test_stop_ends_with_one_full_stop(st, capsys, monkeypatch, reason):
+    st.fix_on_main()
+    fail_git(
+        monkeypatch,
+        lambda args: args[0] == "update-ref" and "refs/heads/feat/b" in args,
+        (128, "", reason),
+        phase="step",
+    )
+    rc, out = update(capsys, "feat/c", "--push")
+    check_stop(rc, out, 2)
+    stop = next(line for line in out.splitlines() if line.startswith("STOP:"))
+    assert stop.endswith("File exists.")

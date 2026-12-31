@@ -28,18 +28,48 @@ class Failed(Exception):
 # ---------------------------------------------------------------- worktrees
 
 
-def checked_out(cwd):
-    """{branch: path} of every worktree with a branch checked out; a worktree
-    whose folder is gone (prunable) does not count."""
-    rc, out, err = git("worktree", "list", "--porcelain", cwd=cwd)
+def worktree_argument(path):
+    """Keep control characters off the terminal and preserve the path in Bash."""
+    if path.isprintable():
+        return shlex.quote(path)
+    escaped = "".join(
+        chr(b) if 32 <= b < 127 and chr(b) not in "'\\" else f"\\{b:03o}"
+        for b in os.fsencode(path)
+    )
+    return f"$'{escaped}'"
+
+
+def checked_out(cwd, branches):
+    """Map stack branches to worktrees, refusing missing folders."""
+    rc, out, err = git("worktree", "list", "--porcelain", "-z", cwd=cwd, paths=True)
     if rc:
         raise Stop(f"git worktree list failed: {why(err, rc)}", 2)
-    trees, path = {}, None
-    for line in out.splitlines():
-        if line.startswith("worktree "):
-            path = line[len("worktree ") :]
-        elif line.startswith("branch refs/heads/") and path and os.path.isdir(path):
-            trees[line[len("branch refs/heads/") :]] = path
+    trees = {}
+    for record in out.split("\0\0"):
+        tree, *fields = record.split("\0")
+        if not tree.startswith("worktree "):
+            continue
+        path = tree.removeprefix("worktree ")
+        for field in fields:
+            if not field.startswith("branch refs/heads/"):
+                continue
+            branch = field.removeprefix("branch refs/heads/")
+            if branch not in branches:
+                continue
+            if not os.path.isdir(path):
+                quoted = worktree_argument(path)
+                folder = path if path.isprintable() else quoted
+                command = f"git worktree remove {quoted}"
+                if any(f.partition(" ")[0] == "locked" for f in fields):
+                    command = f"git worktree unlock {quoted} && {command}"
+                raise Stop(
+                    f"{name(branch)} is checked out in missing folder {folder}. "
+                    "If temporarily unavailable, restore the folder "
+                    "or remount the drive. "
+                    f"If deleted for good, run {command}. "
+                    "Then run the update again."
+                )
+            trees[branch] = path
     return trees
 
 
@@ -250,7 +280,7 @@ def merge_step(repo, pr, trees):
         new = merge_in(tmp, message, base_tip, temporary=True)
         doing = busy(repo, head) or (
             f"{name(head)} was checked out in a worktree during the run"
-            if head in checked_out(repo.cwd)
+            if head in checked_out(repo.cwd, {head})
             else ""
         )
         if doing:
