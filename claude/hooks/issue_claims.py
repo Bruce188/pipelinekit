@@ -35,7 +35,17 @@ PRIVATE = re.compile(
 
 
 def safe(name):
-    return re.fullmatch(BRANCH, name) and not PRIVATE.search(name)
+    return (
+        re.fullmatch(BRANCH, name)
+        and name != "HEAD"
+        and ".." not in name
+        and not name.endswith(".")
+        and all(
+            part and not part.startswith(".") and not part.endswith(".lock")
+            for part in name.split("/")
+        )
+        and not PRIVATE.search(name)
+    )
 
 
 def blocked(message):

@@ -551,3 +551,10 @@ def test_missing_pull_does_not_mask_claim(kit):
         ),
     )
     assert BRANCH in call("check", status=1)
+
+
+@pytest.mark.parametrize("target", ["fix/42..bad", "fix//42", "fix/42.lock", "HEAD"])
+def test_invalid_branch_cannot_claim(kit, target):
+    s, call = kit
+    call("claim", target, status=1)
+    assert not s["notes"]
