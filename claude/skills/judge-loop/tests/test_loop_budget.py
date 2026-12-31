@@ -444,7 +444,13 @@ def test_only_the_loops_base_is_excluded_from_new_commits(sb, base, code):
 
 @pytest.mark.parametrize(
     "command, own_commit",
-    [("rev-list", False), ("log", False), ("merge-base", False), ("merge-base", True)],
+    [
+        ("rev-list", False),
+        ("log", False),
+        ("merge-tree", False),
+        ("merge-base", False),
+        ("merge-base", True),
+    ],
 )
 def test_unreadable_commits_since_the_judged_one_still_ask(
     sb, monkeypatch, command, own_commit
@@ -464,7 +470,9 @@ def test_unreadable_commits_since_the_judged_one_still_ask(
         if args[:2] == (command, "--is-ancestor") and args[-1] == target:
             # Let git exit 128 so the caller's accepted exit codes matter.
             return real(self, *args[:-1], "missing-ref", **kwargs)
-        if args[0] == command and ("--no-merges" in args or "--remerge-diff" in args):
+        if args[0] == command and (
+            "--no-merges" in args or "--merges" in args or "--write-tree" in args
+        ):
             raise loop.GitFailed(command, 128, "bad option")
         return real(self, *args, **kwargs)
 

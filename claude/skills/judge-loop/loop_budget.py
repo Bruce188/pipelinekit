@@ -261,23 +261,33 @@ def build_change(old, ctx, head, base, base_ref):
         commits = int(ctx.git.out("rev-list", "--count", "--no-merges", *since))
         if commits:
             return f"{count(commits, 'new commit')} since {judged}"
-        # A remerge shows a conflict even when the resolution took one side.
-        # A NUL starts each merge's list of paths, empty for a clean merge.
-        paths = ctx.git.run(
+        # As with --remerge-diff, replay each two-parent merge separately.
+        history = ctx.git.out(
             "log",
             "--merges",
-            "--remerge-diff",
-            "--format=%x00",
-            "--name-only",
+            "--max-parents=2",
+            "--format=%T %P",
             "--no-show-signature",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
             *since,
-        ).stdout
+        )
+        merges = 0
+        for line in history.splitlines():
+            tree, ours, theirs = line.split()
+            replay = ctx.git.run(
+                "merge-tree",
+                "--write-tree",
+                "--name-only",
+                "--no-messages",
+                ours,
+                theirs,
+                ok=(0, 1),
+            )
+            # A conflict can leave our blob untouched. For clean replays,
+            # compare whole trees so diff settings cannot hide submodules.
+            if replay.returncode == 1 or replay.stdout.strip() != tree.encode():
+                merges += 1
     except (GitFailed, ValueError):
         return None
-    merges = sum(bool(group.strip(b"\n")) for group in paths.split(b"\0"))
     if merges:
         whose = "its" if merges == 1 else "their"
         return f"{count(merges, 'merge')} with changes of {whose} own since {judged}"
