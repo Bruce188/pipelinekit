@@ -1194,6 +1194,7 @@ def stack_args(args, loop_stack):
 
 
 def configure_start(sub):
+    sub.add_argument("--select", nargs="+", help="expected paths for a plan")
     sub.add_argument("--plan-id", help="shared name for steps of one plan")
     sub.add_argument("--fix-batch", help="blocked batch ID this build fixes")
     sub.add_argument(

@@ -139,3 +139,12 @@ def test_default_with_codex(sb):
     sb.start_build()
     assert sb.judge({"general": 10, "codex": 10}).code == 0
     assert record(sb)["preset"] == "astra"
+
+
+def test_planned_important_paths(sb):
+    sb.fake_codex()
+    configure("--preset", "astra", "--paths", "cash/")
+    configure("--important", "--preset", "claude")
+    sb.start_plan("p1", "--select", "cash/order.py")
+    assert sb.state("plan", "p1")["project"]["group"] == "important"
+    assert "codex" not in sb.state("plan", "p1")["panel"]

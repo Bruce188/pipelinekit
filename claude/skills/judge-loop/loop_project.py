@@ -186,7 +186,11 @@ def start(kind, ctx, base, panel, switches, args):
         config = settings()
         if not config and ("Second family" in switches or not shutil.which("codex")):
             return {}
-        paths = [r[0] for r in changed_rows(ctx, base)[0]] if kind == "build" else []
+        paths = (
+            [r[0] for r in changed_rows(ctx, base)[0]]
+            if kind == "build"
+            else args.select or []
+        )
         why = important(config, paths)
         p = resolve(config, "important" if why else "ordinary")
     except ValueError as e:
