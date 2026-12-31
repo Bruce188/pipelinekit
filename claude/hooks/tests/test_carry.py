@@ -284,3 +284,35 @@ def test_stop_word_is_not_a_cancellation(run, text):
     run(prompt=REQUEST)
     run(prompt=text)
     assert "No active run" not in run("status")
+
+
+@pytest.mark.parametrize("source", ["compact", "resume"])
+def test_continue_only_in_the_session_that_started_the_run(run, source):
+    run(prompt=REQUEST)
+    run("record", "12", "plan", "green", "ready")
+    other = run(event="SessionStart", source=source, session="two")
+    assert "Do not act" in other or not other
+    assert not run(prompt="What is the status?", session="two")
+    assert not run(session="two")
+    note = run(event="SessionStart", source=source)
+    assert "Follow Carry on" in note and "#12" in note
+    assert "#12" in run()
+    run(event="SessionStart", source=source)
+    assert not run()
+
+
+def test_answer_first_then_resume_work(run):
+    run(prompt=REQUEST)
+    run("record", "14", "plan", "green", "ready")
+    for question in ("What is the time?", "continue, stop using local sessions"):
+        note = run(prompt=question)
+        assert "first" in note and "carry.py" in note
+    assert "#14" in run()
+    run(prompt="One more question")
+    assert not run()
+
+
+def test_another_session_cannot_cancel_by_accident(run):
+    run(prompt=REQUEST)
+    run(prompt="stop", session="two")
+    assert run()

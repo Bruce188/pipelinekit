@@ -16,7 +16,7 @@ Independent builds and fixes start together in Codex cloud when available and al
 
 When only cloud runs, CI or usage resets remain, you get one line with the reason and next check time. Claude waits in the foreground or uses a wake in the same session. If the host supports neither, it tells you. It never schedules a local session.
 
-The hooks keep progress in the kit's state directory, keyed by checkout. A new session sees the next step. Run `python3 ~/.claude/hooks/carry.py status` to see the list. The session checks GitHub and cloud results itself. The Stop hook can remind it once per update and always yields on a repeated Stop.
+The hooks keep progress in the kit's state directory, keyed by checkout. After a question or another task, Claude answers that message first and then continues. Resuming or compacting the same session keeps the run going. A new session sees the next step and takes over only on request. Run `python3 ~/.claude/hooks/carry.py status` to see the list. The session checks GitHub and cloud results itself. The Stop hook can remind it once per update and always yields on a repeated Stop.
 
 ## When Claude archives one
 
@@ -39,7 +39,7 @@ The following sessions stay in the sidebar even if they meet one of the conditio
 
 If you closed the starting session before it could archive a finished side session, Claude can catch up when you reopen it. Claude lists the side sessions it started, applies the same rules to those still in the sidebar and names the ones it archived in one line. If there are none to archive, Claude says nothing.
 
-The `SessionStart` hook for `session-check.py` matches `startup|resume`. On `startup` it runs the quick install check, then counts the open work in the checkout (a line such as `pipelinekit: 1 judge loop waits for you (loop.py status).`; `PIPELINEKIT_OPEN_WORK=0` turns that line off). On `resume` it sends Claude a fixed reminder about side sessions without displaying a message or running the check. Set `PIPELINEKIT_SESSION_CHECK=0` to turn off the check, the open-work line and the reminder. The rule in `CLAUDE.md` still applies as work finishes.
+The `SessionStart` hook for `session-check.py` matches `startup|resume|compact`. On `startup` it runs the quick install check, then counts the open work in the checkout (a line such as `pipelinekit: 1 judge loop waits for you (loop.py status).`; `PIPELINEKIT_OPEN_WORK=0` turns that line off). On `resume` it sends Claude a fixed reminder about side sessions without displaying a message or running the check. Set `PIPELINEKIT_SESSION_CHECK=0` to turn off the check, the open-work line and the reminder. The rule in `CLAUDE.md` still applies as work finishes.
 
 ## In the CLI and elsewhere
 

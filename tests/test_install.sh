@@ -127,7 +127,7 @@ assert post == ["post-edit-format.py"], post
 assert not any(";" in c for c in cmds), "kit hook with a second command kept"
 assert "${CLAUDE_HOME}" not in json.dumps(d)
 (start,) = d["hooks"]["SessionStart"]
-assert start["matcher"] == "startup|resume"
+assert start["matcher"] == "startup|resume|compact"
 assert len(start["hooks"]) == 1, "session check wired twice"
 assert start["hooks"][0]["command"].endswith("/hooks/session-check.py")
 PY

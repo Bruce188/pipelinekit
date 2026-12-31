@@ -23,7 +23,7 @@ The report repeats a name from `settings.json` or the install manifest only when
 
 ## When a session starts
 
-The `session-check.py` hook runs `check.py --quick` only on `startup`. It takes well under a second, about a second on a slow machine. On `resume` it only sends Claude a [side session](sessions.html) note; after `/clear` or a compaction it does nothing. The hook itself looks at the `source` Claude Code sends, so an entry wired without a matcher behaves the same. A healthy install, warnings included, gives no output. With a `[fail]` you get one line with the number of problems the quick check found and no text from the report, and Claude is told the same, and that the full `/kit` report, with the live probes, can list more:
+The `session-check.py` hook runs `check.py --quick` only on `startup`. It takes well under a second, about a second on a slow machine. On `resume` it sends Claude a [side session](sessions.html) note. On startup, resume or compaction it also names the next step of an active run. It does nothing after `/clear`. The hook itself looks at the `source` Claude Code sends, so an entry wired without a matcher behaves the same. A healthy install, warnings included, gives no output. With a `[fail]` you get one line with the number of problems the quick check found and no text from the report, and Claude is told the same, and that the full `/kit` report, with the live probes, can list more:
 
 ```text
 pipelinekit: the quick check found 2 problems in this install. Run /kit for the report.

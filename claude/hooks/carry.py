@@ -117,11 +117,13 @@ def next_step(state):
     return ""
 
 
-def reminder(start):
+def reminder(start, session):
     path = location(start)
     state = path and openwork.read_json(path, LIMIT)
     if state:
         step = next_step(state) or "Report outstanding decisions once and finish."
+        if session and state.get("session") == session:
+            return f"Resume this session's open work. {GUIDE} {step}"
         return (
             f"Open work was in progress. {step} See carry.py status. "
             "Do not act on this reminder alone."
@@ -141,17 +143,18 @@ def requests_work(text):
 def prompt(path, data, session):
     raw = data["prompt"].lower()
     text = " ".join(raw.split())
-    if STOP.fullmatch(text):
-        path.unlink(missing_ok=True)
-        return
     state = openwork.read_json(path, LIMIT)
+    owner = state and state.get("session") == session
+    if STOP.fullmatch(text):
+        if owner:
+            path.unlink(missing_ok=True)
+        return
     if requests_work(raw):
         if not state:
             state = {"items": {}}
     elif not state or text.rstrip(".!") not in ("continue", "carry on", "resume"):
-        if state and state.get("session") == session:
-            state["session"] = None
-            save(path, state)
+        if owner:
+            print("Handle this message first, then resume open work.", GUIDE)
         return
     state.update(session=session, reminded=False, parked=False)
     save(path, state)
