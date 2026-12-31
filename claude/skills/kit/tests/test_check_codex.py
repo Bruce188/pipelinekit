@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import time
+from datetime import datetime
 
 import check_codex
 import pytest
@@ -322,6 +323,37 @@ def test_offline_report_includes_last_usage_and_waiting_work(tmp_path, monkeypat
     assert any("waiting" in msg and "builder" in msg for _, msg in got)
 
 
+@pytest.mark.parametrize(
+    "retry, day, hour, minute, source",
+    [
+        ("or try again at Dec 26th, 2026 1:15 PM.", 26, 13, 15, "reported by Codex"),
+        ("Try again at 12:05 PM.", 21, 12, 5, "reported by Codex"),
+        ("Try again later.", 21, 16, 45, "5-hour guess"),
+    ],
+)
+def test_codex_message_to_limit_record_and_report(
+    tmp_path, monkeypatch, retry, day, hour, minute, source
+):
+    astra = check_codex.astra
+    now = datetime(2026, 12, 21, 11, 45).timestamp()
+    monkeypatch.setattr(time, "time", lambda: now)
+    error = {"message": f"You've hit your usage limit. {retry}"}
+    event = json.dumps({"type": "turn.failed", "error": error})
+    _, windows, exhausted, reset = astra.parse_events(event)
+    assert exhausted
+    astra.record_limit(windows, reset)
+    until = datetime(2026, 12, day, hour, minute).timestamp()
+    record = astra.read_json(astra.state_path("astra-limit.json"))
+    assert record == {"until": until, "estimated": source == "5-hour guess"}
+    got = lines(tmp_path, monkeypatch, state("ok"), remote=False)
+    assert any(astra.when(until) in msg and source in msg for _, msg in got)
+    monkeypatch.setattr(time, "time", lambda: until + 60)
+    got = lines(tmp_path, monkeypatch, state("ok"), remote=False)
+    assert any(astra.when(until) in msg and source in msg for _, msg in got)
+    if source == "5-hour guess":
+        assert not any("cleared" in msg for _, msg in got)
+
+
 def test_last_limit_visible_offline_even_without_usage_counts(tmp_path, monkeypatch):
     astra = check_codex.astra
     until = time.time() + 86400
@@ -329,7 +361,8 @@ def test_last_limit_visible_offline_even_without_usage_counts(tmp_path, monkeypa
     got = lines(tmp_path, monkeypatch, state("ok"), remote=False)
     assert (
         "info",
-        f"Codex limit: usage window used up until {astra.when(until)}",
+        f"Codex limit: usage window used up until {astra.when(until)} "
+        "(reported by Codex)",
     ) in got
     assert not any("waiting" in msg for _, msg in got)
 
@@ -362,7 +395,10 @@ def test_offline_report_shows_the_default_and_a_cleared_limit(tmp_path, monkeypa
     astra.write_json(astra.state_path("astra-limit.json"), {"until": until})
     got = lines(tmp_path, monkeypatch, state("ok"), remote=False)
     assert ("info", "Codex settings: Codex at limit: opus (default)") in got
-    assert ("info", f"Codex limit: last reached, cleared {astra.when(until)}") in got
+    assert (
+        "info",
+        f"Codex limit: last reached, cleared {astra.when(until)} (reported by Codex)",
+    ) in got
     assert not any("waiting" in msg for _, msg in got)
 
 

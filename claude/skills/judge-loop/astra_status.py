@@ -194,6 +194,24 @@ RESET_TEXT = re.compile(
     re.I,
 )
 
+# Codex prints local time and omits the date for a reset today.
+LOCAL_RETRY = re.compile(
+    r"\btry again at (?:(\w{3} \d{1,2})(?:st|nd|rd|th), (\d{4}) )?"
+    r"(\d{1,2}:\d{2} [AP]M)\b",
+    re.I,
+)
+
+
+def local_retry(match: re.Match) -> float:
+    day, year, clock = match.groups()
+    if day:
+        date = datetime.strptime(f"{day} {year}", "%b %d %Y").date()
+    else:
+        date = datetime.fromtimestamp(time.time()).date()
+    return datetime.combine(
+        date, datetime.strptime(clock, "%I:%M %p").time()
+    ).timestamp()
+
 
 def parse_events(text: str) -> tuple[dict, dict | None, bool, float | None]:
     """Token totals, the last usage window Codex reported, and whether one of
@@ -236,6 +254,9 @@ def parse_events(text: str) -> tuple[dict, dict | None, bool, float | None]:
                     with contextlib.suppress(ValueError):  # no such date
                         parts = (int(g or 0) for g in m.groups())
                         reset = datetime(*parts, tzinfo=timezone.utc).timestamp()
+                elif m := LOCAL_RETRY.search(said):
+                    with contextlib.suppress(ValueError, OverflowError, OSError):
+                        reset = local_retry(m)
         if ev.get("type") == "turn.completed":
             u = ev.get("usage") if isinstance(ev.get("usage"), dict) else {}
             for key, name in (
@@ -336,10 +357,17 @@ def loop_base(ctx: Ctx) -> str | None:
     return bases.pop() if len(bases) == 1 else None
 
 
+def limit_stamp(limit: dict) -> str:
+    source = (
+        f"{LIMIT_HOURS}-hour guess" if limit.get("estimated") else "reported by Codex"
+    )
+    return f"{when(limit['until'])} ({source})"
+
+
 def limit_time(limit: dict) -> str:
     if limit.get("estimated"):
-        return f"reset unknown, retry at {when(limit['until'])}"
-    return f"until {when(limit['until'])}"
+        return f"reset unknown, retry at {limit_stamp(limit)}"
+    return f"until {limit_stamp(limit)}"
 
 
 def should_wait(st: dict) -> bool:

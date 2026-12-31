@@ -118,9 +118,12 @@ def check_codex(c) -> None:
         c.add(
             "codex", "info", f"Codex limit: usage window used up {astra.limit_time(st)}"
         )
-    elif until and until <= time.time():  # the last limit seen, already cleared
+    elif until and until <= time.time():
+        label = "retry time passed" if st.get("estimated") else "last reached, cleared"
         c.add(
-            "codex", "info", f"Codex limit: last reached, cleared {astra.when(until)}"
+            "codex",
+            "info",
+            f"Codex limit: {label} {astra.limit_stamp(st)}",
         )
     if st.get("settings"):
         c.add("codex", "info", f"Codex settings: {st['settings']}")
