@@ -40,6 +40,8 @@ Checks: `python3 -m pytest -q claude/hooks/tests claude/skills/kit/tests claude/
 
 ## Judging
 
+Plan, build and fix on GPT-6.3 Astra through Codex. At the usage limit, go on with Opus by default.
+
 Judge to 10: the guard hooks and git hooks (`bash-guard.py`, `block-bare-repo-markers.py`, `never-stage.txt`, `filesize.py`, `mergecheck.py`, `pr_merge_guard.py`, `gitconfigguard.py`, the `commit-msg`, `pre-commit`, `pre-merge-commit` and `pre-push` hooks), the permission and sandbox rules the installer writes into `settings.json`, and anything else that decides what an agent may run, stage or push.
 
 High risk: claude/hooks/bash-guard.py, claude/hooks/block-bare-repo-markers.py, claude/hooks/filesize.py, claude/hooks/mergecheck.py, claude/hooks/pr_merge_guard.py, claude/hooks/gitconfigguard.py, claude/config/never-stage.txt, claude/config/settings.template.json, claude/git-hooks/, scripts/install.sh, claude/skills/ship/ship.py, claude/skills/ship/ship_gates.py, claude/skills/ship/ship_judged.py, claude/skills/ship/ship_base.py, claude/agents/, claude/skills/judge-loop/loop*.py
