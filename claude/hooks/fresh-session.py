@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import hashlib
 import heapq
 import json
 import os
@@ -289,7 +290,16 @@ def job_events(data):
                 yield entry
 
 
-def reusable(cache, initial):
+def checkpoint_sample(path, offset):
+    """Detect in-place rewrites without rereading the entire prefix."""
+    with open(path, "rb") as stream:
+        first = stream.read(min(offset, 4096))
+        stream.seek(max(len(first), offset - 4096))
+        last = stream.read(offset - stream.tell())
+    return hashlib.sha256(first + last).hexdigest()
+
+
+def reusable(cache, initial, path):
     """Only resume a well-formed checkpoint of this append-only transcript."""
     if not isinstance(cache, dict):
         return False
@@ -300,7 +310,9 @@ def reusable(cache, initial):
         and valid(cache.get("size"))
         and cache["offset"] <= cache["size"] <= initial.st_size
         and (
-            cache["size"] < initial.st_size or cache.get("mtime") == initial.st_mtime_ns
+            cache.get("sample") == checkpoint_sample(path, cache["offset"])
+            if cache["size"] < initial.st_size
+            else cache.get("mtime") == initial.st_mtime_ns
         )
     ):
         return False
@@ -681,9 +693,11 @@ def main():
         return
     saved = last_suggestion(state) or {}
     cache = saved.get("scan")
-    session = Session(cache.copy() if reusable(cache, initial) else {})
+    session = Session(cache.copy() if reusable(cache, initial, path) else {})
     result = scan(path, end, session=session)
     cache = session.cache
+    if cache and "sample" not in cache:
+        cache["sample"] = checkpoint_sample(path, cache["offset"])
     current = os.stat(path)
     if (
         not os.path.samestat(initial, current)

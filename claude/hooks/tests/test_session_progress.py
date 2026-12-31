@@ -123,3 +123,10 @@ def test_invalid_checkpoint_rebuilds_without_asking_again(home, tmp_path):
     state.write_text(json.dumps(saved))
     append(path, prompt("next"), call(140000))
     assert "decision" not in run(home, path)
+
+
+def test_longer_rewrite_discards_jobs(home, tmp_path):
+    path = transcript(tmp_path, prompt("old"), call(20000, background("job")))
+    assert run(home, path) is None
+    transcript(tmp_path, prompt("new", "x" * 500), call(20000), call(150000))
+    assert run(home, path)["decision"] == "block"
