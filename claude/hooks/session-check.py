@@ -462,6 +462,21 @@ def main():
     try:
         data = hook_input()
         source = data.get("source")
+        if source in ("startup", "resume"):
+            sys.dont_write_bytecode = True
+            with contextlib.suppress(
+                ImportError,
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+                OverflowError,
+            ):
+                import carry
+
+                if note := carry.reminder(data.get("cwd") or os.getcwd()):
+                    out.say(None, note)
         if source == "resume":
             out.say(None, RESUMED)
             return

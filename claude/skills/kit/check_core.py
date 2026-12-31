@@ -788,6 +788,22 @@ def probe(c: Check) -> None:
                 [("empty input", "allow", hook(rel, [], "{}", plain))],
             )
 
+        rel = "hooks/carry.py"
+        if rel not in c.broken:
+            results = []
+            for event in ("UserPromptSubmit", "Stop"):
+                data = json.dumps(
+                    dict(
+                        hook_event_name=event,
+                        session_id="probe",
+                        cwd=plain,
+                        prompt="What is open?",
+                    )
+                )
+                rc, out, _ = run([c.path(rel)], stdin=data, env=env, cwd=plain)
+                results.append((event, "silent", session_decision(rc, out)))
+            probe_results(c, "carry.py", results)
+
         # The session-start check runs the installed check.py in quick mode.
         rel = "hooks/session-check.py"
         if rel not in c.broken and os.path.isfile(c.path("skills/kit/check.py")):

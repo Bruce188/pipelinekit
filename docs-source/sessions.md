@@ -6,6 +6,16 @@ diataxis: explanation
 
 When Claude starts a side session in Claude Code Desktop, it appears under the starting session in the sidebar. Finished sessions can pile up there, making it hard to see which ones still need attention.
 
+## Working through open issues and pull requests
+
+Say “Work through the open issues and pull requests.” Claude keeps going in that session. A question or a single fix does not start a run. Say “stop” to end it. To disable it for a project, put `Carry on: off` on its own line in the project's CLAUDE.md.
+
+Independent builds and fixes start together in Codex cloud when available and allowed. Otherwise Claude explains why and uses the usual builder. It checks each finished run and branch, opens a draft pull request or tells you why it couldn't, and follows the usual test, judge, token and merge rules. After two identical results for one step it leaves that item and reports it. At the end it lists your decisions once, including releases, tags, production deploys, issue closures and unanswered questions.
+
+When only cloud runs, CI or usage resets remain, you get one line with the reason and next check time. Claude waits in the foreground or uses a wake in the same session. If the host supports neither, it tells you. It never schedules a local session.
+
+The hooks keep progress in the kit's state directory, keyed by checkout. A new session sees the next step. Run `python3 ~/.claude/hooks/carry.py status` to see the list. The session checks GitHub and cloud results itself. The Stop hook can remind it once per update and always yields on a repeated Stop.
+
 ## When Claude archives one
 
 Claude only archives side sessions it started. It acts without asking you first, in the same turn it learns that either condition holds.
