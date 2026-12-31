@@ -68,6 +68,12 @@ def reserve(repo, pr, config):
         risk in ("M", "H") for r in rounds for risk in r.get("risk", {}).values()
     )
     final = "strongest" in rounds[-1]["scores"]
+    if final and (
+        rounds[-1]["scores"]["strongest"] != 10
+        or rounds[-1].get("blocking")
+        or rounds[-1].get("read", {}).get("strongest", "full") != "full"
+    ):
+        raise ValueError("final pass did not approve this head")
     fix = p.get("fix_batch")
     if (
         critical
@@ -78,7 +84,7 @@ def reserve(repo, pr, config):
             p["timing"] == "per-step"
             and (p.get("explicit") or p["group"] == "important")
         )
-    ) and (not final or rounds[-1].get("blocking")):
+    ) and not final:
         raise ValueError("final pass required before merge")
     if fix and not any(
         r["commit"] == repo.head and set(r["scores"]) - {"strongest"}

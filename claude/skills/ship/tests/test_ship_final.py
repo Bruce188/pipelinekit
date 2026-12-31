@@ -192,3 +192,22 @@ def test_new_important_rule_before_merge(sb):
     sb.git("config", "--local", "pipelinekit.roles", json.dumps({"paths": ["app.py"]}))
     done = sb.ship("merge")
     assert done.returncode != 0 and not sb.calls("pr merge")
+
+
+def test_failed_final_cannot_merge_on_retry(sb):
+    prepare(sb, critical=["app.py"])
+    sb.judged(
+        outcome="budget",
+        project={
+            "timing": "per-deploy",
+            "group": "ordinary",
+            "roles": {"final": "fable"},
+        },
+        rounds=[
+            {"n": 1, "commit": sb.head(), "scores": {"general": 10}},
+            {"n": 2, "commit": sb.head(), "scores": {"general": 10, "strongest": 9}},
+        ],
+    )
+    for _ in range(2):
+        assert sb.ship("merge", "--stay").returncode != 0
+    assert not sb.calls("pr merge")
