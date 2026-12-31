@@ -222,3 +222,24 @@ def test_merge_error_after_server_success(sb):
     done = sb.ship("merge", "--stay", "--settle", "0")
     assert done.returncode == 0 and sb.calls("pr merge")
     assert "#7" in batch(sb, "deploy", code=1)
+
+
+def test_inflight_step_counts_toward_limit(sb):
+    import sqlite3
+
+    prepare(sb, steps=1)
+    assert sb.ship("merge", "--stay").returncode == 0
+    with sqlite3.connect(sb.work / ".git/pipelinekit-final.sqlite") as db:
+        db.execute("UPDATE steps SET status='merging', batch=NULL")
+    sb.change("another.py", "a", "b")
+    sb.state(pr=sb.pr(number=8))
+    sb.passed()
+    sb.judged(
+        project={
+            "timing": "per-deploy",
+            "group": "ordinary",
+            "roles": {"final": "fable"},
+        }
+    )
+    assert sb.ship("merge", "--stay").returncode != 0
+    assert len(sb.calls("pr merge")) == 1

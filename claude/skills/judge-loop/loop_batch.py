@@ -95,6 +95,9 @@ def reserve(repo, pr, config):
         return None
     with closing(database()) as db, db:
         db.execute("BEGIN IMMEDIATE")
+        active = db.execute("SELECT pr FROM steps WHERE status='merging'").fetchone()
+        if active:
+            raise ValueError(f"merge of #{active['pr']} is still pending")
         if not fix and due(db, config):
             raise ValueError("waiting changes need a final pass before another step")
         if (
