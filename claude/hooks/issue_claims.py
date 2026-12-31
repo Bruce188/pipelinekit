@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import re
@@ -186,7 +185,10 @@ class Issue:
     def edit(self, number, text):
         route = f"issues/comments/{number}"
         if text is None:
-            self.api(route, "-X", "DELETE")
+            try:
+                self.api(route, "-X", "DELETE")
+            except ToolError:
+                self.api(route, "-X", "DELETE", missing_ok=True)
         else:
             self.api(route, "-X", "PATCH", "-f", "body=" + MARK + text)
 
@@ -263,8 +265,10 @@ class Issue:
             if not winner:
                 return blocked("unconfirmed claim")
             if winner[0] != mine:
-                with contextlib.suppress(ToolError):
+                try:
                     self.edit(mine, None)
+                except (ToolError, ValueError, OSError):
+                    return blocked(f"{winner[1]} Could not remove the losing note.")
                 return blocked(winner[1])
             if old:
                 self.edit(old, text)

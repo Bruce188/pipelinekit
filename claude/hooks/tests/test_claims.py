@@ -34,6 +34,10 @@ if route == "pulls/99":
     sys.exit(1)
 if "-X" in args:
     method = args[args.index("-X")+1]
+    if method == "DELETE" and s.get("fail_delete"):
+        s["fail_delete"] = False
+        file.write_text(json.dumps(s))
+        sys.exit(1)
     if s.get("denied"):
         sys.exit("private error")
     if method == "POST":
@@ -558,3 +562,11 @@ def test_invalid_branch_cannot_claim(kit, target):
     s, call = kit
     call("claim", target, status=1)
     assert not s["notes"]
+
+
+def test_failed_cleanup_does_not_revive_loser(kit):
+    s, call = kit
+    s.update(race=10, fail_delete=True)
+    call("claim", BRANCH, status=1)
+    call("release", "fix/42-other")
+    assert "clear" in call("check")
