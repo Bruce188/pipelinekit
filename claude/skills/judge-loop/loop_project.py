@@ -25,6 +25,10 @@ def settings():
     config = json.loads(p.stdout)
     if not isinstance(config, dict):
         raise ValueError("invalid project settings")
+    for key in RULES:
+        values = config.get(key, [])
+        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            raise ValueError(f"invalid {key} rules")
     for group in ("ordinary", "important"):
         resolve(config, group)
     return config
@@ -89,6 +93,7 @@ def resolve(config, group, limited=False):
     if (
         not isinstance(judges, list)
         or not judges
+        or not all(isinstance(j, str) for j in judges)
         or len(set(judges)) != len(judges)
         or not set(judges) <= {"astra", "opus"}
     ):
@@ -111,7 +116,12 @@ def describe(config, groups=("ordinary", "important")):
         note = f" ({p['fallback']})" if "fallback" in p else ""
         yield f"{group}: {p['preset']}{note} {roles} timing={p['timing']}"
     yield "important rules: " + (
-        " ".join(f"{k}={','.join(config[k])}" for k in RULES if config.get(k)) or "none"
+        " ".join(
+            f"{k}={','.join(config[k])}"
+            for k in RULES
+            if k != "critical" and config.get(k)
+        )
+        or "none"
     )
 
 
@@ -162,6 +172,11 @@ def important(config, paths):
     return ""
 
 
+def recheck(policy, paths):
+    if policy.get("group") == "ordinary" and important(policy.get("rules", {}), paths):
+        raise ValueError("the change now matches the important rules")
+
+
 def start(kind, ctx, base, panel, switches, args):
     from loop_start import Exit, changed_rows, clean, say
 
@@ -174,6 +189,7 @@ def start(kind, ctx, base, panel, switches, args):
         p = resolve(config, "important" if why else "ordinary")
     except ValueError as e:
         raise Exit(2, f"Refused: {e}. Next: check loop_project.py.") from None
+    p["rules"] = {k: config[k] for k in RULES if config.get(k)}
     p["critical"] = config.get("critical", [])
     p["plan"] = args.plan_id or args.plan_loop or ""
     if kind == "build" and p["timing"] == "per-plan" and not p["plan"]:

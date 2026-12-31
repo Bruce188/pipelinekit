@@ -112,3 +112,22 @@ def test_before_build(sb):
     assert "builder=opus" in configure("--select", "cash/order.py").splitlines()[0]
     assert "builder=astra" in configure("--select", "app.py").splitlines()[0]
     assert "references/project.md" in (HERE / "SKILL.md").read_text()
+
+
+def test_recorded_limit(sb):
+    sb.fake_codex()
+    configure("--preset", "astra")
+    home = sb.claude_home
+    (home / "state").mkdir(parents=True, exist_ok=True)
+    (home / "state/astra-limit.json").write_text('{"until": 9999999999}')
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    assert "limit" in record(sb)["fallback"]
+
+
+def test_new_important_path_needs_new_selection(sb):
+    configure("--preset", "claude", "--paths", "cash/")
+    sb.start_build()
+    sb.change("cash/order.py")
+    run = sb.run("brief")
+    assert run.code == 2 and "important" in run.out

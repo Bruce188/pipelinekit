@@ -113,3 +113,49 @@ def test_plan_boundary_and_new_critical_rule(sb):
     )
     out = batch(sb, "plan", "one", code=1)
     assert "Critical changes waiting: #7" in out and "+new" in out
+
+
+def test_unconfigured_deploy_leaves_no_files(sb):
+    batch(sb, "deploy")
+    assert not (sb.work / ".git/pipelinekit-final.sqlite").exists()
+
+
+def test_limit_starts_batch_and_holds_next_merge(sb):
+    prepare(sb, steps=1)
+    first = sb.ship("merge", "--stay")
+    assert "Batch: " in first.stdout
+    sb.change("another.py", "a", "b")
+    sb.passed()
+    sb.judged(
+        project={
+            "timing": "per-deploy",
+            "group": "ordinary",
+            "roles": {"final": "fable"},
+        }
+    )
+    assert sb.ship("merge").returncode != 0
+    assert len(sb.calls("pr merge")) == 1
+
+
+def test_blocked_fix_needs_two_rounds(sb):
+    prepare(sb)
+    assert sb.ship("merge", "--stay").returncode == 0
+    token = batch(sb, "deploy", code=1).split("Batch: ")[1].splitlines()[0]
+    batch(sb, "save", token, answer(sb, True), code=3)
+    (sb.work / "answer.json").unlink()
+    sb.change("fix.py", "a", "b")
+    sb.passed()
+    project = {
+        "timing": "per-deploy",
+        "group": "ordinary",
+        "roles": {"final": "fable"},
+        "fix_batch": token,
+    }
+    final = {"n": 1, "scores": {"strongest": 10}, "commit": sb.head()}
+    sb.judged(project=project, rounds=[final])
+    assert sb.ship("merge").returncode != 0
+    batch(sb, "deploy", code=3)
+    first = {"n": 1, "scores": {"general": 10}, "commit": sb.head()}
+    sb.judged(project=project, rounds=[first, dict(final, n=2)])
+    assert sb.ship("merge").returncode == 0
+    batch(sb, "deploy")

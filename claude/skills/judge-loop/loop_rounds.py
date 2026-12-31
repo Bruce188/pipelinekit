@@ -399,6 +399,14 @@ def cmd_brief(args):
     moved = False
     if loop.kind == "build":
         work, moved = build_work(loop, n)
+        if st.get("project", {}).get("rules"):
+            paths = [row[0] for row in changed_rows(ctx, work["base_sha"])[0]]
+            try:
+                loop_project.recheck(st["project"], paths)
+            except ValueError as exc:
+                raise Exit(
+                    2, f"Refused: {exc}. Next: abandon and restart the build."
+                ) from None
         if st.get("stack"):
             check_criteria(loop)
             work["heads"] = stack_heads(loop)
