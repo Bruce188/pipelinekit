@@ -206,3 +206,16 @@ def test_stack_record_tracked_in_other_worktree(sb):
         str(path.relative_to(sb.work)),
     )
     assert status(sb)["judged"]["state"] == "pass"
+
+
+def test_binary_conflict_kept_ours(sb):
+    change(sb, "auth.bin", "ours\0")
+    sb.judged()
+    sb.git("checkout", "main")
+    change(sb, "auth.bin", "theirs\0")
+    sb.git("push", "-q")
+    sb.git("checkout", BRANCH)
+    sb.git("merge", "-Xours", "main")
+    result = status(sb)["judged"]
+    assert result["state"] == "fail", result
+    assert "1 file" in result["detail"] and "loop.py start build" in result["detail"]

@@ -75,7 +75,6 @@ def measure(repo, sha, head, base):
     if not total.isdigit():
         raise ValueError("git rev-list gave no count")
     before = int(total)
-    # Like loop_budget.build_change, ignore a run of clean base merges.
     flags = (
         "--no-renames",
         "--no-ext-diff",
@@ -83,34 +82,41 @@ def measure(repo, sha, head, base):
         "--no-color",
         "--ignore-submodules=none",
     )
-    merges = git(
-        "log",
-        "--merges",
-        "--remerge-diff",
-        "--format=%x00",
-        "--name-only",
-        "--no-show-signature",
-        *flags,
-        *span,
-    )
-    if merges.count("\0") == before and not merges.strip("\0\n"):
-        return before, "0 files, 0 lines since", True
-
+    merges = git("log", "--merges", "-1", "--format=%H", "--no-show-signature", *span)
+    conflicts = set()
     left = sha
     if base and merges:
         # Reconstruct the judged tree with just the base changes actually
         # merged in. Conflict markers make even a one-sided resolution count.
         common = git("merge-base", head, ref)
-        rc, out, err = repo.try_git("merge-tree", "--write-tree", sha, common)
-        left = out.partition("\n")[0]
+        rc, out, err = repo.try_git(
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "-z",
+            "--no-messages",
+            sha,
+            common,
+        )
+        left, _, paths = out.partition("\0")
+        if rc == 1:
+            conflicts = set(paths.split("\0")) - {""}
+            if not conflicts:
+                raise ValueError("git merge-tree gave no paths for conflicts")
         if rc not in (0, 1) or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", left):
             raise ValueError(git_said(err or out, rc))
 
     diff = git("diff", "--raw", "--numstat", "-z", *flags, left, head, "--")
     rows, subs = diff_rows(diff)
+    # Binary and modify/delete conflicts can keep our blob unchanged.
+    # A missing diff for a conflicted path gives no reliable line count.
+    missing = conflicts.difference(p for p, _, _ in rows)
+    rows.extend((path, None, None) for path in missing)
     lines = sum((a or 0) + (d or 0) for _, a, d in rows)
     measured = count(lines, "line")
-    if any(a is None for _, a, _ in rows):
+    if missing:
+        measured = "no line count for conflict resolutions"
+    elif any(a is None for _, a, _ in rows):
         measured = "no line count for binary files"
     size = f"{count(len(rows), 'file')}, {measured} since"
     return before, size, exempt(rows, subs)
