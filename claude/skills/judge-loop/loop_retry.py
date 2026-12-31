@@ -474,14 +474,17 @@ HELD_FIELDS = ("problem", "evidence", "fix", "check", "kind", "label", "about", 
 
 def problem_identity(role, item):
     words = " ".join(item["problem"].casefold().split())
-    named = places(item.get("evidence", ""))
-    # places already includes the bare step alongside its document-qualified form.
-    named = frozenset(
+    return role, item.get("pr"), words, places(item.get("evidence", ""))
+
+
+def same_steps(named):
+    # Ignore the plan qualifier for equality, but keep it in apart() so
+    # plan.md step 1 and deploy.md step 1 still conflict.
+    return frozenset(
         spot
         for spot in named
         if not (spot[0] == "document step" and spot[1].startswith("plan.md "))
     )
-    return role, item.get("pr"), words, named
 
 
 def spots(named):
@@ -508,10 +511,10 @@ def match_of(role, entry, item, same_id, exact):
         prior = problem_identity(role, text)
         if prior[:3] != identity[:3]:
             continue
-        if prior[3] == identity[3]:
+        if same_steps(prior[3]) == same_steps(identity[3]):
             if prior[3] or same_id:
                 return 2
-        elif spots(prior[3]) == spots(identity[3]) and (
+        elif spots(same_steps(prior[3])) == spots(same_steps(identity[3])) and (
             same_id
             or not (exact or (text is item and "primary" in item.get("held_texts", {})))
         ):
@@ -796,8 +799,8 @@ def refusal_key(items, groups, held, shown, claimed, given):
             prior = problem_identity(owner, text)
             if prior[:3] != identity[:3]:
                 continue
-            if spots(prior[3]) == spots(identity[3]):
-                same[key] = prior[3] == identity[3]
+            if spots(same_steps(prior[3])) == spots(same_steps(identity[3])):
+                same[key] = same_steps(prior[3]) == same_steps(identity[3])
             elif not (prior[3] and identity[3]):
                 compatible.add(key)
             elif key == f"{owner}:{held['id']}" and key in shown:

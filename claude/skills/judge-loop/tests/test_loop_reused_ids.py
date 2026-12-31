@@ -86,3 +86,14 @@ def test_moving_problem_to_settled_id_leaves_old_text_settled(sb):
     prompt = next_brief(sb, 4)
     assert other["problem"] in prompt
     assert SQL["problem"] not in prompt and TOKEN["problem"] not in prompt
+
+
+def test_part_keeps_steps_in_different_documents(sb):
+    sb.start_build()
+    first = dict(SQL, evidence="plan.md step 1")
+    assert sb.judge({"general": result(8, [first])}).code == 1
+    next_brief(sb, 2)
+    second = dict(first, evidence="deploy.md step 1")
+    assert sb.save("general", result(9, [second], read="part")).code == 0
+    assert sb.run("round").code == 1
+    assert len(loop.serious_open(sb.state())) == 2
