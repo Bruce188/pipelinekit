@@ -8,6 +8,7 @@ import os
 import shlex
 
 import loop_green
+import loop_project
 import loop_state
 import loop_tiers  # noqa: F401 - binds the module: loop.loop_tiers
 from loop_closed import *
@@ -132,7 +133,7 @@ def last_text(st, rel, judge, m):
 
 def start_of(agents, role, model):
     """The agent that starts a judge on the model judge_model chose."""
-    if role == "codex":
+    if model == "codex":
         return "codex"
     if agents == "kit":
         return "kit-strong-judge" if model == "fable" else "kit-judge"
@@ -159,7 +160,7 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
     m = last_seen(st, role)
     if role == "strongest":
         lines.append(STRONG_SCOPE)
-        if model == "opus":
+        if model == "opus" and m:
             lines.append(RECHECK.format(m=m))
     elif "strongest" in st["panel"]:
         lines.append(CHEAP_SCOPE)
@@ -386,6 +387,10 @@ def cmd_brief(args):
         raise Exit(3, spent_line(st))
     brief_check(loop)
     agents = args.agents or st["agents"]
+    if "project" in st:
+        loop_project.fallback(st["project"], args.codex_limited)
+        if "fallback" in st["project"]:
+            say("Claude fallback: " + st["project"]["fallback"])
     check_agents(ctx, agents, "brief", st["panel"])
     check_codex(st["switches"], st["base"], "loop.py abandon and loop.py start again.")
     plan = brief_inputs(loop, agents)
@@ -394,6 +399,14 @@ def cmd_brief(args):
     moved = False
     if loop.kind == "build":
         work, moved = build_work(loop, n)
+        if st.get("project", {}).get("rules"):
+            paths = [row[0] for row in changed_rows(ctx, work["base_sha"])[0]]
+            try:
+                loop_project.recheck(st["project"], paths)
+            except ValueError as exc:
+                raise Exit(
+                    2, f"Refused: {exc}. Next: abandon and restart the build."
+                ) from None
         if st.get("stack"):
             check_criteria(loop)
             work["heads"] = stack_heads(loop)
@@ -512,12 +525,12 @@ def cmd_brief(args):
             start += ", effort high"
         say(f"Start: {start}")
         say(f"Model: {model} ({why})")
-        if role == "codex":
+        if model == "codex":
             say(CODEX_SENTENCE)
         say(f"Repository: {clean(ctx.root, 4096)}")
         say(f"Answer file: {loop.rel}/judge/in/r{n}_{role}.txt")
         prompt = judge_prompt(loop, role, n, modes[role], agents, rows, model)
-        if role == "codex":
+        if model == "codex":
             # codex writes the answer file itself: no judge text passes the shell
             loop.write(f"judge/in/r{n}_codex.prompt.txt", prompt + "\n")
             root, answer, source = (
@@ -528,8 +541,13 @@ def cmd_brief(args):
                     loop.path(f"judge/in/r{n}_codex.prompt.txt"),
                 )
             )
+            options = (
+                "-m gpt-6.3-astra -c model_reasoning_effort=max "
+                if st.get("project")
+                else ""
+            )
             say(
-                f"Run: codex exec --sandbox read-only --cd {root} "
+                f"Run: codex exec {options}--sandbox read-only --cd {root} "
                 f"--output-last-message {answer} - < {source}"
             )
         say(f"----- brief {role} r{n} -----")
@@ -568,6 +586,11 @@ def configure_brief(sub):
     sub.add_argument("--agents", choices=("kit", "fallback"), help=AGENTS_HELP)
     sub.add_argument(
         "--fix-tokens", dest="fix_tokens", help="tokens of the fix pass before it"
+    )
+    sub.add_argument(
+        "--codex-limited",
+        action="store_true",
+        help="use Claude for remaining Astra roles after a Codex limit",
     )
     add_usage_flags(sub)
 
@@ -701,6 +724,10 @@ def cmd_save(args):
         "mode": mode,
         "labels": 1,
     }
+    if "project" in st:
+        model = pending["models"][role]["model"]
+        meta["model"] = "astra" if model == "codex" else model
+        meta["roles"] = st["project"]["roles"]
     if result is not None:
         meta["read"] = result["read"]
     if tokens is not None:
@@ -1025,6 +1052,8 @@ def cmd_round(args):
     was_final = st.get("final")
     final_line = count_round(loop, results)
     rnd = st["rounds"][-1]
+    if "project" in st:
+        rnd["project"] = st["project"]
     rnd["labels"] = label_counts(st)
     if not final_line and not was_final:
         rescope(loop)
@@ -1044,6 +1073,12 @@ def cmd_round(args):
     loop.check_size(after)
     write_scorecard(loop)
     write_followups(loop)
+    if "project" in st and loop.kind == "build" and st["outcome"] in ("done", "budget"):
+        if "strongest" in rnd["scores"]:
+            rnd["final_status"] = "reviewed"
+        elif st["project"]["timing"] != "per-step":
+            rnd["final_status"] = "waiting"
+            say("Waiting for a final pass after merge.")
     log_round(loop, rnd)
     loop.save(after)
     say(progress_line(st))

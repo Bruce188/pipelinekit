@@ -67,6 +67,9 @@ def judge_tokens(rnd):
 
 def round_record(rnd):
     return {
+        **rnd.get("project", {}),
+        **({"final_status": rnd["final_status"]} if "final_status" in rnd else {}),
+        **({"models": rnd["models"]} if "project" in rnd else {}),
         "round": rnd["n"],
         "labels": rnd["labels"],
         "judge_tokens": judge_tokens(rnd),

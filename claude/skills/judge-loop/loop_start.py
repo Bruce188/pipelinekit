@@ -12,6 +12,7 @@ import subprocess
 import unicodedata
 from pathlib import Path
 
+import loop_project
 import loop_state
 from loop_budget import *
 from loop_state import *
@@ -1011,6 +1012,7 @@ def cmd_start(args):
     check_agents(ctx, args.agents, "start")
     forced = "full" if stack else ("" if args.panel == "auto" else args.panel)
     panel, reason = choose_panel(kind, forced, switches, size)
+    policy = loop_project.start(kind, ctx, base_sha, panel, switches, args)
     # the project's agents were looked at above; once, so each note shows once
     check_roles(panel)
     check_codex(switches, base, "the same command.")
@@ -1027,6 +1029,7 @@ def cmd_start(args):
     moved = move_aside(loop) if old else ""
     scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
     loop.st = new_state(
+        **policy,
         scope=scope,
         kind=kind,
         name=name,
@@ -1191,6 +1194,9 @@ def stack_args(args, loop_stack):
 
 
 def configure_start(sub):
+    sub.add_argument("--select", nargs="+", help="expected paths for a plan")
+    sub.add_argument("--plan-id", help="shared name for steps of one plan")
+    sub.add_argument("--fix-batch", help="blocked batch ID this build fixes")
     sub.add_argument(
         "loop_kind", choices=KINDS, metavar="plan|build", help="the kind of loop"
     )

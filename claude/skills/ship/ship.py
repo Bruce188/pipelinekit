@@ -116,9 +116,34 @@ def report(repo, pr, gates):
     }
 
 
+def final_check(repo, pr, preview=False):
+    if repo.try_git("config", "--local", "--get", "pipelinekit.roles")[0] == 1:
+        return None, None, None
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "judge-loop"))
+    try:
+        import loop_batch
+
+        config = loop_batch.loop_project.settings()
+        return loop_batch, config, loop_batch.reserve(repo, pr, config, preview)
+    except Exception as exc:
+        raise ToolError(f"final pass check failed: {exc}") from exc
+    finally:
+        sys.path.pop(0)
+
+
+def final_preflight(repo, pr, gates):
+    if not pr or verdict(gates[:-1]):
+        return
+    try:
+        final_check(repo, pr, preview=True)
+    except ToolError as exc:
+        gates.insert(-1, gate("final", "fail", clean(str(exc))))
+
+
 def cmd_status(args, repo):
     pr = repo.pr()
     gates = evaluate(repo, pr, args.allow_no_checks, args.base or "")
+    final_preflight(repo, pr, gates)
     numbers, lines, error = waiting(repo, pr)
     if args.json:
         found = {"waiting": numbers, "waiting_error": error}
@@ -504,7 +529,22 @@ def finish(args, repo, pr, head_due=False):
             print(f"  {hint}")
         print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}")
         return verdict([again])
+    loop_batch, config, step = final_check(repo, pr)
     rc, out, err = repo.gh(*cmd, timeout=120)
+    if step is not None:
+        if rc:
+            # A lost response can follow a successful merge. Keep the reservation
+            # until GitHub confirms what happened to this exact head.
+            remote = repo.gh_json("pr", "view", number, "--json", "state,headRefOid")
+            if remote.get("headRefOid") != repo.head or remote.get("state") not in (
+                "OPEN",
+                "CLOSED",
+                "MERGED",
+            ):
+                raise ToolError(f"cannot confirm merge of #{number}, deploy held")
+            if remote["state"] == "MERGED":
+                rc = 0
+        loop_batch.finish(step, rc == 0, config)
     if rc:
         why = said(err or out, rc).rstrip(".")
         print(f"Not merged: gh pr merge failed: {why}.{undrafted}")
@@ -526,6 +566,7 @@ def finish(args, repo, pr, head_due=False):
 def cmd_merge(args, repo):
     pr = repo.pr()
     gates = evaluate(repo, pr, args.allow_no_checks)
+    final_preflight(repo, pr, gates)
     before_ci = gates[:-1]
     if verdict(before_ci) == 0 and not args.dry_run:
         ci, seen = wait_for_ci(repo, args.timeout, args.grace, args.allow_no_checks)

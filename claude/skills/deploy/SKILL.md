@@ -19,6 +19,8 @@ Read only the reference for the detected provider. If more than one matches, or 
 
 ## 2. Rules for every provider
 
+Before any production migration, deploy, promotion or rollback, run `python3 "${CLAUDE_SKILL_DIR}/../judge-loop/loop_batch.py" deploy` in the same project clone used to merge the steps. Exit 1 requires the final pass in the judge-loop skill’s `references/project.md`. Stop on every other error. Repeat the gate immediately before going live. Proceed only on exit 0.
+
 1. **Preflight auth.** Run the provider's whoami or account command first. If it fails, stop and ask the user to log in from their own terminal. Never run `login` yourself, and never switch the team, project, environment or subscription without being told to.
 2. **Production only on explicit user intent.** Default to preview or staging. "Deploy" alone means preview. Treat "ship to prod", "promote", or a production rollback as the explicit intent.
 3. **Secrets never go in argv or chat.** Don't echo tokens or env values, and don't put a secret value on a command line that you run, because it ends up in the transcript and the shell history. Use the provider's stdin or file option, or give the user the command to run with the value filled in themselves. Never commit `.vercel/`, `.railway/`, `.env*`, or anything else with credentials in it.
