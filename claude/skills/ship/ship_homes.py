@@ -19,7 +19,7 @@ ROOT = r"(?:/(?:Users|home)/|[A-Za-z]:\\+Users\\+)"
 # or at that slash. Keep the separator outside the first match.
 PATH = (
     r"(?P<path>"
-    rf"{ROOT}[\w.-]+?(?=[+|]?{ROOT}|\s+(?:and\s+)?[A-Za-z]:\\+Users\\+)"
+    rf"{ROOT}[\w.-]+?(?=[+]?{ROOT}|\s+(?:and\s|{ROOT}))"
     r"|"
     rf"(?:[\\/]+(?:wsl\$|wsl\.localhost)[\\/]+{PART}|{SHARE})?"
     r"(?:(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])[\\/]+(?i:Users|Documents and Settings)"
@@ -36,7 +36,7 @@ PATH = (
 )
 
 HOME = re.compile(START + PATH)
-NEIGHBOUR = re.compile(r"[+]?" + PATH)
+NEIGHBOUR = re.compile(PATH)
 
 
 def find_homes(text, start=0, stop=None):

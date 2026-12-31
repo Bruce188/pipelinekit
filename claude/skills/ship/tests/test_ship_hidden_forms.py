@@ -49,3 +49,17 @@ def test_file_home_at_line_break(root, prefix):
     text = prefix + "file://" + root
     assert hider.hide(text + "Nolvik\nnext") == prefix + "~\nnext"
     assert hider.hide(text + "Luma\n> Fendrix on") == prefix + "~ on"
+
+
+@pytest.mark.parametrize("root", ["/Users/", "/home/"])
+def test_file_home_followed_immediately_by_home(root):
+    text = "src/a+file://" + root + "Mivra" + root + "Nolvik"
+    assert Hider(names=[]).hide(text) == "src/a+~~"
+
+
+@pytest.mark.parametrize(
+    "tail", [" and https://x.example/a", " and code()", " and src/a"]
+)
+def test_windows_home_before_prose(tail):
+    text = r"src/a+file://C:\Users\Mivra" + tail
+    assert Hider(names=[]).hide(text) == "src/a+~" + tail

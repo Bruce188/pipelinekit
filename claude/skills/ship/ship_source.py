@@ -2,6 +2,8 @@
 
 import re
 
+from ship_homes import NEIGHBOUR
+
 HOME_LEFT = re.compile(
     r"[\\/](?:home|users|documents and settings)[\\/]+[^\\/\s]", re.I
 )
@@ -43,6 +45,10 @@ def adjacent_homes(text, home):
         path = home.match(cell)
         # A name at a line break can continue on the next line.
         if path and path.end() == len(cell) and stop and stop[0] in ("\r", "\n"):
+            continue
+        # Mask concatenated homes together in the normal scan. Replacing
+        # only the first one here would erase the next one's left boundary.
+        if path and NEIGHBOUR.match(cell, path.end()):
             continue
         if path and (path.end() == len(cell) or cell[path.end()] in "/\\"):
             matches.append((scheme.start(), start + path.end(), "~", "a home folder"))
