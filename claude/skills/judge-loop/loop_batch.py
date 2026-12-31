@@ -144,6 +144,14 @@ def names(rows):
     return ", ".join(f"#{row['pr']}" for row in rows)
 
 
+def batch_id(rows):
+    digest = hashlib.sha256()
+    for r in rows:
+        digest.update(f"{r['id']}:{r['head']}:{r['model']}".encode())
+        digest.update(r["patch"])
+    return digest.hexdigest()
+
+
 def brief(db, plan, config, show_patch=True):
     pending = db.execute(
         "SELECT * FROM steps WHERE status IN ('merging','blocked')"
@@ -168,11 +176,7 @@ def brief(db, plan, config, show_patch=True):
     if critical:
         print("Critical changes waiting: " + names(critical))
     model = "fable" if any(r["model"] == "fable" for r in rows) else "opus"
-    digest = hashlib.sha256()
-    for r in rows:
-        digest.update(f"{r['id']}:{r['head']}:{r['model']}".encode())
-        digest.update(r["patch"])
-    token = digest.hexdigest()
+    token = batch_id(rows)
     db.executemany(
         "UPDATE steps SET batch=? WHERE id=?", [(token, r["id"]) for r in rows]
     )
@@ -189,9 +193,9 @@ def brief(db, plan, config, show_patch=True):
 
 def save(db, token, path):
     rows = db.execute(
-        "SELECT * FROM steps WHERE batch=? AND status='waiting'", (token,)
+        "SELECT * FROM steps WHERE batch=? AND status='waiting' ORDER BY id", (token,)
     ).fetchall()
-    if not rows:
+    if not rows or token != batch_id(rows):
         raise ValueError("no matching waiting batch")
     raw = Path(path).read_bytes()
     verdict = check_result(raw, "strongest")

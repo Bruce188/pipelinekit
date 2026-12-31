@@ -159,3 +159,29 @@ def test_blocked_fix_needs_two_rounds(sb):
     sb.judged(project=project, rounds=[first, dict(final, n=2)])
     assert sb.ship("merge").returncode == 0
     batch(sb, "deploy")
+
+
+def test_deploy_verdict_must_match_whole_batch(sb):
+    prepare(sb)
+    assert sb.ship("merge", "--stay").returncode == 0
+    sb.change("another.py", "a", "b")
+    sb.state(pr=sb.pr(number=8))
+    sb.passed()
+    sb.judged(
+        project={
+            "timing": "per-deploy",
+            "group": "ordinary",
+            "roles": {"final": "fable"},
+            "plan": "two",
+        }
+    )
+    assert sb.ship("merge").returncode == 0
+    out = batch(sb, "deploy", code=1)
+    assert "#7, #8" in out and "app.py" in out and "another.py" in out
+    token = out.split("Batch: ")[1].splitlines()[0]
+    batch(sb, "plan", "one", code=1)
+    batch(sb, "save", token, answer(sb), code=2)
+    again = batch(sb, "deploy", code=1)
+    assert "#7, #8" in again
+    batch(sb, "save", token, answer(sb))
+    batch(sb, "deploy")
