@@ -25,7 +25,7 @@ BUILD = re.compile(
     r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC\."
 )
 SOLVED = re.compile(rf"Solved (?:on branch `{BRANCH}`|in pull request #[1-9]\d*)\.")
-RELEASED = re.compile(rf"Released branch `({BRANCH})`\.")
+RELEASED = re.compile(rf"Released (?:branch `{BRANCH}`|pull request #[1-9]\d*)\.")
 PRIVATE = re.compile(
     r"gh[pousr]_|github_pat_|\bsk-[a-z0-9_-]{20}|(?:akia|asia)[a-z0-9]{16}|"
     r"(?:token|secret)[_-][a-z0-9]{20}|[a-f0-9]{32}|(?=[a-z0-9]*[0-9])[a-z0-9]{32}|"
@@ -180,16 +180,17 @@ class Issue:
                 f"Building on branch `{target}`. "
                 f"May take over at {until:%Y-%m-%d %H:%M:%S} UTC."
             )
-        elif verb == "release":
-            if not active or not active[1].startswith(
-                f"Building on branch `{target}`."
-            ):
-                return blocked("no matching claim")
-            text = f"Released branch `{target}`."
-        elif target.startswith("#"):
-            text = f"Solved in pull request {target}."
         else:
-            text = f"Solved on branch `{target}`."
+            pr = target.startswith("#")
+            place = f"pull request {target}" if pr else f"branch `{target}`"
+            text = f"Solved {'in' if pr else 'on'} {place}."
+            if verb == "release":
+                if not active or (
+                    active[1] != text
+                    and not active[1].startswith(f"Building on {place}.")
+                ):
+                    return blocked("no matching claim or solution")
+                text = f"Released {place}."
 
         if active:
             if active[2] != user:
@@ -228,7 +229,7 @@ def command(verb, number, *args):
     if (
         args
         and not safe(target)
-        and not (verb == "solved" and re.fullmatch("#[1-9][0-9]*", target))
+        and not (verb in ("solved", "release") and re.fullmatch("#[1-9][0-9]*", target))
     ):
         return blocked("use a public branch name or pull request number")
     try:

@@ -361,3 +361,26 @@ def test_credential_shapes(kit, key):
     s, call = kit
     assert key not in call("solved", "fix/42-" + key, status=1)
     assert not s["notes"]
+
+
+@pytest.mark.parametrize("target,wrong", [(BRANCH, "fix/42-other"), ("#53", "#5")])
+def test_withdraw_solved(kit, target, wrong):
+    s, call = kit
+    call("solved", target)
+    original = s["notes"].copy()
+    call("release", wrong, status=1)
+    assert s["notes"] == original
+    assert "updated" in call("release", target)
+    assert "clear" in call("check")
+    assert len(s["notes"]) == 1
+    s["notes"][0]["id"] = 3
+    assert "claimed" in call("claim", BRANCH)
+    assert len(s["notes"]) == 1
+
+
+def test_cannot_withdraw_someone_elses_solution(kit):
+    s, call = kit
+    call("solved", BRANCH)
+    s["notes"][0].update(user={"login": "writer"}, author_association="MEMBER")
+    call("release", BRANCH, "--approved", status=1)
+    assert BRANCH in call("check", status=1)

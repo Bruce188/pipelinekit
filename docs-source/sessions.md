@@ -27,7 +27,7 @@ Before a local or cloud build, the session in charge fetches all branches and ch
 | `check 42` | Read the claim, open pull requests and branches without posting. |
 | `claim 42 fix/42-count` | Repeat the check and post the branch under your GitHub login if clear. |
 | `solved 42 '#53'` or `solved 42 release/v1` | Record where you verified the fix. The issue stays open for its owner. |
-| `release 42 fix/42-count` | Give up your claim when the work stops without a fix. |
+| `release 42 fix/42-count` or `release 42 '#53'` | Give up your branch claim or withdraw your own mistaken solved note. Use the exact branch or pull request from the note. |
 
 A match stops the build and names the branch or pull request. Check the code before marking anything solved. The helper looks for issue references in open pull requests, numbered branches and closing keywords in fetched commits. Inspect other branches for unmarked fixes too.
 
