@@ -50,6 +50,11 @@ def pytest_collection_modifyitems(config, items):
         time.sleep(0.05)
     start = time.monotonic()
     time.sleep(0.3)
+    go = OUT / "go"  # a test that sets PROBE_WAIT says when the run may end
+    while "PROBE_WAIT" in os.environ and not go.exists():
+        if time.monotonic() > deadline:
+            break
+        time.sleep(0.05)
     with open(OUT / "runs.jsonl", "a") as f:
         f.write(json.dumps([start, time.monotonic()]) + "\\n")
 """
@@ -101,11 +106,26 @@ def runs(tmp_path, *argsets, timeout=60, **kw):
 
 
 def test_a_second_full_run_waits_for_the_first(tmp_path):
-    (first, second), outs = runs(tmp_path, SUITE, SUITE)
+    lock = tmp_path / "suite.lock"
+    (one,) = start(tmp_path, SUITE, PROBE_WAIT="1")
+    deadline = time.monotonic() + 30
+    while not (lock.exists() and lock.read_text()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    (two,) = start(tmp_path, SUITE, PROBE_WAIT="1")
+    # The first run ends only once the second says it waits, however slow its start.
+    out = ""
+    while "Another full test run" not in out and (line := two.stdout.readline()):
+        out += line
+    (tmp_path / "go").touch()
+    (code_one, out_one), (code_two, rest) = finish([one, two])
+    out += rest
+    assert code_one in (0, 5) and code_two in (0, 5), out_one + out
+    lines = (tmp_path / "runs.jsonl").read_text().splitlines()
+    first, second = sorted(json.loads(ln) for ln in lines)
     assert first[1] <= second[0], f"the full runs overlapped: {first} {second}"
-    waited = [o for o in outs if "Another full test run (pid " in o]
-    assert len(waited) == 1, outs
-    assert f"holds {tmp_path / 'suite.lock'}; this one starts when it ends" in waited[0]
+    assert "Another full test run" not in out_one
+    assert f"(pid {one.pid}, " in out
+    assert f"holds {lock}; this one starts when it ends" in out
 
 
 def hold(path, holder=""):
