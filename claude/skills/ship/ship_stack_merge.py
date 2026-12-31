@@ -33,21 +33,28 @@ def checked_out(cwd, branches):
     rc, out, err = git("worktree", "list", "--porcelain", "-z", cwd=cwd)
     if rc:
         raise Stop(f"git worktree list failed: {why(err, rc)}", 2)
-    trees, path = {}, None
-    for field in out.split("\0"):
-        if field.startswith("worktree "):
-            path = field.removeprefix("worktree ")
-        elif field.startswith("branch refs/heads/") and path:
+    trees = {}
+    for record in out.split("\0\0"):
+        tree, *fields = record.split("\0")
+        if not tree.startswith("worktree "):
+            continue
+        path = tree.removeprefix("worktree ")
+        for field in fields:
+            if not field.startswith("branch refs/heads/"):
+                continue
             branch = field.removeprefix("branch refs/heads/")
             if branch not in branches:
                 continue
             if not os.path.isdir(path):
+                quoted = shlex.quote(path)
+                command = f"git worktree remove {quoted}"
+                if any(f.partition(" ")[0] == "locked" for f in fields):
+                    command = f"git worktree unlock {quoted} && {command}"
                 raise Stop(
                     f"{name(branch)} is checked out in missing folder {path}. "
                     "If temporarily unavailable, restore the folder "
                     "or remount the drive. "
-                    "If deleted for good, run git worktree remove "
-                    f"{shlex.quote(path)}. "
+                    f"If deleted for good, run {command}. "
                     "Then run the update again."
                 )
             trees[branch] = path
