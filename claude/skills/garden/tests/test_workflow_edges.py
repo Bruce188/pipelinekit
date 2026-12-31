@@ -24,6 +24,12 @@ def workflow(action, run):
     "setup, run, installs",
     [
         ("node", "npm clean-install", True),
+        ("dotnet", "dotnet msbuild -t:Restore -help", False),
+        ("dotnet", "dotnet msbuild -t:Restore /?", False),
+        ("dotnet", "dotnet msbuild -t:Restore /Version", False),
+        ("dotnet", "dotnet.exe build -?", False),
+        ("dotnet", "dotnet.exe run -- -?", True),
+        ("dotnet", "dotnet pack /p:V=${{ inputs.version }} -?", False),
         ("java", "./gradlew.bat --status", False),
         ("java", "gradlew.bat -m build", False),
         ("java", "./gradlew.bat -?", False),

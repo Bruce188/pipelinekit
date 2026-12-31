@@ -298,6 +298,14 @@ def install_commands(run):
             )
         ) and npm_skips_install(argv):
             continue
+        if (
+            argv[0] == "dotnet.exe"
+            or (
+                argv[0] == "dotnet"
+                and any(a.startswith("/p:") and DYNAMIC in a for a in argv)
+            )
+        ) and "-?" in before_separator(argv):
+            continue
         argv[0] = EXECUTABLES.get(argv[0], argv[0])
         if PYTHON.fullmatch(argv[0]) and argv[1:3] == ["-m", "pip"]:
             argv = argv[2:]
@@ -314,6 +322,8 @@ def dotnet_restores(argv):
     if args[0] == "test" and any(a.lower().endswith(".dll") for a in args):
         return False
     if args[0] == "msbuild":
+        if any(re.fullmatch(r"[-/](?:help|h|\?|version)", a, re.I) for a in args[1:]):
+            return False
         return any(arg.lower() == "-t:restore" for arg in args[1:])
     if args[0] in {"watch", "format"}:
         return len(argv) == 2
