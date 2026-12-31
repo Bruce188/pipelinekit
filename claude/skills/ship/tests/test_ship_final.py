@@ -273,3 +273,14 @@ def test_moved_local_base_cannot_hide_critical_path(sb):
     sb.git("branch", "-f", "main", "HEAD")
     done = sb.ship("merge", "--stay")
     assert done.returncode != 0 and not sb.calls("pr merge")
+
+
+def test_configured_project_cannot_follow_skip_advice(sb):
+    prepare(sb)
+    sb.judged(outcome="skip")
+    done = sb.ship("merge", "--stay")
+    assert done.returncode != 0 and "build loop" in done.stdout
+    assert (
+        "pipelinekit.roles`, run a build loop on the exact head"
+        in (HERE / "ship/SKILL.md").read_text()
+    )
