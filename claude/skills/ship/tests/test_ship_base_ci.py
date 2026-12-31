@@ -113,6 +113,34 @@ def test_the_checkout_moves_to_the_base_before_the_wait(sb):
     line = last_line(done)
     assert line.startswith("Merged #7 into main ")
     assert "Now on main" in line
+    assert done.stdout.index("Now on main") < done.stdout.index("Waiting for CI")
     assert line.endswith(" CI fails on main after the merge.")
     seen = (sb.fake / "branch_at_run_list").read_text().split()
     assert seen and set(seen) == {"main"}
+
+
+def test_previous_merge_issue_for_the_same_base_is_reused(sb):
+    issues = [
+        {"number": 9, "title": "CI fails on main-next after #5"},
+        {"number": 8, "title": "CI fails on main after #6"},
+    ]
+    setup(sb, [run(2, "failure")], owner_issues=issues)
+    done = merge(sb)
+    assert done.returncode == 1
+    assert "#8 already holds it." in done.stdout
+    assert not sb.calls("issue create")
+    assert "--author" not in sb.calls("issue list")[0]
+
+
+def test_empty_workflow_label_uses_fallback(sb):
+    setup(sb, [dict(run(2, "failure"), workflowName="` `")])
+    merge(sb)
+    [created] = sb.calls("issue create")
+    assert f"- `workflow`: {RUN.format(2)}" in created[created.index("--body") + 1]
+
+
+def test_replacement_run_needs_a_second_read(sb):
+    setup(sb, [], base_runs_seq=[[run(1)], [run(2, "failure")], [run(2)]])
+    done = merge(sb)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert len(sb.calls("run list")) == 3

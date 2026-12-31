@@ -226,8 +226,13 @@ def title_for(repo, pr):
 
 def open_owner_issue(repo, title):
     """(number, error): your open issue with this title, labelled or not."""
+    return open_issue(repo, lambda name: name == title, "--author", "@me")
+
+
+def open_issue(repo, matches, *filters):
+    """(number, error) for the first open issue with a matching title."""
     rc, out, err = repo.gh(
-        "issue", "list", "--state", "open", "--author", "@me",
+        "issue", "list", "--state", "open", *filters,
         "--json", "number,title", "--limit", "200",
     )  # fmt: skip
     if rc:
@@ -239,7 +244,7 @@ def open_owner_issue(repo, title):
     if not isinstance(found, list):
         return None, "unreadable answer from gh issue list"
     for item in found:
-        if isinstance(item, dict) and item.get("title") == title:
+        if isinstance(item, dict) and matches(item.get("title")):
             return item.get("number"), ""
     return None, ""
 

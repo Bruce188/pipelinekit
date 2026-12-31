@@ -1,20 +1,21 @@
 """After the merge: wait for CI on the base branch at the merge commit.
 
 A red run opens an issue assigned to you that links the failing runs, unless
-one with the same title is open; `merge` then exits non-zero. Runs that do not
+one for this base is open; `merge` then exits non-zero. Runs that do not
 finish in time, or that cannot be read, are said and leave no issue.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import time
 
 from ship_base import poll_seconds
 from ship_ci import events, names_event, push_runs, read_on
 from ship_judged import COMMIT, clean
 from ship_links import answer
-from ship_open_work import open_owner_issue
+from ship_open_work import open_issue
 
 BASE_CI_TIMEOUT = 900  # seconds; `merge --base-timeout`
 RED = ("failure", "timed_out", "startup_failure")
@@ -76,6 +77,7 @@ def wait_for_runs(repo, base, oid, timeout):
         if error:
             return [], f"cannot read the CI runs on {base}: {error}"
         left = [r for r in runs if r.get("status") != "completed"]
+        # GitHub supplies databaseId. Runs missing it compare by count alone.
         ids = sorted(str(r.get("databaseId")) for r in runs)
         if runs and not left and (ids == seen or waited >= timeout):
             # The same runs, all done, twice in a row: a late one had its chance.
@@ -95,17 +97,21 @@ def wait_for_runs(repo, base, oid, timeout):
 def red_issue(repo, pr, oid, failed):
     """(where, error): the issue that holds the failed runs."""
     number, base = pr.get("number"), pr.get("baseRefName")
-    title = f"CI fails on {base} after #{number}"
-    known, error = open_owner_issue(repo, title)
+    prefix = f"CI fails on {base}"
+    title = f"{prefix} after #{number}"
+    pattern = re.compile(rf"{re.escape(prefix)}(?: after #[0-9]+)?")
+    known, error = open_issue(
+        repo, lambda name: isinstance(name, str) and pattern.fullmatch(name),
+        "--search", f'"{prefix}" in:title',
+    )
     if error:
         return "", f"cannot look for an open issue: {error}"
     if known:
         return f"#{known} already holds it", ""
-    runs = [
-        f"- `{clean(r.get('workflowName') or '', 80).replace('`', '') or 'workflow'}`: "
-        f"{clean(r.get('url'), 200)}"
-        for r in failed[:SHOWN]
-    ]
+    runs = []
+    for run in failed[:SHOWN]:
+        name = clean(run.get("workflowName") or "", 80).replace("`", "").strip()
+        runs.append(f"- `{name or 'workflow'}`: {clean(run.get('url'), 200)}")
     body = "\n".join(
         [
             f"After #{number} merged, CI failed on `{base}` at {oid[:7]}:",
