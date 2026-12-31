@@ -14,6 +14,8 @@ Before planning or building run the same installed helper with `--select` follow
 
 ## Timing and batches
 
+Ordinary changes start with conditional final judging for disagreement, elevated risk, high-risk or critical paths and releases. Important changes get a final pass on every step by default. Explicit `--timing per-step` requires a final pass even on an ordinary low-risk step.
+
 Use `loop_project.py --timing per-deploy` or `--timing per-step`, with `--important` to change only important work. Use `--critical 'signing/,orders/*'`, `--steps 3` and `--lines 800` for project-wide limits. Use batching only when all merges use ship and all production deploys use the deploy skill in this clone. Automatic deployment on merge must be off. Run a build loop even for small steps.
 
 For `--timing per-plan --no-live-deploys`, use one stable `--plan-id` on each build start or the same `--plan-loop`. After the last merge run `python3 ~/.claude/skills/judge-loop/loop_batch.py plan <id>`. Do not deploy between steps.

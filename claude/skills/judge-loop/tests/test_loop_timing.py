@@ -38,3 +38,12 @@ def test_per_plan(sb):
     sb.start_build("--plan-id", "one")
     assert sb.judge({"general": 10}).code == 0
     assert record(sb)["plan"] == "one"
+
+
+def test_display_distinguishes_conditional_final_from_every_step(sb):
+    shown = configure("--preset", "claude")
+    assert "conditional" in shown.splitlines()[0]
+    assert "conditional" not in shown.splitlines()[1]
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    assert "conditional" not in configure("--timing", "per-step")

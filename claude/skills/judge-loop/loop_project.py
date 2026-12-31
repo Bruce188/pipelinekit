@@ -116,7 +116,10 @@ def describe(config, groups=("ordinary", "important")):
             for k, v in p["roles"].items()
         )
         note = f" ({p['fallback']})" if "fallback" in p else ""
-        yield f"{group}: {p['preset']}{note} {roles} timing={p['timing']}"
+        timing = p["timing"]
+        if group == "ordinary" and not p["explicit"]:
+            timing += " (conditional)"
+        yield f"{group}: {p['preset']}{note} {roles} timing={timing}"
     yield "important rules: " + (
         " ".join(
             f"{k}={','.join(config[k])}"
