@@ -7,7 +7,7 @@ line for the user and a short note for Claude, both naming /kit. Both carry
 the number of problems and no text from the report, so nothing a file holds
 can end up in them.
 
-It also counts, from the kit's event log, the commits made without a secret
+It also counts, from the kit's event log, commit attempts without a secret
 scan (gitleaks missing) and the guard overrides logged since the last session
 that got this far, and adds them to that line; with none it says nothing. A
 mark in the state directory keeps each one from being counted twice; a first
@@ -78,7 +78,7 @@ def logged_events(path):
 
 
 def since_last():
-    """(unscanned commits, overrides) logged since the mark; moves the mark on."""
+    """(unscanned attempts, overrides) logged since the mark; moves the mark on."""
     try:
         sys.dont_write_bytecode = True
         import kitlog
@@ -87,12 +87,15 @@ def since_last():
         mark_file = os.path.join(kitlog.state_dir(), "seen-by-session-check")
         try:
             with open(mark_file, encoding="utf-8") as f:
-                mark = f.read(40).strip()
+                mark, _, count = f.read(64).strip().partition(" ")
             time.strptime(mark, STAMP)
+            # Old marks covered the entire second.
+            seen = int(count) if count else None
         except (OSError, ValueError):
             mark = time.strftime(STAMP, time.gmtime(time.time() - LOOK_BACK))
+            seen = None
         unscanned = overrides = 0
-        newest = mark
+        counts = {}
         log = kitlog.log_path()
         for event in [*logged_events(log + ".1"), *logged_events(log)]:
             ts = event["ts"]
@@ -100,17 +103,20 @@ def since_last():
                 time.strptime(ts, STAMP)
             except ValueError:
                 continue
-            if not mark < ts <= now:
+            if not mark <= ts <= now:
                 continue
-            newest = max(newest, ts)
+            counts[ts] = counts.get(ts, 0) + 1
+            if ts == mark and (seen is None or counts[ts] <= seen):
+                continue
             if event.get("rule") == UNSCANNED:
                 unscanned += 1
             elif event.get("kind") == "override":
                 overrides += 1
-        if newest != mark:
+        if unscanned or overrides:
+            newest = max(counts)
             fd = os.open(mark_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(newest + "\n")
+                f.write(f"{newest} {counts[newest]}\n")
         return unscanned, overrides
     except Exception:
         return 0, 0
@@ -119,8 +125,8 @@ def since_last():
 def since_text(unscanned, overrides):
     parts = []
     if unscanned:
-        commits = "1 commit" if unscanned == 1 else f"{unscanned} commits"
-        parts.append(f"{commits} went in without a secret scan")
+        attempts = "attempt" if unscanned == 1 else "attempts"
+        parts.append(f"{unscanned} commit {attempts} skipped the secret scan")
     if overrides:
         guards = "1 guard was" if overrides == 1 else f"{overrides} guards were"
         parts.append(f"{guards} overridden")
@@ -204,18 +210,20 @@ def main():
         reason = f"check.py gave no report, exit {code}"
         could_not_run(reason, "Run /kit to see why.", data)
         return
-    since = since_text(*since_last())
+    unscanned, overrides = since_last()
+    since = since_text(unscanned, overrides)
+    advice = " Install gitleaks." if unscanned else ""
     logged = (
         f" The kit's event log shows that, {since}; /kit lists them." if since else ""
     )
     if not fails:
         if since:
-            say(f"pipelinekit: {since}. Run /kit for the log.", logged.strip())
+            say(f"pipelinekit: {since}.{advice} Run /kit for the log.", logged.strip())
         return
     found = "1 problem" if len(fails) == 1 else f"{len(fails)} problems"
     also = f"; {since}" if since else ""
     say(
-        f"pipelinekit: {found} in this install{also}. Run /kit for the report.",
+        f"pipelinekit: {found} in this install{also}.{advice} Run /kit for the report.",
         f"The pipelinekit session-start check found {found} in the kit install, "
         f"so some of its guard hooks may not be working. /kit gives the report. "
         f"{REPAIR}{logged}",
