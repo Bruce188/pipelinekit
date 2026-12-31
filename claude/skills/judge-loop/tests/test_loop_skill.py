@@ -80,9 +80,7 @@ def test_the_skill_frontmatter():
     assert head == {
         "name": "judge-loop",
         "description": (
-            '"Plan and build on Opus, have fresh Opus judges score each until 10 '
-            "out of 10, and call the strongest model (Fable) only on "
-            'disagreement, risk or a release."'
+            '"Plan, build and judge changes with project roles and final judge timing."'
         ),
         "argument-hint": '"[plan|build|status]"',
         "allowed-tools": f"Bash({LOOP} *), Bash({STACK_UPDATE} *)",
