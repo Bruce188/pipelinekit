@@ -33,8 +33,8 @@ SLASH_COMMENTS = _words(
 )
 DASH_COMMENTS = (".sql", ".lua", ".hs")
 # Where leading whitespace is code: indentation there changes what runs.
-INDENTED = (".py", ".yml", ".yaml", ".mk", ".sh")
-INDENTED_NAMES = ("makefile",)
+INDENTED = _words(".py .pyi .yml .yaml .mk .sh .bash .zsh .hs .sass .pug .cfg .ini")
+INDENTED_NAMES = ("makefile", "gnumakefile")
 
 
 # Labels and the round log -------------------------------------------------------
@@ -166,11 +166,15 @@ def rescope(loop):
             st["scope"] = scope
 
 
+# Only these rules stay off after resume, even for an older saved loop.
+ONCE_PER_LOOP = ("all-nits", "two-dry")
+
+
 def rule_on(st, rule):
     """A rule the project did not turn off and the user did not go past."""
-    return rule not in rules_off(st["switches"]) and rule not in (
-        st.get("passed_stops") or ()
-    )
+    if rule in ONCE_PER_LOOP and rule in (st.get("passed_stops") or ()):
+        return False
+    return rule not in rules_off(st["switches"])
 
 
 def stop_after_round(st):

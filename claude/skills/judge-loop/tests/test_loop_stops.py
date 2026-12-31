@@ -225,6 +225,8 @@ def test_two_dry_rounds_in_a_row_stop_the_loop(sb):
     assert stop_line("two-dry", why) in run.lines, run
     assert run.last.startswith("Stopped early by two-dry after round 2: "), run
     assert sb.state()["stop"]["rule"] == "two-dry"
+    assert sb.run("resume", "--note", "continue").code == 0
+    assert sb.state()["passed_stops"] == ["two-dry"]
 
 
 def test_a_real_catch_between_dry_rounds_keeps_the_loop_open(sb):
@@ -294,8 +296,8 @@ def test_a_code_fix_goes_on(sb):
         ("conf.yml", "a:\n  b: 1\nc: 2\n", "a:\n  b: 1\n  c: 2\n"),
         (
             "app.ts",
-            'run("src/**/*.ts", old, "lib/**/*.js");\n',
-            'run("src/**/*.ts", neu, "lib/**/*.js");\n',
+            'run("src/*.ts", old, "*/lib.js");\n',
+            'run("src/*.ts", neu, "*/lib.js");\n',
         ),
     ),
     ids=("re-indented", "py dedent", "yml re-nested", "ts between globs"),
@@ -311,6 +313,24 @@ def test_a_change_that_looks_like_formatting_but_is_code_goes_on(
     sb.commit()
     run = sb.run("brief")
     assert run.code == 0 and run.last.startswith("Open: round 2"), run
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "a.bash",
+        "a.zsh",
+        "a.pyi",
+        "a.hs",
+        "a.sass",
+        "a.pug",
+        "a.cfg",
+        "a.ini",
+        "GNUmakefile",
+    ),
+)
+def test_indentation_changes_code(path):
+    assert loop.code_of(path, "  line") != loop.code_of(path, "line")
 
 
 def test_the_code_of_a_file():
@@ -483,18 +503,19 @@ def test_resume_after_a_stop_judges_the_fixes(sb, rule):
     assert sb.state()["stop"]["rule"] == rule
     run = sb.run("resume", "--note", "judge the fixes")
     assert run.code == 0 and run.last.startswith("Open: "), run
-    assert sb.state()["passed_stops"] == [rule]
+    assert json.loads(sb.run("status", "--json").out)["stop"] is None
     run = sb.run("brief")
     assert run.code == 0 and run.last.startswith("Open: round 2"), run
     sb.answer("general", result(9, improvements=[nit("I1")]))
     assert sb.run("save", "general").code == 0
     assert sb.run("round").code == 1
-    sb.change("NOTES.md", 3, tag="again")
-    run = sb.run("brief")
-    if rule == "docs-only":  # the rule the user went past does not stop it again
-        assert run.code == 0 and run.last.startswith("Open: round 3"), run
+    if rule == "growth":
+        sb.change("more.py", 500, tag="again")
     else:
-        assert run.code == 0 and sb.state()["stop"]["rule"] == "docs-only", run
+        sb.change("NOTES.md", 3, tag="again")
+    run = sb.run("brief")
+    assert run.code in (0, 3) and sb.state()["stop"]["rule"] == rule, run
+    assert sb.state()["stop"]["round"] == 2
 
 
 def test_two_dry_counts_from_the_stop_the_user_went_past(sb):
@@ -503,6 +524,7 @@ def test_two_dry_counts_from_the_stop_the_user_went_past(sb):
     assert judge_round(sb, 0, result(9, improvements=[nit("I1")])).code == 0
     assert sb.state()["stop"]["rule"] == "all-nits"
     assert sb.run("resume", "--note", "one more look").code == 0
+    assert sb.state()["passed_stops"] == ["all-nits"]
     run = judge_round(sb, 1, result(9, improvements=[nit("I1")]))
     assert run.code == 1 and "Stopped early" not in run.out, run
     assert sb.state()["outcome"] == "open"
@@ -655,6 +677,19 @@ def test_a_loop_started_before_the_choice_keeps_its_full_final_round(sb):
     sb.change("app.py", 4, tag="fixed")
     run = sb.judge({judge: result(10) for judge in loop.COMBINED})
     assert run.code == 1 and run.last == loop.COMBINED_FINAL, run
+
+
+def test_round_skips_stop_rules_after_a_final_read(sb, monkeypatch):
+    import loop_rounds
+
+    full_then_combined(sb, "--full-final")
+    assert sb.state()["final"]
+    monkeypatch.setattr(
+        loop_rounds, "stop_after_round", lambda st: pytest.fail("final round")
+    )
+    run = sb.judge({role: result(10) for role in loop.FULL_PANEL})
+    assert run.code == 0 and sb.state()["outcome"] == "done", run
+    assert "stop" not in sb.state()
 
 
 def test_a_final_round_never_stops_early(sb):

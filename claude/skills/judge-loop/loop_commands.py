@@ -105,7 +105,7 @@ def status_data(loop):
         "next": qualify_next(next_text(loop)),
         "cost": cost_data(st),
         "sweep": st.get("sweep"),
-        "stop": st.get("stop"),
+        "stop": stop_now(st),
         "warnings": missing_area_notes(loop),
         "unfiled": unfiled_work(loop),
         "unbuilt_plans": unbuilt_plans(loop.ctx),
@@ -294,7 +294,7 @@ def cmd_resume(args):
         st["outcome"] = "open"
     else:
         st["outcome"], st["streak"], st["final"] = "open", 0, False
-    if stopped:
+    if stopped and stopped["rule"] in ONCE_PER_LOOP:
         passed = st.setdefault("passed_stops", [])
         if stopped["rule"] not in passed:
             passed.append(stopped["rule"])
