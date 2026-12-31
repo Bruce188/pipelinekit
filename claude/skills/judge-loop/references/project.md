@@ -1,6 +1,6 @@
 # Project roles
 
-Run the installed helper from the project. Its settings live in local Git config across worktrees. Without settings, keep the usual agents and switch lines.
+Run the installed helper from the project. Its settings live in local Git config across worktrees. Without settings, use Astra when Codex is available and Claude otherwise. An explicit Second family switch keeps its existing behavior until you configure roles.
 
 ```sh
 python3 ~/.claude/skills/judge-loop/loop_project.py --preset astra

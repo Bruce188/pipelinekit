@@ -70,7 +70,9 @@ def resolve(config, group, limited=False):
     for key in ("lines", "steps"):
         if type(config.get(key, 1)) is not int or config.get(key, 1) < 1:
             raise ValueError("batch limits must be positive integers")
-    preset = opts.get("preset", "astra" if config else "claude")
+    preset = opts.get(
+        "preset", "astra" if config or shutil.which("codex") else "claude"
+    )
     if preset == "astra-full" or opts.get("final") == "astra":
         raise ValueError(
             "Astra final judging (astra-full) requires a passed #440 result"
@@ -182,7 +184,7 @@ def start(kind, ctx, base, panel, switches, args):
 
     try:
         config = settings()
-        if not config:
+        if not config and ("Second family" in switches or not shutil.which("codex")):
             return {}
         paths = [r[0] for r in changed_rows(ctx, base)[0]] if kind == "build" else []
         why = important(config, paths)

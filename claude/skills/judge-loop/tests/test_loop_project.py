@@ -131,3 +131,11 @@ def test_new_important_path_needs_new_selection(sb):
     sb.change("cash/order.py")
     run = sb.run("brief")
     assert run.code == 2 and "important" in run.out
+
+
+def test_default_with_codex(sb):
+    sb.fake_codex()
+    assert "ordinary: astra" in configure()
+    sb.start_build()
+    assert sb.judge({"general": 10, "codex": 10}).code == 0
+    assert record(sb)["preset"] == "astra"
