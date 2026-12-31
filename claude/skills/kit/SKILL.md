@@ -100,8 +100,10 @@ Never pass a commit id that did not come from the plan you just ran, and never a
    - Keep them. Upside: nothing changes. Downside: the warning stays.
 3. After a yes, run the command from the last line of the list exactly as printed: `tidy.py delete` with the names the user saw. It goes through the normal permission prompt, works the list out again and deletes only the names still on it. Report what it printed, skipped names included.
 
-It never deletes `main`, `master`, the default branch, a release or hotfix branch, a protected branch, a branch targeted by one of the last 1,000 merged pull requests, a branch that is the head or base of an open pull request (a fork's too), a branch that moved on after its pull request merged, or a branch of a fork.
+It never deletes `main`, `master`, the default branch, a release or hotfix branch, a protected branch, a branch targeted by a merged pull request in the history checked, a branch that is the head or base of an open pull request (a fork's too), or a branch of a fork.
 
-If all pull requests merged into a long-lived branch are older than the last 1,000 merges, `/kit tidy` can list it for deletion after it merges into the default branch. Check the list before approving deletion.
+The check and `/kit tidy` inspect up to 1,000 merged pull requests in creation order, newest first. A pull request opened long ago can fall outside that list even if it merged today. If no pull request in the list targeted a long-lived branch, `/kit tidy` can list it for deletion after it merges into the default branch. Check the list before approving deletion.
+
+Just before each deletion, `/kit tidy` reads the branch tip again. It skips the branch if the read fails or the tip differs from the merged commit. A push between that read and the deletion can still be lost.
 
 When the report warns that pull requests stacked on feature branches pile up, say to merge the bottom of the longest stack (the report names it) before starting a new stack.

@@ -10,8 +10,9 @@ Usage:
 
 A branch goes only when its pull request merged, it still points at the commit
 that was merged, and it is not `main`, `master`, the default branch, a release
-or hotfix branch, a protected branch, a base among the last 1,000 merged pull
-requests, or the head or base of an open pull request (including forks).
+or hotfix branch, a protected branch, a base among the 1,000 merged pull requests
+returned in creation order (newest first), or the head or base of an open pull
+request (including forks).
 `delete` rebuilds the list and rechecks each tip just before deletion.
 Branches of forks are left alone. Exit 0 = done, 1 = a change failed or a
 branch was skipped, 2 = bad arguments or the repository could not be read.
