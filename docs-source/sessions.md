@@ -16,7 +16,7 @@ Independent builds and fixes start together in Codex cloud when available and al
 
 When only cloud runs, CI or usage resets remain, you get one line with the reason and next check time. Claude waits in the foreground or uses a wake in the same session. If the host supports neither, it tells you. It never schedules a local session.
 
-The hooks keep progress in the kit's state directory, keyed by checkout. After a question or another task, Claude answers that message first and then continues. Resuming or compacting the same session keeps the run going. A new session sees the next step and takes over only on request. Run `python3 ~/.claude/hooks/carry.py status` to see the list. The session checks GitHub and cloud results itself. The Stop hook can remind it once per update and always yields on a repeated Stop.
+The hooks keep progress in the kit's state directory, keyed by checkout. After a question or another task, Claude answers that message first and then continues. Resuming or compacting the same session keeps the run going. A new session sees the next step and takes over only on request. Run `python3 ~/.claude/hooks/carry.py status` to see the list. The session checks GitHub and cloud results itself. The Stop hook can remind it again when work advances, a background result arrives or a wait expires. Repeating the same notification or request does not earn another reminder.
 
 ## When Claude archives one
 

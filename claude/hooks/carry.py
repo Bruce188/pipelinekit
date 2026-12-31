@@ -140,11 +140,28 @@ def requests_work(text):
     )
 
 
+def task_finished(path, state, text):
+    """A delivered result is progress once, even if its notice is replayed."""
+    task = re.search(r"<task-id>([a-z0-9._-]{1,128})</task-id>", text)
+    if not task or not re.search(r"<status>(completed|failed|killed)</status>", text):
+        return
+    seen = state.setdefault("finished", [])
+    if task[1] not in seen:
+        seen.append(task[1])
+        state.update(reminded=False, parked=False)
+        save(path, state)
+        print("Read the background result and record the next step.", GUIDE)
+
+
 def prompt(path, data, session):
     raw = data["prompt"].lower()
     text = " ".join(raw.split())
     state = openwork.read_json(path, LIMIT)
     owner = state and state.get("session") == session
+    if text.startswith("<task-notification>") and text.endswith("</task-notification>"):
+        if owner:
+            task_finished(path, state, text)
+        return
     if STOP.fullmatch(text):
         if owner:
             path.unlink(missing_ok=True)
@@ -156,8 +173,9 @@ def prompt(path, data, session):
         if owner:
             print("Handle this message first, then resume open work.", GUIDE)
         return
-    state.update(session=session, reminded=False, parked=False)
-    save(path, state)
+    if not owner:
+        state.update(session=session, reminded=False, parked=False)
+        save(path, state)
     print(GUIDE, next_step(state))
 
 
@@ -173,12 +191,16 @@ def hook(data):
         prompt(path, data, session)
     elif event == "Stop":
         state = openwork.read_json(path, LIMIT)
-        if not state or state.get("session") != session or state["reminded"]:
+        if not state or state.get("session") != session:
             return
         step = next_step(state)
-        if not step or (state["parked"] and step.startswith("Wait ")):
+        # A wait can become due without another prompt or record command.
+        # Older runs used True for an already delivered reminder.
+        if not step or state["reminded"] in (True, step):
             return
-        state["reminded"] = True
+        if state["parked"] and step.startswith("Wait "):
+            return
+        state["reminded"] = step
         save(path, state)
         kitlog.log("carry", "block", "carry.next", "open work remains", data)
         print(
@@ -229,8 +251,9 @@ def command(verb, *args):
         number, until = args
         if items[number]["next"] not in WAITS or int(until) <= time.time():
             raise ValueError("expected a waiting item and future time")
-        items[number]["until"] = int(until)
-        state.update(reminded=False, parked=False)
+        if items[number]["until"] != int(until):
+            items[number]["until"] = int(until)
+            state.update(reminded=False, parked=False)
     elif verb == "park" and next_step(state).startswith("Wait "):
         state["parked"] = True
     elif verb != "status":

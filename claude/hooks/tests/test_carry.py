@@ -316,3 +316,61 @@ def test_another_session_cannot_cancel_by_accident(run):
     run(prompt=REQUEST)
     run(prompt="stop", session="two")
     assert run()
+
+
+def test_background_result_allows_one_new_stop_reminder(run):
+    result = (
+        "<task-notification>\n<task-id>build-23</task-id>\n"
+        "<status>completed</status>\n<summary>stop</summary>\n</task-notification>"
+    )
+    assert not run(prompt=result)
+    run(prompt=REQUEST)
+    run("record", "23", "build", "pending", "ready")
+    assert "#23" in run()
+    run(prompt=result, session="two")
+    assert not run()
+    run(prompt=result)
+    assert not run(stop_hook_active=True)
+    assert "#23" in run()
+    assert not run()
+    run(prompt=result)
+    assert not run()
+    run(prompt=result.replace("build-23", "build-24"))
+    assert "#23" in run()
+    run(prompt=result)
+    assert not run()
+    run(prompt="stop")
+    assert not run(prompt=result)
+    assert not run()
+
+
+def test_expired_wait_counts_as_progress_once(run, tmp_path):
+    run(prompt=REQUEST)
+    until = int(time.time()) + 600
+    run("record", "42", "build", "pending", "ci", str(until))
+    assert "Wait" in run()
+    run("park")
+    assert not run()
+    (path,) = (tmp_path / "state").glob("carry-*.json")
+    state = json.loads(path.read_text())
+    state["items"]["42"]["until"] = 1
+    path.write_text(json.dumps(state))
+    assert "Check ci for #42 now" in run()
+    assert not run()
+
+
+def test_same_session_repeating_request_is_not_progress(run):
+    run(prompt=REQUEST)
+    assert run()
+    for message in ("continue", REQUEST):
+        run(prompt=message)
+        assert not run()
+
+
+def test_repeating_the_deadline_is_not_progress(run):
+    run(prompt=REQUEST)
+    until = str(int(time.time()) + 600)
+    run("record", "42", "build", "pending", "cloud", until)
+    assert "Wait" in run()
+    run("until", "42", until)
+    assert not run()
