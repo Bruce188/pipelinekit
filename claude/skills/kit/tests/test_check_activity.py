@@ -228,6 +228,25 @@ def test_log_helper_that_records_nothing(kit):
     assert f"[fail] event log: nothing recorded for {hooks}" in out
 
 
+def test_bash_ref_write_cannot_cover_a_missing_mcp_event(kit):
+    path = kit["home"] / "hooks/kitlog.py"
+    with path.open("a") as helper:
+        helper.write(
+            """
+record_event = log
+
+
+def log(hook, kind, rule, reason="", data=None, prog=""):
+    if prog == "mcp" and rule == "gh.refs-write":
+        return False
+    return record_event(hook, kind, rule, reason, data, prog)
+"""
+        )
+    rc, out = check(kit, "--verbose")
+    assert rc == 1, out
+    assert "[fail] event log: nothing recorded for bash-guard" in out
+
+
 def test_event_log_formats_match_the_hooks(monkeypatch, tmp_path):
     path = REPO / "claude" / "hooks" / "kitlog.py"
     spec = importlib.util.spec_from_file_location("kitlog", path)
