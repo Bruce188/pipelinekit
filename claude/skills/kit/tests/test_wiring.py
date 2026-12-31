@@ -200,3 +200,25 @@ def test_the_checkout_is_named_once(kit):
     assert "checkout" not in d["kit"]
     assert json.dumps(d).count(str(REPO)) == 1, out
     assert d["repair"].startswith(f"bash {REPO}/scripts/install.sh")
+
+
+def test_only_the_core_loads_optional_wiring(kit):
+    folder = kit["home"] / "skills" / "kit"
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, check_base; assert 'check_wiring' not in sys.modules; "
+            "import check_core; assert check_core.check_wiring is not None",
+        ],
+        cwd=folder,
+        check=True,
+    )
+    (folder / "check_wiring.py").unlink()
+    run = subprocess.run(
+        [sys.executable, str(folder / "check.py"), "--quick"],
+        env=kit["env"],
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr

@@ -14,11 +14,6 @@ import subprocess
 import time
 import unicodedata
 
-try:  # plain paths, the program of a hook command, the SessionStart entry
-    import check_wiring
-except ImportError:
-    check_wiring = None
-
 SCHEMA = 1
 HOOKS = (
     "bash-guard.py",
@@ -449,11 +444,6 @@ def without_credentials(url: str) -> str:
         elif ":" in before:
             url = host
     return re.split(r"[?#&;]|%(?:25)?(?:3[BbFf]|23|26)", url, maxsplit=1)[0]
-
-
-def shown_path(value: object) -> str:
-    """The value when it reads as a plain path, else "" (also without the module)."""
-    return check_wiring.shown_path(value) if check_wiring else ""
 
 
 def same_path(a: str, b: str) -> bool:
