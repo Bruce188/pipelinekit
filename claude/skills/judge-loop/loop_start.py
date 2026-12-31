@@ -1012,7 +1012,7 @@ def cmd_start(args):
     check_agents(ctx, args.agents, "start")
     forced = "full" if stack else ("" if args.panel == "auto" else args.panel)
     panel, reason = choose_panel(kind, forced, switches, size)
-    policy = loop_project.start(kind, ctx, base_sha, panel, switches)
+    policy = loop_project.start(kind, ctx, base_sha, panel, switches, args)
     # the project's agents were looked at above; once, so each note shows once
     check_roles(panel)
     check_codex(switches, base, "the same command.")
@@ -1194,6 +1194,8 @@ def stack_args(args, loop_stack):
 
 
 def configure_start(sub):
+    sub.add_argument("--plan-id")
+    sub.add_argument("--fix-batch")
     sub.add_argument(
         "loop_kind", choices=KINDS, metavar="plan|build", help="the kind of loop"
     )

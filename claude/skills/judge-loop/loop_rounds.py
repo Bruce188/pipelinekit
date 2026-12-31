@@ -1061,6 +1061,12 @@ def cmd_round(args):
     loop.check_size(after)
     write_scorecard(loop)
     write_followups(loop)
+    if "project" in st and loop.kind == "build" and st["outcome"] in ("done", "budget"):
+        if "strongest" in rnd["scores"]:
+            rnd["final_status"] = "reviewed"
+        elif st["project"]["timing"] != "per-step":
+            rnd["final_status"] = "waiting"
+            say("Waiting for a final pass after merge.")
     log_round(loop, rnd)
     loop.save(after)
     say(progress_line(st))

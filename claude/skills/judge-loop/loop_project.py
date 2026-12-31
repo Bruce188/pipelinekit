@@ -11,7 +11,8 @@ from pathlib import Path
 
 KEY = "pipelinekit.roles"
 WRITERS = ("planner", "builder", "fixer")
-RULES = ("paths", "labels", "types")
+RULES = ("paths", "labels", "types", "critical")
+TIMINGS = ("per-step", "per-deploy", "per-plan")
 MODELS = ("opus", "astra", "fable")
 
 
@@ -55,6 +56,16 @@ def fallback(p, limited):
 
 def resolve(config, group, limited=False):
     opts = config.get(group, {})
+    if not isinstance(opts, dict):
+        raise ValueError("invalid project group")
+    timing = opts.get("timing", "per-step")
+    if timing not in TIMINGS:
+        raise ValueError("invalid final timing")
+    if timing == "per-plan" and opts.get("no_live_deploys") is not True:
+        raise ValueError("per-plan requires --no-live-deploys between steps")
+    for key in ("lines", "steps"):
+        if type(config.get(key, 1)) is not int or config.get(key, 1) < 1:
+            raise ValueError("batch limits must be positive integers")
     preset = opts.get("preset", "astra" if config else "claude")
     if preset == "astra-full" or opts.get("final") == "astra":
         raise ValueError(
@@ -85,6 +96,7 @@ def resolve(config, group, limited=False):
     if any(roles[k] not in MODELS for k in (*WRITERS, "final")):
         raise ValueError("unknown role model")
     policy = {"preset": preset, "roles": roles, "group": group}
+    policy.update(timing=timing, explicit="timing" in opts)
     fallback(policy, limited)
     return policy
 
@@ -97,7 +109,7 @@ def describe(config, groups=("ordinary", "important")):
             for k, v in p["roles"].items()
         )
         note = f" ({p['fallback']})" if "fallback" in p else ""
-        yield f"{group}: {p['preset']}{note} {roles}"
+        yield f"{group}: {p['preset']}{note} {roles} timing={p['timing']}"
     yield "important rules: " + (
         " ".join(f"{k}={','.join(config[k])}" for k in RULES if config.get(k)) or "none"
     )
@@ -150,7 +162,7 @@ def important(config, paths):
     return ""
 
 
-def start(kind, ctx, base, panel, switches):
+def start(kind, ctx, base, panel, switches, args):
     from loop_start import Exit, changed_rows, clean, say
 
     try:
@@ -162,6 +174,12 @@ def start(kind, ctx, base, panel, switches):
         p = resolve(config, "important" if why else "ordinary")
     except ValueError as e:
         raise Exit(2, f"Refused: {e}. Next: check loop_project.py.") from None
+    p["critical"] = config.get("critical", [])
+    p["plan"] = args.plan_id or args.plan_loop or ""
+    if kind == "build" and p["timing"] == "per-plan" and not p["plan"]:
+        raise Exit(2, "Refused: per-plan needs --plan-id or --plan-loop.")
+    if args.fix_batch:
+        p["fix_batch"] = args.fix_batch
     p["reason"] = clean(why or "ordinary")
     judges = p["roles"]["judges"]
     if "codex" in panel:
@@ -180,6 +198,10 @@ def main():
     parser.add_argument("--select", nargs="*", help="planned paths to classify")
     parser.add_argument("--important", action="store_true", help="edit important roles")
     parser.add_argument("--preset", choices=("astra", "claude", "astra-full"))
+    parser.add_argument("--timing", choices=TIMINGS)
+    parser.add_argument("--no-live-deploys", action="store_true", default=None)
+    parser.add_argument("--steps", type=int)
+    parser.add_argument("--lines", type=int)
     for name in (*WRITERS, "final"):
         parser.add_argument("--" + name, choices=MODELS)
     for name in ("judges", *RULES):
@@ -192,12 +214,13 @@ def main():
         if any(v is not None for v in args.values()):
             opts = config.setdefault(group, {})
             if args["preset"]:
-                opts.clear()
+                for key in (*WRITERS, "judges", "final"):
+                    opts.pop(key, None)
             for k, v in args.items():
                 if v is not None:
                     if k in (*RULES, "judges"):
                         v = [s.strip().lower() for s in v.split(",") if s.strip()]
-                    (config if k in RULES else opts)[k] = v
+                    (config if k in (*RULES, "steps", "lines") else opts)[k] = v
             resolve(config, group)
             subprocess.run(
                 ["git", "config", "--local", KEY, json.dumps(config)], check=True

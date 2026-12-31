@@ -504,7 +504,21 @@ def finish(args, repo, pr, head_due=False):
             print(f"  {hint}")
         print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}")
         return verdict([again])
+    step = None
+    if repo.try_git("config", "--local", "--get", "pipelinekit.roles")[0] != 1:
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "judge-loop"))
+        try:
+            import loop_batch
+
+            config = loop_batch.loop_project.settings()
+            step = loop_batch.reserve(repo, pr, config)
+        except Exception as exc:
+            raise ToolError(f"final pass check failed: {exc}") from exc
+        finally:
+            sys.path.pop(0)
     rc, out, err = repo.gh(*cmd, timeout=120)
+    if step is not None:
+        loop_batch.finish(step, rc == 0, config)
     if rc:
         why = said(err or out, rc).rstrip(".")
         print(f"Not merged: gh pr merge failed: {why}.{undrafted}")

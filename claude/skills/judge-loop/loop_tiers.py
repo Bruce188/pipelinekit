@@ -9,6 +9,7 @@ import fnmatch
 import importlib
 import sys
 
+import loop_project
 from loop_modes import *
 
 STEP = {"L": 0, "M": 1, "H": 2}
@@ -112,8 +113,14 @@ def tier3_reasons(loop, results):
     if loop.kind != "build":
         return reasons
     rnd = loop.st["rounds"][-1]
-    if loop.st.get("project", {}).get("group") == "important":
-        reasons.append("important change")
+    policy = loop.st.get("project", {})
+    if policy.get("fix_batch"):
+        reasons.append("batch fix")
+    if policy.get("timing") == "per-step":
+        if policy["group"] == "important":
+            reasons.append("important change")
+        elif policy.get("explicit"):
+            reasons.append("per-step")
     return reasons + work_reasons(loop, rnd["base_sha"], rnd["commit"])
 
 
@@ -122,6 +129,9 @@ def work_reasons(loop, base_sha, commit):
     rows, _ = changed_rows(loop.ctx, base_sha, commit, "..")
     paths = [path for path, _, _ in rows]
     reasons = []
+    hit = loop_project.matches(paths, loop.st.get("project", {}).get("critical", []))
+    if hit:
+        reasons.append("critical path: " + show_path(hit))
     patterns = high_risk_patterns(loop.st)
     hits = [p for p in paths if path_listed(patterns, p)]
     if hits:
