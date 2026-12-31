@@ -270,7 +270,16 @@ def command(verb, number, *args):
         return blocked("use a public branch name or pull request number")
     try:
         repo = Repo()
-        rules = openwork.read(repo.root / "CLAUDE.md", 256000) or b""
+        path = repo.root / "CLAUDE.md"
+        rules = openwork.read(path, 256000)
+        if rules is None:
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                rules = b""
+            else:
+                print("Issue claims off. Could not read project rules.")
+                return 0
         if any(
             line.strip().lower() == b"issue claims: off" for line in rules.splitlines()
         ):

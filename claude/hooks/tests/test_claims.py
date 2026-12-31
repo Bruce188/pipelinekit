@@ -515,3 +515,11 @@ def test_stale_solution_cannot_hide_active_claim_on_release(kit):
         )
     )
     assert "updated" in call("release", BRANCH)
+
+
+def test_claim_with_missing_rules_read(kit):
+    s, call = kit
+    Path("rules").write_text("Issue claims: off\n")
+    Path("CLAUDE.md").symlink_to("rules")
+    call("claim", BRANCH)
+    assert not s["notes"]
