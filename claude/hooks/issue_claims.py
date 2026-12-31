@@ -95,8 +95,8 @@ class Issue:
                 "--format=%H",
                 "-E",
                 "-i",
-                rf"--grep=(close[sd]?|fix(es|ed)?|resolve[sd]?):? +#"
-                rf"{self.number}([^0-9]|$)",
+                rf"--grep=(^|[^[:alnum:]_-])(close[sd]?|fix(es|ed)?|resolve[sd]?):? +#"
+                rf"{self.number}([^[:alnum:]_]|$)",
             )
             for commit in commits.splitlines():
                 prefix = f"refs/remotes/{remote}/"

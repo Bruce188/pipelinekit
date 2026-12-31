@@ -451,3 +451,12 @@ def test_deleted_branch_cannot_mask_live_fix(kit):
     git("update-ref", "refs/remotes/origin/gone", "HEAD")
     s["branches"] = [dict(name="release/v1")]
     assert "release/v1" in call("check", status=1)
+
+
+@pytest.mark.parametrize("message", ["prefix #42", "Fixes #42abc"])
+def test_unrelated_commit(kit, message):
+    s, call = kit
+    git("commit", "--allow-empty", "-qm", message)
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    s["branches"] = [dict(name="main")]
+    assert "clear" in call("check")
