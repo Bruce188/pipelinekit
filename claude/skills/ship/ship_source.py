@@ -33,7 +33,7 @@ def adjacent_homes(text, home):
     # HOME accepts spaces in a folder name. Bound it before another cell
     # or URL so its first slash cannot end the preceding folder name.
     boundary = re.compile(r"[|\r\n]|[+]?(?:https?|file)://", re.I)
-    for scheme in re.finditer(r"(?<=[|+])file://(?=/home/)", text, re.I):
+    for scheme in re.finditer(r"(?<=[|+])file://(?=/(?:home|Users)/)", text, re.I):
         start = scheme.end()
         stop = boundary.search(text, start)
         cell = text[start : stop.start() if stop else len(text)]

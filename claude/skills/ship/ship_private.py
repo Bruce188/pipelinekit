@@ -27,6 +27,7 @@ from functools import lru_cache
 from itertools import accumulate, product
 
 from ship_edits import place, rewrite
+from ship_homes import HOME, PART, find_homes
 from ship_line_breaks import END, TAIL, css_rows
 from ship_name_views import name_views
 from ship_records import Refused
@@ -117,35 +118,10 @@ HYPHENS = dict.fromkeys(
 
 HYPHEN = re.compile(f"[{''.join(map(chr, HYPHENS))}]")
 
-PART = r"[^\\/\s\"'`<>|:*?,;()\[\]{}]+"
 REST = rf"(?:[\\/]+{PART})*"
 # A mark of a diff, a comment or a script right before a path that starts a line.
 MARKED = re.compile(
     rf"^(?=\S){LEAD}(?:(?<=[+\-<>#*|!])(?<!\*\*)(?=[\\/])|(?=[A-Za-z]:[\\/]))", re.M
-)
-# \\server or \\server\C$, the hidden share of a drive.
-SHARE = rf"\\{{2,}}{PART}(?:\\+[A-Za-z]\$)?"
-DRIVE = "(?:(?:cygdrive/)?[a-z]/)?"
-CAPITAL = r"(?!_)[^\W\da-z]"
-# Unknown names need a filesystem signal: lowercase /users/ is common in API
-# routes, and prose after a path is not a name.
-HOME = re.compile(
-    # A compiler flag, a grep's line number and a remote editor authority also
-    # introduce absolute paths, repository components never do.
-    r"""(?=[\\/v]|[A-Za-z]:)(?:(?<![^\s=:("'<>|\x60\[{,;])|(?<=-[IL])|(?<=[0-9]-)|(?<=[\s"'][+-])|vscode-remote://[^/\s]+)"""
-    r"(?P<path>"
-    rf"(?:[\\/]+(?:wsl\$|wsl\.localhost)[\\/]+{PART}|{SHARE})?"
-    r"(?:(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])[\\/]+(?i:Users|Documents and Settings)"
-    # /c/Users in Git Bash, /cygdrive/c/Users in Cygwin.
-    r"|[\\/]+(?:home|(?:(?:cygdrive[\\/]+)?[a-z][\\/]+)?Users))[\\/]+(?![\\/])"
-    r"(?:\\+[^\w/\\\r\n]|[^\\/\r\n,;]|,(?!\s))+?"
-    r"(?<!\s)(?=/|\\+\w)"
-    # A name with a space at the end of a path: both words start with a capital, and
-    # a quote or the end of the line follows.
-    rf"|/(?:home|{DRIVE}Users)/(?:{CAPITAL}[\w.-]*(?: {CAPITAL}[\w.-]*){{1,2}}"
-    r"(?=[\"'\x60]|[ \t]*(?:[\r\n]|\Z))|[\w.-]+)"
-    rf"|(?:[A-Za-z]:|{SHARE})\\+Users\\+[^\\\r\n,;]+"
-    r")"
 )
 # A second separator can start a local path after a repository component. Later
 # starts in the same run add no match.
@@ -725,15 +701,15 @@ def other_homes(text):
     start = 0
     port = PORT.search(text)
     if not port and not any(w in lower for w in ROUTES):
-        yield from HOME.finditer(bare)
+        yield from find_homes(bare)
         return
     if not HOME.search(bare):
         return
     web = WEB_WITH_PORT if port else WEB
     for route in web.finditer(text):
-        yield from HOME.finditer(bare, start, route.start())
+        yield from find_homes(bare, start, route.start())
         start = route.end()
-    yield from HOME.finditer(bare, start)
+    yield from find_homes(bare, start)
 
 
 def homes():
