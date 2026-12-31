@@ -104,3 +104,9 @@ def test_lowercase_conjunction_inside_home(root):
 @pytest.mark.parametrize("tail", [" and code()", " and https://x.example/a"])
 def test_standalone_windows_home_before_prose(tail):
     assert Hider(names=[]).hide(r"C:\Users\Mivra" + tail) == "~" + tail
+
+
+@pytest.mark.parametrize("root", ["/Users/", "/home/"])
+def test_windows_home_before_masked_file_url(root):
+    text = r"C:\Users\Mivra+file://" + root + "Nolvik/x"
+    assert Hider(names=[]).hide(text) == "~+~/x"

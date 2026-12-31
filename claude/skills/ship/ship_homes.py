@@ -24,7 +24,7 @@ PATH = (
     rf"(?:is|or|in|was|with|for|to|on)\b|and[ \t]+(?![ \t]|{CAPITAL})))"
     r"|"
     # In a standalone path "and" can be part of the folder name.
-    rf"{ROOT}[\w.-]+?(?=[+]?{ROOT}|\s+(?:{ROOT}|"
+    rf"{ROOT}[\w.-]+?(?=\+~|[+]?{ROOT}|\s+(?:{ROOT}|"
     # A web address starts just beyond the end of the scanned region.
     rf"and[ \t]+(?:{ROOT}|[\w.]+\(|\Z)))"
     r"|"
