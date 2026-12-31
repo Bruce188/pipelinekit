@@ -25,7 +25,7 @@ def next_reading(st, *, stack=False, sweep=False):
     final_sweep = (
         st.get("final") and config and not config["off"] and len(config["steps"]) == 1
     )
-    if sweep or open_sweep(st) or final_sweep:
+    if sweep or (st.get("outcome") == "open" and (open_sweep(st) or final_sweep)):
         files.append("SWEEP.md")
     return f"read {' and '.join(files)}, then " if files else ""
 
@@ -868,6 +868,9 @@ def dispatch(argv):
     except SystemExit as err:
         return err.code if isinstance(err.code, int) else 0
     except Exit as err:
+        if err.line.startswith("Off:"):
+            say(err.line)
+            return err.code
         loop = getattr(args, "active_loop", None)
         prefix = next_reading(
             loop.st if loop else {},

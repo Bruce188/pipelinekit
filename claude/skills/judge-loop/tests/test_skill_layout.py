@@ -26,3 +26,21 @@ def test_skill_requires_each_reference(name):
     for line in pointers:
         assert "read" in line.lower() and "before" in line.lower()
     assert SKILL.with_name(file).is_file()
+
+
+def test_disabled_loop_has_no_reading_step(sb):
+    sb.sweep = True
+    sb.on_base("CLAUDE.md", "Judge loop: off\n")
+    sb.change()
+    run = sb.run("start", "build")
+    assert run.code == 0 and run.last.endswith("Next: work without it."), run
+
+
+def test_abandon_cancels_the_waiting_sweep(sb):
+    import json
+
+    sb.sweep = True
+    sb.start_plan()
+    run = sb.run("abandon", "--note", "drop the change")
+    assert run.code == 0 and "SWEEP.md" not in run.last, run
+    assert "SWEEP.md" not in json.loads(sb.run("status", "--json").out)["next"]
