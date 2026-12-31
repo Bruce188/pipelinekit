@@ -356,3 +356,37 @@ def test_delete_rechecks_each_tip_immediately_before_deleting(repo):
         "repos/o/r/git/ref/heads/last",
         "repos/o/r/git/refs/heads/last",
     ]
+
+
+def test_full_check_caches_one_day_but_tidy_reads_live(kit, repo, tmp_path):
+    state = tmp_path / "state"
+    env = repo["env"]
+    env["PIPELINEKIT_STATE_DIR"] = str(state)
+
+    def report():
+        rc, out = check(kit, cwd=repo["work"], env=env)
+        assert rc == 0, out
+        return out
+
+    repo["set"](auto=False, open_=[pr(2, "child", "parent")])
+    assert "keeps the branches" in report()
+    first = calls(repo)
+    repo["set"](merged=[pr(3, "new")], branches={"new": tip(3)})
+    env["PIPELINEKIT_STACK_LIMIT"] = "0"
+    assert "stacked on feature branches" in report()
+    assert calls(repo) == first
+    assert "new (#3 merged)" in tidy(repo, "list")[1]
+    (path,) = state.glob("repository-*.json")
+    record = json.loads(path.read_text())
+    record["checked_at"] -= 86400
+    path.write_text(json.dumps(record))
+    assert "1 branch of merged pull requests" in report()
+    path.write_text("{")
+    repo["set"](auto=False)
+    assert "keeps the branches" in report()
+    subprocess.run(
+        ["git", "remote", "set-url", "origin", "https://github.com/o/other"],
+        cwd=repo["work"],
+        check=True,
+    )
+    assert "repository not checked" in report()
