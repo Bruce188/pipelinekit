@@ -109,6 +109,13 @@ class Issue:
     def notes(self):
         active, previous = [], []
         for row in self.rows(self.path + "/comments"):
+            login = ((row.get("user") or {}).get("login") or "").lower()
+            if not login or (
+                login != self.repo.user().lower()
+                and row.get("author_association")
+                not in ("OWNER", "MEMBER", "COLLABORATOR")
+            ):
+                continue
             body = row["body"].replace("\r\n", "\n")
             if not body.startswith(MARK):
                 continue
@@ -129,9 +136,7 @@ class Issue:
                 live = False
             else:
                 continue
-            (active if live else previous).append(
-                (int(row["id"]), text, row["user"]["login"].lower())
-            )
+            (active if live else previous).append((int(row["id"]), text, login))
         return min(active, default=None), sorted(previous)
 
     def edit(self, number, text):

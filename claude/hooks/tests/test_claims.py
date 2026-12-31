@@ -308,3 +308,22 @@ def test_redirected_repo(kit):
     s["repo"] = "elsewhere/demo"
     assert "ask" in call("claim", BRANCH, status=1)
     assert not s["notes"]
+
+
+@pytest.mark.parametrize("verb", ["claim", "solved"])
+def test_ignore_untrusted_notes(kit, verb):
+    s, call = kit
+    call(verb, BRANCH)
+    note = s["notes"][0]
+    note.update(id=1, user={"login": "visitor"}, author_association="CONTRIBUTOR")
+    assert "clear" in call("check")
+    assert "claimed" in call("claim", "fix/42-trusted")
+    assert "fix/42-trusted" in call("check", status=1)
+
+
+@pytest.mark.parametrize("role", ["OWNER", "MEMBER", "COLLABORATOR"])
+def test_trusted_writer(kit, role):
+    s, call = kit
+    call("claim", BRANCH)
+    s["notes"][0].update(user={"login": "writer"}, author_association=role)
+    assert BRANCH in call("check", status=1)
