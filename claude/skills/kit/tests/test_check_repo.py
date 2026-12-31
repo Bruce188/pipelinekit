@@ -40,6 +40,12 @@ elif args[:2] == ["pr", "list"]:
 elif args[:2] == ["api", "--paginate"]:
     for name, sha in state["branches"].items():
         print(f"{name}\t{sha}\t{str(name in state['protected']).lower()}")
+elif args[0] == "api" and args[1].startswith("repos/o/r/git/ref/heads/"):
+    name = args[1].split("/heads/")[1]
+    if name == "missing":
+        sys.exit("HTTP 404")
+    assert args[2:] == ["-q", ".object.sha"]
+    print("changed" if name == "moved" else state["branches"][name])
 elif args[:3] == ["api", "-X", "DELETE"]:
     if args[3].endswith("/locked"):
         sys.exit("HTTP 422: Reference cannot be deleted")
@@ -98,6 +104,7 @@ def repo(tmp_path):
     env = {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "FAKE_GH_STATE": str(state),
+        "PIPELINEKIT_STATE_DIR": str(tmp_path / "state"),
     }
     return {
         "work": work,
@@ -332,3 +339,111 @@ def test_too_many_open_pull_requests_deletes_nothing(repo, monkeypatch):
         monkeypatch.setenv(key, value)
     found, error = check_repo.survey()
     assert found == {} and "2 or more open pull requests" in error
+
+
+def test_delete_rechecks_each_tip_immediately_before_deleting(repo):
+    names = ["first", "moved", "missing", "last"]
+    repo["set"](
+        merged=[pr(i, name) for i, name in enumerate(names, 1)],
+        branches={name: tip(i) for i, name in enumerate(names, 1)},
+    )
+    rc, out = tidy(repo, "delete", *names)
+    assert rc == 1 and "Skipped moved" in out and "Skipped missing" in out
+    assert [arg for c in calls(repo) for arg in c if "/git/ref" in arg] == [
+        "repos/o/r/git/ref/heads/first",
+        "repos/o/r/git/refs/heads/first",
+        "repos/o/r/git/ref/heads/moved",
+        "repos/o/r/git/ref/heads/missing",
+        "repos/o/r/git/ref/heads/last",
+        "repos/o/r/git/refs/heads/last",
+    ]
+
+
+def test_full_check_caches_one_day_but_tidy_reads_live(kit, repo, tmp_path):
+    state = tmp_path / "state"
+    env = repo["env"]
+    env["PIPELINEKIT_STATE_DIR"] = str(state)
+
+    def report():
+        rc, out = check(kit, cwd=repo["work"], env=env)
+        assert rc == 0, out
+        return out
+
+    repo["set"](auto=False, open_=[pr(2, "child", "parent")])
+    assert "keeps the branches" in report()
+    first = calls(repo)
+    repo["set"](merged=[pr(3, "new")], branches={"new": tip(3)})
+    env["PIPELINEKIT_STACK_LIMIT"] = "0"
+    assert "stacked on feature branches" in report()
+    assert calls(repo) == first
+    assert "new (#3 merged)" in tidy(repo, "list")[1]
+    (path,) = state.glob("repository-*.json")
+    record = json.loads(path.read_text())
+    record["checked_at"] -= 86400
+    path.write_text(json.dumps(record))
+    assert "1 branch of merged pull requests" in report()
+    path.write_text("{")
+    repo["set"](auto=False)
+    assert "keeps the branches" in report()
+    subprocess.run(
+        ["git", "remote", "set-url", "origin", "https://github.com/o/other"],
+        cwd=repo["work"],
+        check=True,
+    )
+    assert "repository not checked" in report()
+
+
+def test_skill_description_covers_cleanup_and_stacks():
+    lines = (KIT / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    description = next(line for line in lines if line.startswith("description:"))
+    assert "merged branches" in description and "stacks" in description
+
+
+@pytest.mark.parametrize("action", ["protect", "delete"])
+def test_changes_clear_cached_warnings(kit, repo, action):
+    if action == "protect":
+        repo["set"](auto=False)
+        warning = "keeps the branches"
+        args = ["protect"]
+    else:
+        repo["set"](merged=[pr(1, "done")], branches={"done": tip(1)})
+        warning = "1 branch of merged pull requests"
+        args = ["delete", "done", "unknown"]
+    assert warning in check(kit, cwd=repo["work"], env=repo["env"])[1]
+    result = tidy(repo, *args)
+    if action == "delete":
+        assert result[0] == 1 and "Deleted done" in result[1]
+        repo["set"]()
+    else:
+        assert result[0] == 0
+    rc, out = check(kit, cwd=repo["work"], env=repo["env"])
+    assert rc == 0 and warning not in out
+
+
+def test_cache_must_name_the_origin(repo, monkeypatch):
+    monkeypatch.chdir(repo["work"])
+    for key, value in repo["env"].items():
+        monkeypatch.setenv(key, value)
+    repo["set"](auto=False)
+    assert check_repo.repository_summary()[0]["repo"] == "o/r"
+    path = repo["work"].parent / "state"
+    (record,) = path.glob("repository-*.json")
+    data = json.loads(record.read_text())
+    data["repo"] = "other/repo"
+    record.write_text(json.dumps(data))
+    assert check_repo.repository_summary()[0]["repo"] == "o/r"
+
+
+def test_protect_checks_live_setting_before_asking(repo, monkeypatch):
+    monkeypatch.chdir(repo["work"])
+    for key, value in repo["env"].items():
+        monkeypatch.setenv(key, value)
+    assert check_repo.repository_summary()[0]["auto_delete"] is True
+    repo["set"](auto=False)
+    assert check_repo.repository_summary()[0]["auto_delete"] is True
+    before = len(calls(repo))
+    rc, out = tidy(repo, "protect-status")
+    assert rc == 0 and "off for o/r" in out
+    assert [c[:2] for c in calls(repo)[before:]] == [["repo", "view"]]
+    skill = (KIT / "SKILL.md").read_text()
+    assert 'tidy.py" protect-status' in skill.split("## Automatic branch deletion")[1]

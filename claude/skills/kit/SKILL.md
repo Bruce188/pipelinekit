@@ -1,8 +1,8 @@
 ---
 name: kit
-description: Reports what is not working in the pipelinekit install - missing or changed files, hooks that no longer block or allow what they should, settings entries that went missing, environment conflicts - what the hooks blocked, asked about or failed on in the last days, and whether a newer kit is available; `/kit update` applies it after asking. Use when a kit hook (bash-guard, block-bare-repo-markers, commit-msg, pre-commit, pre-merge-commit, pre-push) blocks something unexpectedly or fails, when the session-start check reported problems in the install, right after installing or updating the kit, when the user asks whether their Claude Code setup, hooks or guardrails still work, or when they want to update the kit.
+description: Reports what is not working in the pipelinekit install - missing or changed files, hooks that no longer block or allow what they should, settings entries that went missing, environment conflicts - what the hooks blocked, asked about or failed on in the last days, and whether a newer kit is available; `/kit update` applies it after asking. Use when a kit hook (bash-guard, block-bare-repo-markers, commit-msg, pre-commit, pre-merge-commit, pre-push) blocks something unexpectedly or fails, when the session-start check reported problems in the install, right after installing or updating the kit, when the user asks whether their Claude Code setup, hooks or guardrails still work, or when they want to update the kit, tidy merged branches, or deal with pull request stacks that pile up.
 argument-hint: "[update | protect | tidy | --verbose | --quick | --json | --days N]"
-allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/check.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/update.py" plan), Bash(python3 "${CLAUDE_SKILL_DIR}/tidy.py" list)
+allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/check.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/update.py" plan), Bash(python3 "${CLAUDE_SKILL_DIR}/tidy.py" list), Bash(python3 "${CLAUDE_SKILL_DIR}/tidy.py" protect-status)
 ---
 
 # kit: self-check
@@ -84,8 +84,8 @@ Never pass a commit id that did not come from the plan you just ran, and never a
 
 `/kit protect` turns on automatic deletion of head branches after future merges in the GitHub repository of `origin`. Existing branches stay in place.
 
-1. If the report has no warning that automatic deletion is off, report what it found and stop.
-2. Name the repository from the warning and ask an interactive question. Wait for the user's choice.
+1. Run `python3 "${CLAUDE_SKILL_DIR}/tidy.py" protect-status`. The report can be up to 24 hours old. If the live setting is already on or cannot be read, report the result and stop.
+2. Name the repository from the live result and ask an interactive question. Wait for the user's choice.
    - Turn it on (Recommended). GitHub cleans up after merges, so anyone who wants to keep working on a merged branch may need to restore it.
    - Leave it off. Merged branches stay available, but someone has to clean them up by hand.
 3. Only after a yes, run `python3 "${CLAUDE_SKILL_DIR}/tidy.py" protect` through the normal permission prompt. The helper checks the setting again. Report its result.
@@ -100,6 +100,10 @@ Never pass a commit id that did not come from the plan you just ran, and never a
    - Keep them. Upside: nothing changes. Downside: the warning stays.
 3. After a yes, run the command from the last line of the list exactly as printed: `tidy.py delete` with the names the user saw. It goes through the normal permission prompt, works the list out again and deletes only the names still on it. Report what it printed, skipped names included.
 
-It never deletes `main`, `master`, the default branch, a release or hotfix branch, a protected branch, a branch a merged pull request went into, a branch that is the head or base of an open pull request (a fork's too), a branch that moved on after its pull request merged, or a branch of a fork.
+It never deletes `main`, `master`, the default branch, a release or hotfix branch, a protected branch, a branch targeted by a merged pull request in the history checked, a branch that is the head or base of an open pull request (a fork's too), or a branch of a fork.
+
+The check and `/kit tidy` inspect up to 1,000 merged pull requests in creation order, newest first. A pull request opened long ago can fall outside that list even if it merged today. If no pull request in the list targeted a long-lived branch, `/kit tidy` can list it for deletion after it merges into the default branch. Check the list before approving deletion.
+
+Just before each deletion, `/kit tidy` reads the branch tip again. It skips the branch if the read fails or the tip differs from the merged commit. A push between that read and the deletion can still be lost.
 
 When the report warns that pull requests stacked on feature branches pile up, say to merge the bottom of the longest stack (the report names it) before starting a new stack.

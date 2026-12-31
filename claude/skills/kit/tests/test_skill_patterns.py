@@ -110,6 +110,7 @@ def test_kit_and_ship_name_their_helper_by_the_skill_folder():
         'Bash(python3 "${CLAUDE_SKILL_DIR}/check.py" *)',
         'Bash(python3 "${CLAUDE_SKILL_DIR}/update.py" plan)',
         'Bash(python3 "${CLAUDE_SKILL_DIR}/tidy.py" list)',
+        'Bash(python3 "${CLAUDE_SKILL_DIR}/tidy.py" protect-status)',
     ]
     assert allowed_tools("ship") == [
         'Bash(python3 "${CLAUDE_SKILL_DIR}/ship.py" *)',
