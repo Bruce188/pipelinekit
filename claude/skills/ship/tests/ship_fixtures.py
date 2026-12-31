@@ -28,6 +28,7 @@ ship = load_ship()
 FAKE_GH = r"""#!/usr/bin/env python3
 import json
 import os
+import subprocess
 import sys
 
 d = os.environ["FAKE_GH"]
@@ -61,7 +62,6 @@ elif kind == ["run", "list"]:
         sys.exit(state["run_list_error"])
     green = {"databaseId": 1, "status": "completed", "conclusion": "success"}
     if state.get("note_branch"):
-        import subprocess
         now = subprocess.run(["git", "branch", "--show-current"], capture_output=True)
         with open(os.path.join(d, "branch_at_run_list"), "ab") as f:
             f.write(now.stdout)
@@ -80,7 +80,6 @@ elif kind == ["pr", "view"]:
         f.write(str(n + 1))
     hook = state.get("on_view", {}).get(str(n))
     if hook:
-        import subprocess
         subprocess.run(hook, check=True)
     seq = state.get("pr_sequence")
     pr = seq[min(n, len(seq) - 1)] if seq else state.get("pr")
@@ -93,7 +92,6 @@ elif kind == ["pr", "view"]:
             f.write(str(k + 1))
         hook = state.get("on_ready_view", {}).get(str(k))
         if hook:
-            import subprocess
             subprocess.run(hook, check=True)
         if pr.get("isDraft"):
             now = state.get("after_ready", "CLEAN")
@@ -114,7 +112,6 @@ elif kind == ["pr", "merge"]:
     if state.get("merge_error"):
         sys.exit(state["merge_error"])
     if state.get("on_merge"):
-        import subprocess
         subprocess.run(state["on_merge"], check=True)
 elif kind == ["pr", "list"] and "--head" in args:
     if state.get("release_error"):

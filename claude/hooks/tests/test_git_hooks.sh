@@ -97,11 +97,17 @@ rm "$R/.git/hooks/commit-msg"
 # ---------------- pre-commit (gitleaks stubbed so the argv is checked)
 export PATH="$KEEP_PATH"
 
-if ! command -v gitleaks >/dev/null 2>&1; then
-  check "gitleaks missing: allow" ok commit "$R" "feat: no scanner"
-  check "gitleaks missing: warns" ok grep -q "gitleaks not installed" "$TMP/last"
-  check "log: pre-commit.no-gitleaks" ok logged pre-commit error pre-commit.no-gitleaks
-fi
+# Give the commit only the tools it needs, even on hosts with gitleaks.
+NO_SCANNER="$TMP/no-scanner"
+mkdir "$NO_SCANNER"
+for tool in bash date dirname git python3 realpath; do
+  ln -s "$(command -v "$tool")" "$NO_SCANNER/$tool"
+done
+without_scanner() { PATH="$NO_SCANNER" commit "$R" "feat: no scanner"; }
+check "gitleaks missing: allow" ok without_scanner
+check "gitleaks missing: warns" ok grep -q "gitleaks not installed" "$TMP/last"
+check "log: pre-commit.no-gitleaks" ok logged pre-commit error pre-commit.no-gitleaks
+
 # Run the stubbed cases through a helper so PATH and STUB_* reach the hook.
 cat >"$TMP/fns" <<'EOF'
 date +%s%N >>"$1/f.txt"; git -C "$1" add f.txt && git -C "$1" commit -q -m "$2"

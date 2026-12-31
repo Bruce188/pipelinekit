@@ -226,10 +226,11 @@ def test_unscanned_commits_and_overrides_are_counted_once(home):
     )
     message, context = said(run(home, HEALTHY))
     assert message == (
-        "pipelinekit: since the last session, 2 commits went in without a secret "
-        "scan and 1 guard was overridden. Run /kit for the log."
+        "pipelinekit: since the last session, 2 commit attempts skipped the "
+        "secret scan and 1 guard was overridden. Install gitleaks. "
+        "Run /kit for the log."
     )
-    assert "2 commits" in context and "/kit" in context
+    assert "2 commit attempts" in context and "/kit" in context
     assert run(home, HEALTHY) == ""
     time.sleep(1.1)
     put(home, ("override", "pre-commit.allow-secret", ago()))
@@ -254,7 +255,7 @@ def test_old_events_and_other_rules_say_nothing(home):
 def test_events_moved_to_the_old_log_still_count(home):
     put(home, ("error", "pre-commit.no-gitleaks", ago(10)), name="events.jsonl.1")
     message, _ = said(run(home, HEALTHY))
-    assert "1 commit went in without a secret scan." in message
+    assert "1 commit attempt skipped the secret scan. Install gitleaks." in message
 
 
 def test_problems_and_counts_share_one_line(home):
@@ -262,7 +263,7 @@ def test_problems_and_counts_share_one_line(home):
     message, context = said(run(home, checker(("fail", "x"))))
     assert message == (
         "pipelinekit: 1 problem in this install; since the last session, 1 commit "
-        "went in without a secret scan. Run /kit for the report."
+        "attempt skipped the secret scan. Install gitleaks. Run /kit for the report."
     )
     assert "1 problem" in context and "1 commit" in context
 
@@ -281,4 +282,16 @@ def test_a_garbled_log_says_nothing(home):
         '{"ts": 5, "kind": "override"}\n'
         '{"ts": "9999-99-99T99:99:99Z", "kind": "override"}\n'
     )
+    assert run(home, HEALTHY) == ""
+
+
+def test_events_appended_in_the_marked_second_count_once(home):
+    ts = ago(5)
+    event = ("override", "pre-commit.allow-secret", ts)
+    put(home, event)
+    assert "1 guard was overridden" in said(run(home, HEALTHY))[0]
+    log = home.parent / "state" / "events.jsonl"
+    log.rename(log.with_suffix(".jsonl.1"))
+    put(home, event, event)
+    assert "2 guards were overridden" in said(run(home, HEALTHY))[0]
     assert run(home, HEALTHY) == ""
