@@ -232,6 +232,10 @@ def record(items, number, step, result, action, *deadline):
 
 
 def command(verb, *args):
+    if verb in ("check", "claim", "solved", "release"):
+        import issue_claims
+
+        sys.exit(issue_claims.command(verb, *args))
     path = location(os.getcwd())
     state = path and openwork.read_json(path, LIMIT)
     if not state:

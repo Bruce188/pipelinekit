@@ -1,0 +1,235 @@
+"""GitHub issue commands for carry.py. Never called by the event hooks."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import openwork
+from pr_merge_guard import github_repo
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/ship"))
+from ship_base import Repo, ToolError  # noqa: E402
+from ship_links import BRANCH_ISSUE, listed_issues  # noqa: E402
+from ship_open_work import not_ours  # noqa: E402
+
+MARK = "<!-- pipelinekit-claim -->\n"
+BRANCH = r"[a-zA-Z0-9][a-zA-Z0-9./_-]{0,119}"
+BUILD = re.compile(
+    rf"Building on branch `({BRANCH})`\. May take over at "
+    r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC\."
+)
+SOLVED = re.compile(rf"Solved (?:on branch `{BRANCH}`|in pull request #[1-9]\d*)\.")
+RELEASED = "Released."
+PRIVATE = re.compile(
+    r"gh[pousr]_|github_pat_|sk-|akia|token|secret|generated-by|co-authored|"
+    r"(?:^|/)(?:home|users|root)/|[a-z0-9]{32}",
+    re.I,
+)
+
+
+def safe(name):
+    return re.fullmatch(BRANCH, name) and not PRIVATE.search(name)
+
+
+def blocked(message):
+    print("Skip build:", message)
+    return 1
+
+
+class Issue:
+    def __init__(self, repo, number):
+        self.repo = repo
+        self.number = int(number)
+        url = repo.git("remote", "get-url", repo.remote)
+        target = github_repo(url, os.getenv("GH_HOST", ""))
+        self.host, self.name = target.split("/", 1)
+        os.environ["GH_HOST"] = self.host  # also pins Repo.user() to this host
+        self.path = f"issues/{number}"
+
+    def api(self, route, *args):
+        rc, out, _ = self.repo.gh(
+            "api", f"repos/{self.name}/{route}", "--hostname", self.host, *args
+        )
+        if rc:
+            raise ToolError("GitHub unavailable")
+        return json.loads(out) if out else None
+
+    def rows(self, route):
+        pages = self.api(route + "?per_page=100", "--paginate", "--slurp")
+        return (row for page in pages for row in page)
+
+    def existing(self):
+        def matches(branch):
+            hit = BRANCH_ISSUE.match(branch)
+            return hit and int(hit[1]) == self.number
+
+        for pr in self.rows("pulls"):  # REST defaults to open, including drafts
+            text = pr["title"] + "\n" + (pr["body"] or "")
+            if matches(pr["head"]["ref"]) or self.number in listed_issues(
+                text, self.name
+            ):
+                return f"pull request #{int(pr['number'])}"
+        branches = {row["name"] for row in self.rows("branches")}
+        found = next((b for b in sorted(branches) if matches(b)), None)
+        if not found:
+            # A fix can have reached a release branch without the issue branch.
+            remote = self.repo.remote
+            commit = self.repo.git(
+                "log",
+                f"--remotes={remote}",
+                "-1",
+                "--format=%H",
+                "-E",
+                "-i",
+                rf"--grep=(close[sd]?|fix(es|ed)?|resolve[sd]?):? +#"
+                rf"{self.number}([^0-9]|$)",
+            )
+            if commit:
+                prefix = f"refs/remotes/{remote}/"
+                refs = self.repo.git(
+                    "for-each-ref", "--format=%(refname)", "--contains", commit, prefix
+                )
+                found = next(
+                    (
+                        r[len(prefix) :]
+                        for r in refs.splitlines()
+                        if r[len(prefix) :] in branches
+                    ),
+                    None,
+                )
+        if found:
+            return f"branch {found}" if safe(found) else "branch (name withheld)"
+
+    def notes(self):
+        active, previous = [], []
+        for row in self.rows(self.path + "/comments"):
+            body = row["body"]
+            if not body.startswith(MARK):
+                continue
+            text = body[len(MARK) :]
+            hit = BUILD.fullmatch(text)
+            if hit and safe(hit[1]):
+                try:
+                    until = datetime.fromisoformat(hit[2]).replace(tzinfo=timezone.utc)
+                except ValueError:
+                    continue
+                live = until > datetime.now(timezone.utc)
+            elif SOLVED.fullmatch(text) and not PRIVATE.search(text):
+                live = True
+            elif text == RELEASED:
+                live = False
+            else:
+                continue
+            (active if live else previous).append(
+                (int(row["id"]), text, row["user"]["login"].lower())
+            )
+        return min(active, default=None), sorted(previous)
+
+    def edit(self, number, text):
+        route = f"issues/comments/{number}"
+        if text is None:
+            self.api(route, "-X", "DELETE")
+        else:
+            self.api(route, "-X", "PATCH", "-f", "body=" + MARK + text)
+
+    def run(self, verb, target, approved):
+        active, previous = self.notes()
+        if verb in ("check", "claim"):
+            if active:
+                return blocked(active[1])
+            existing = self.existing()
+            if existing:
+                return blocked(existing)
+            if verb == "check":
+                print("Issue clear.")
+                return 0
+
+        user = self.repo.user().lower()
+        issue = self.api(self.path)
+        if "pull_request" in issue:
+            return blocked("expected an issue")
+        if (
+            not approved
+            and self.name.split("/")[0].lower() != user
+            and not_ours(self.repo, {"author": issue["user"]})
+        ):
+            return blocked("ask the user before writing a claim, then use --approved")
+
+        old = next((n for n, _, login in previous if login == user), None)
+        if verb == "claim":
+            until = datetime.now(timezone.utc) + timedelta(days=1)
+            text = (
+                f"Building on branch `{target}`. "
+                f"May take over at {until:%Y-%m-%d %H:%M:%S} UTC."
+            )
+        elif verb == "release":
+            if not active or not active[1].startswith(
+                f"Building on branch `{target}`."
+            ):
+                return blocked("no matching claim")
+            text = RELEASED
+        elif target.startswith("#"):
+            text = f"Solved in pull request {target}."
+        else:
+            text = f"Solved on branch `{target}`."
+
+        if active:
+            if active[2] != user:
+                return blocked(active[1])
+            self.edit(active[0], text)
+        elif old and verb != "claim":
+            self.edit(old, text)
+        else:
+            # Compete with distinct IDs even on takeover: two PATCHes of the
+            # same expired note could each see their own write as the winner.
+            new = self.api(
+                self.path + "/comments", "-X", "POST", "-f", "body=" + MARK + text
+            )
+            mine = int(new["id"])
+            winner, _ = self.notes()
+            if not winner:
+                return blocked("unconfirmed claim")
+            if winner[0] != mine:
+                with contextlib.suppress(ToolError):
+                    self.edit(mine, None)
+                return blocked(winner[1])
+            if old:
+                self.edit(old, text)
+                self.edit(mine, None)
+        print("Issue claimed." if verb == "claim" else "Issue note updated.", text)
+        return 0
+
+
+def command(verb, number, *args):
+    approved = args[-1:] == ("--approved",)
+    if approved:
+        args = args[:-1]
+    if not re.fullmatch("[1-9][0-9]{0,8}", number) or len(args) != int(verb != "check"):
+        return blocked("expected issue number and target for writes")
+    target = args[0] if args else ""
+    if (
+        args
+        and not safe(target)
+        and not (verb == "solved" and re.fullmatch("#[1-9][0-9]*", target))
+    ):
+        return blocked("use a public branch name or pull request number")
+    try:
+        repo = Repo()
+        rules = openwork.read(repo.root / "CLAUDE.md", 256000) or b""
+        if any(
+            line.strip().lower() == b"issue claims: off" for line in rules.splitlines()
+        ):
+            print("Issue claims off.")
+            return 0
+        return Issue(repo, number).run(verb, target, approved)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, ToolError):
+        print(
+            "Issue claim could not be checked or written. Continue with local checks."
+        )
+        return 0
