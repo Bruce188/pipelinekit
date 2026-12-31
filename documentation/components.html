@@ -619,6 +619,8 @@ footer {
     <ul>
       <li class="lvl-2"><a href="#overview">Overview</a></li>
       <li class="lvl-2"><a href="#pages">Pages</a></li>
+      <li class="lvl-2"><a href="#limits-of-the-bash-guard">Limits of the Bash guard</a></li>
+      <li class="lvl-3"><a href="#changes-without-pre-commit">Changes without pre-commit</a></li>
       <li class="lvl-2"><a href="#claude-md-template">CLAUDE.md template</a></li>
       <li class="lvl-2"><a href="#mcp-servers">MCP servers</a></li>
       <li class="lvl-2"><a href="#what-is-not-included">What is not included</a></li>
@@ -902,6 +904,17 @@ footer {
 </tbody>
 </table>
 <p>Every refusal and question of the hooks carries a rule id, such as <code>git.force-push</code> or <code>git.config-indirect</code>; <a href="hooks.html#rule-ids-and-the-event-log">the rule id list</a> names them all.</p>
+<h2 id="limits-of-the-bash-guard">Limits of the Bash guard</h2>
+<p>The <a href="hooks.html#what-bash-guard-py-checks">Bash guard</a> checks the command before Bash runs it. It cannot always tell which Git commands will run or which files they will affect.</p>
+<ul>
+<li><strong>Files and input.</strong> The guard does not inspect existing scripts or recipes behind <code>. ./env.sh</code>, <code>bash script.sh</code> or <code>make</code>, or the contents of a file read with <code>bash &lt; file</code>. It can check the command given to <code>xargs</code> and refuse arguments filled in at run time, but it does not read the actual arguments from stdin.</li>
+<li><strong>Program names.</strong> The guard does not evaluate arbitrary <code>printf</code> formats or reconstruct every word built with <code>printf -v</code>. A renamed copy of Git, a link under another name or a change to <code>PATH</code> can hide which program runs. Git can also run an external <code>git-&lt;name&gt;</code> on <code>PATH</code> before trying an alias of the same name.</li>
+<li><strong>Other programs.</strong> The guard can miss Git commands run through <code>unshare</code>, on a remote host through <code>ssh</code> or by an interpreter through a call such as Python’s <code>os.system</code>.</li>
+<li><strong>Shell expansion.</strong> The guard checks globs against the files present before the command starts. Files created earlier on the same line can change the matches. Arithmetic in array subscripts and POSIX character classes in globs can also give results the guard cannot predict.</li>
+<li><strong>Repository settings.</strong> A direct Write or Edit of <code>.git/config</code> falls outside the Bash guard. The permission rule for <code>.git/hooks/**</code> does not cover that file.</li>
+</ul>
+<h3 id="changes-without-pre-commit">Changes without pre-commit</h3>
+<p><code>git stash -u</code>, <code>git cherry-pick</code>, <code>git rebase</code>, <code>git am</code>, <code>git revert</code> and <code>git notes</code> can create commits without running <code>pre-commit</code>. <code>git update-ref</code> and <code>git branch -f</code> can move refs without creating a commit. The guard does not guarantee that the resulting history has passed the <a href="hooks.html#git-hooks">commit checks</a>.</p>
 <h2 id="claude-md-template">CLAUDE.md template</h2>
 <p><code>claude/CLAUDE.md.template</code> is 102 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>
 <ul>
