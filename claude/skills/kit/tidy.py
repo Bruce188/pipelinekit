@@ -2,6 +2,7 @@
 """Manage GitHub branches after pull requests merge in this repository.
 
 Usage:
+  tidy.py protect-status     read the current automatic deletion setting
   tidy.py protect            enable automatic deletion on future merges
   tidy.py list               the branches that would go, one per line, then
                              the command that deletes them
@@ -34,7 +35,7 @@ from check_repo import (  # noqa: E402
 )
 
 
-def protect() -> int:
+def protect(*, status_only: bool = False) -> int:
     settings, error = repository_settings()
     if not settings:
         why = error or "not a GitHub repository, or gh is missing"
@@ -49,6 +50,9 @@ def protect() -> int:
             f"Cannot determine the branch deletion setting for {repo}.", file=sys.stderr
         )
         return 2
+    if status_only:
+        print(f"Automatic branch deletion is off for {repo}.")
+        return 0
     rc, out, err = run(["gh", "repo", "edit", repo, "--delete-branch-on-merge"])
     if rc != 0:
         first = ((err or out).strip().splitlines() or [f"exit {rc}"])[0][:160]
@@ -63,6 +67,8 @@ def protect() -> int:
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["protect-status"]:
+        return protect(status_only=True)
     if argv == ["protect"]:
         return protect()
     if argv != ["list"] and not (len(argv) > 1 and argv[0] == "delete"):

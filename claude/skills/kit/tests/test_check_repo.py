@@ -432,3 +432,18 @@ def test_cache_must_name_the_origin(repo, monkeypatch):
     data["repo"] = "other/repo"
     record.write_text(json.dumps(data))
     assert check_repo.repository_summary()[0]["repo"] == "o/r"
+
+
+def test_protect_checks_live_setting_before_asking(repo, monkeypatch):
+    monkeypatch.chdir(repo["work"])
+    for key, value in repo["env"].items():
+        monkeypatch.setenv(key, value)
+    assert check_repo.repository_summary()[0]["auto_delete"] is True
+    repo["set"](auto=False)
+    assert check_repo.repository_summary()[0]["auto_delete"] is True
+    before = len(calls(repo))
+    rc, out = tidy(repo, "protect-status")
+    assert rc == 0 and "off for o/r" in out
+    assert [c[:2] for c in calls(repo)[before:]] == [["repo", "view"]]
+    skill = (KIT / "SKILL.md").read_text()
+    assert 'tidy.py" protect-status' in skill.split("## Automatic branch deletion")[1]
