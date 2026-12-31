@@ -89,17 +89,16 @@ class Issue:
         if not found:
             # A fix can have reached a release branch without the issue branch.
             remote = self.repo.remote
-            commit = self.repo.git(
+            commits = self.repo.git(
                 "log",
                 f"--remotes={remote}",
-                "-1",
                 "--format=%H",
                 "-E",
                 "-i",
                 rf"--grep=(close[sd]?|fix(es|ed)?|resolve[sd]?):? +#"
                 rf"{self.number}([^0-9]|$)",
             )
-            if commit:
+            for commit in commits.splitlines():
                 prefix = f"refs/remotes/{remote}/"
                 refs = self.repo.git(
                     "for-each-ref", "--format=%(refname)", "--contains", commit, prefix
@@ -112,6 +111,8 @@ class Issue:
                     ),
                     None,
                 )
+                if found:
+                    break
         if found:
             return f"branch {found}" if safe(found) else "branch (name withheld)"
 

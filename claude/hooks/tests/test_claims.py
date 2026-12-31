@@ -441,3 +441,13 @@ def test_resume_own_draft(kit, change):
     else:
         expected = "#6" if change == "second" else "#5"
         assert expected in call("claim", BRANCH, status=1)
+
+
+def test_deleted_branch_cannot_mask_live_fix(kit):
+    s, call = kit
+    git("commit", "--allow-empty", "-qm", "Fixes #42")
+    git("update-ref", "refs/remotes/origin/release/v1", "HEAD")
+    git("commit", "--allow-empty", "-qm", "Closes #42")
+    git("update-ref", "refs/remotes/origin/gone", "HEAD")
+    s["branches"] = [dict(name="release/v1")]
+    assert "release/v1" in call("check", status=1)
