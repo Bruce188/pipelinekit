@@ -498,3 +498,20 @@ def test_private_note_targets(kit, target):
     s, call = kit
     assert target not in call("solved", target, status=1)
     assert not s["notes"]
+
+
+def test_stale_solution_cannot_hide_active_claim_on_release(kit):
+    s, call = kit
+    call("claim", BRANCH)
+    s["notes"].append(
+        dict(
+            s["notes"][0],
+            id=1,
+            user=dict(login="writer"),
+            author_association="MEMBER",
+            body="<!-- pipelinekit-claim -->\\nSolved on branch `gone`.".replace(
+                "\\n", "\n"
+            ),
+        )
+    )
+    assert "updated" in call("release", BRANCH)

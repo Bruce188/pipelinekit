@@ -128,7 +128,7 @@ class Issue:
             self._branches = {row["name"] for row in self.rows("branches")}
         return self._branches
 
-    def notes(self, verify=False):
+    def notes(self, verify=False, release=None):
         active, previous = [], []
         for row in self.rows(self.path + "/comments"):
             login = ((row.get("user") or {}).get("login") or "").lower()
@@ -160,6 +160,12 @@ class Issue:
                 live = False
             else:
                 continue
+            if release and (
+                login != self.repo.user().lower()
+                or text not in (f"Solved in {release}.", f"Solved on {release}.")
+                and not text.startswith(f"Building on {release}.")
+            ):
+                continue
             (active if live else previous).append((int(row["id"]), text, login))
         return min(active, default=None), sorted(previous)
 
@@ -171,7 +177,11 @@ class Issue:
             self.api(route, "-X", "PATCH", "-f", "body=" + MARK + text)
 
     def run(self, verb, target, approved):
-        active, previous = self.notes(verify=verb in ("claim", "check"))
+        pr = target.startswith("#")
+        place = f"pull request {target}" if pr else f"branch `{target}`"
+        active, previous = self.notes(
+            verify=verb != "release", release=place if verb == "release" else None
+        )
         if verb in ("check", "claim"):
             if active:
                 return blocked(active[1])
@@ -212,14 +222,9 @@ class Issue:
                 f"May take over at {until:%Y-%m-%d %H:%M:%S} UTC."
             )
         else:
-            pr = target.startswith("#")
-            place = f"pull request {target}" if pr else f"branch `{target}`"
             text = f"Solved {'in' if pr else 'on'} {place}."
             if verb == "release":
-                if not active or (
-                    active[1] != text
-                    and not active[1].startswith(f"Building on {place}.")
-                ):
+                if not active:
                     return blocked("no matching claim or solution")
                 text = f"Released {place}."
 
