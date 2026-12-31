@@ -30,7 +30,7 @@ class Failed(Exception):
 
 def checked_out(cwd, branches):
     """Map stack branches to worktrees, refusing missing folders."""
-    rc, out, err = git("worktree", "list", "--porcelain", "-z", cwd=cwd)
+    rc, out, err = git("worktree", "list", "--porcelain", "-z", cwd=cwd, paths=True)
     if rc:
         raise Stop(f"git worktree list failed: {why(err, rc)}", 2)
     trees = {}

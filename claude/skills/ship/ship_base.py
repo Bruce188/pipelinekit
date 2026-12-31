@@ -388,15 +388,15 @@ class RecordError(ToolError):
     """The test record is there but cannot be read."""
 
 
-def run(cmd, cwd=None, timeout=60):
+def run(cmd, cwd=None, timeout=60, *, paths=False):
     """Run a command; return (exit code, stdout, stderr) and never raise."""
     try:
         p = subprocess.run(
             cmd,
             cwd=cwd,
             capture_output=True,
-            text=True,
-            errors="replace",
+            text=not paths,
+            errors=None if paths else "replace",
             timeout=timeout,
             check=False,
         )
@@ -404,6 +404,13 @@ def run(cmd, cwd=None, timeout=60):
         return 127, "", f"{cmd[0]} is not installed"
     except subprocess.TimeoutExpired:
         return 124, "", f"{cmd[0]} gave no answer within {timeout} s"
+    if paths:
+        # Preserve path bytes and carriage returns in NUL-delimited output.
+        return (
+            p.returncode,
+            os.fsdecode(p.stdout),
+            p.stderr.decode(errors="replace").strip(),
+        )
     return p.returncode, p.stdout.strip(), p.stderr.strip()
 
 

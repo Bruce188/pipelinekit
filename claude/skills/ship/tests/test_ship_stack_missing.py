@@ -26,3 +26,17 @@ def test_deleted_locked_worktree_can_be_unregistered(st, capsys):
     subprocess.run(["bash", "-c", command], check=True)
     rc, out = update(capsys, "feat/c", "--push")
     assert rc == 0, out
+
+
+def test_missing_worktree_distinct_from_unrelated_path(st, capsys):
+    st.fix_on_main()
+    wt = st.tmp / "wt\rb"
+    git(st.work, "worktree", "add", str(wt), "feat/b")
+    wt.rename(st.tmp / "away")
+    other = st.tmp / "wt\nb"
+    git(st.work, "worktree", "add", "-b", "other", str(other))
+    before = st.heads(), st.pushed()
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 1, out
+    assert (st.heads(), st.pushed()) == before, out
+    assert "feat/b is checked out in missing folder" in out
