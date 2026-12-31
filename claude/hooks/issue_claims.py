@@ -141,7 +141,7 @@ class Issue:
             self._branches = {row["name"] for row in self.rows("branches")}
         return self._branches
 
-    def notes(self, verify=False, release=None):
+    def notes(self, release=None, posted=None):
         active, previous = [], []
         for row in self.rows(self.path + "/comments"):
             login = ((row.get("user") or {}).get("login") or "").lower()
@@ -168,7 +168,11 @@ class Issue:
             elif solution := SOLVED.fullmatch(text):
                 if solution[1] and not safe(solution[1]):
                     continue
-                live = not verify or self.solution_exists(solution)
+                live = (
+                    release is not None
+                    or int(row["id"]) == posted
+                    or self.solution_exists(solution)
+                )
             elif RELEASED.fullmatch(text):
                 live = False
             else:
@@ -195,9 +199,7 @@ class Issue:
     def run(self, verb, target, approved):
         pr = target.startswith("#")
         place = f"pull request {target}" if pr else f"branch `{target}`"
-        active, previous = self.notes(
-            verify=verb != "release", release=place if verb == "release" else None
-        )
+        active, previous = self.notes(release=place if verb == "release" else None)
         if verb in ("check", "claim"):
             if active:
                 return blocked(active[1])
@@ -258,10 +260,10 @@ class Issue:
             )
             mine = int(new["id"])
             try:
-                winner, _ = self.notes(verify=verb == "claim")
+                winner, _ = self.notes(posted=mine)
             except ToolError:
                 # Retry only the read. The POST already took effect.
-                winner, _ = self.notes(verify=verb == "claim")
+                winner, _ = self.notes(posted=mine)
             if not winner:
                 return blocked("unconfirmed claim")
             if winner[0] != mine:

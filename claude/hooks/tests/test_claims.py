@@ -572,3 +572,18 @@ def test_failed_cleanup_does_not_revive_loser(kit):
     call("claim", BRANCH, status=1)
     call("release", "fix/42-other")
     assert "clear" in call("check")
+
+
+def test_stale_solution_does_not_defeat_replacement(kit):
+    s, call = kit
+    s["notes"] = [
+        dict(
+            id=1,
+            user=dict(login="writer"),
+            author_association="MEMBER",
+            body="<!-- pipelinekit-claim -->\nSolved on branch `gone`.",
+        )
+    ]
+    s["branches"] = [dict(name="release/v1")]
+    assert "updated" in call("solved", "release/v1")
+    assert "release/v1" in call("check", status=1)
