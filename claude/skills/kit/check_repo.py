@@ -12,6 +12,7 @@ stacked pull requests are fine (default 10).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -174,6 +175,7 @@ def repository_settings(origin: str = "") -> tuple[dict, str]:
     if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         return {}, "gh repo view named no repository"
     return {
+        "origin": origin,
         "repo": repo,
         "default": default,
         "auto_delete": data.get("deleteBranchOnMerge"),
@@ -202,14 +204,23 @@ def survey(origin: str = "") -> tuple[dict, str]:
     }, ""
 
 
+def repository_cache(origin: str) -> str:
+    key = hashlib.sha256(origin.lower().encode()).hexdigest()
+    return os.path.join(state_dir(), f"repository-{key}.json")
+
+
+def invalidate_repository_cache(origin: str) -> None:
+    with contextlib.suppress(OSError):
+        os.unlink(repository_cache(origin))
+
+
 def repository_summary() -> tuple[dict, str]:
     """Cache only successful report data. Tidy always calls survey directly."""
     origin = origin_repo()
     if not origin or not shutil.which("gh"):
         return {}, ""
-    key = hashlib.sha256(origin.lower().encode()).hexdigest()
-    directory = state_dir()
-    path = os.path.join(directory, f"repository-{key}.json")
+    path = repository_cache(origin)
+    directory = os.path.dirname(path)
     cached, _ = load_json(path)
     now = time.time()
     if cached:

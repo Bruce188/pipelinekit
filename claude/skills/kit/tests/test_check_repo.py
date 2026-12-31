@@ -104,6 +104,7 @@ def repo(tmp_path):
     env = {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "FAKE_GH_STATE": str(state),
+        "PIPELINEKIT_STATE_DIR": str(tmp_path / "state"),
     }
     return {
         "work": work,
@@ -396,3 +397,24 @@ def test_skill_description_covers_cleanup_and_stacks():
     lines = (KIT / "SKILL.md").read_text(encoding="utf-8").splitlines()
     description = next(line for line in lines if line.startswith("description:"))
     assert "merged branches" in description and "stacks" in description
+
+
+@pytest.mark.parametrize("action", ["protect", "delete"])
+def test_changes_clear_cached_warnings(kit, repo, action):
+    if action == "protect":
+        repo["set"](auto=False)
+        warning = "keeps the branches"
+        args = ["protect"]
+    else:
+        repo["set"](merged=[pr(1, "done")], branches={"done": tip(1)})
+        warning = "1 branch of merged pull requests"
+        args = ["delete", "done", "unknown"]
+    assert warning in check(kit, cwd=repo["work"], env=repo["env"])[1]
+    result = tidy(repo, *args)
+    if action == "delete":
+        assert result[0] == 1 and "Deleted done" in result[1]
+        repo["set"]()
+    else:
+        assert result[0] == 0
+    rc, out = check(kit, cwd=repo["work"], env=repo["env"])
+    assert rc == 0 and warning not in out

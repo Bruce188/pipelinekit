@@ -27,7 +27,11 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from check_base import run  # noqa: E402
-from check_repo import repository_settings, survey  # noqa: E402
+from check_repo import (  # noqa: E402
+    invalidate_repository_cache,
+    repository_settings,
+    survey,
+)
 
 
 def protect() -> int:
@@ -53,6 +57,7 @@ def protect() -> int:
             file=sys.stderr,
         )
         return 1
+    invalidate_repository_cache(settings["origin"])
     print(f"Enabled automatic branch deletion on merge for {repo}.")
     return 0
 
@@ -105,6 +110,7 @@ def main(argv: list[str]) -> int:
             ["gh", "api", "-X", "DELETE", f"repos/{found['repo']}/git/refs/heads/{ref}"]
         )
         if rc == 0:
+            invalidate_repository_cache(found["origin"])
             print(f"Deleted {name} (#{number} merged).")
         else:
             failed += 1
