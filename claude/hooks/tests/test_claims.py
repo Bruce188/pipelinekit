@@ -29,6 +29,9 @@ if s.get("fail_read") and rows and "-X" not in args and "comments" in route:
     s["fail_read"] = False
     file.write_text(json.dumps(s))
     sys.exit(1)
+if route == "pulls/99":
+    print(json.dumps(dict(status="404")))
+    sys.exit(1)
 if "-X" in args:
     method = args[args.index("-X")+1]
     if s.get("denied"):
@@ -534,3 +537,17 @@ def test_retry_race_read(kit):
     s.update(race=10, fail_read=True)
     assert "fix/42-other" in call("claim", BRANCH, status=1)
     assert len(s["notes"]) == 1
+
+
+def test_missing_pull_does_not_mask_claim(kit):
+    s, call = kit
+    call("claim", BRANCH)
+    s["notes"].insert(
+        0,
+        dict(
+            s["notes"][0],
+            id=1,
+            body="<!-- pipelinekit-claim -->\nSolved in pull request #99.",
+        ),
+    )
+    assert BRANCH in call("check", status=1)

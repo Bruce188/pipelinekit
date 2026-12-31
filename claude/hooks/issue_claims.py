@@ -53,11 +53,13 @@ class Issue:
         os.environ["GH_HOST"] = self.host  # also pins Repo.user() to this host
         self.path = f"issues/{number}"
 
-    def api(self, route, *args):
+    def api(self, route, *args, missing_ok=False):
         rc, out, _ = self.repo.gh(
             "api", f"repos/{self.name}/{route}", "--hostname", self.host, *args
         )
         if rc:
+            if missing_ok and out and str(json.loads(out).get("status")) == "404":
+                return None
             raise ToolError("GitHub unavailable")
         return json.loads(out) if out else None
 
@@ -120,7 +122,9 @@ class Issue:
         branch, number = solution.groups()
         if branch:
             return branch in self.branches()
-        pr = self.api(f"pulls/{number}")
+        pr = self.api(f"pulls/{number}", missing_ok=True)
+        if pr is None:
+            return False
         return pr["state"] == "open" or pr["merged"] is True
 
     def branches(self):
