@@ -185,3 +185,10 @@ def test_deploy_verdict_must_match_whole_batch(sb):
     assert "#7, #8" in again
     batch(sb, "save", token, answer(sb))
     batch(sb, "deploy")
+
+
+def test_new_important_rule_before_merge(sb):
+    prepare(sb)
+    sb.git("config", "--local", "pipelinekit.roles", json.dumps({"paths": ["app.py"]}))
+    done = sb.ship("merge")
+    assert done.returncode != 0 and not sb.calls("pr merge")

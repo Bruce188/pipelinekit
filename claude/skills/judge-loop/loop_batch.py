@@ -62,7 +62,7 @@ def reserve(repo, pr, config):
         raise ValueError("cannot determine step base")
     rows, _ = changed_rows(ctx, base, repo.head, "..")
     paths = [r[0] for r in rows]
-    loop_project.recheck(p, paths)
+    loop_project.recheck({**p, "rules": config}, paths)
     critical = loop_project.matches(paths, config.get("critical", []))
     raised = any(
         risk in ("M", "H") for r in rounds for risk in r.get("risk", {}).values()
