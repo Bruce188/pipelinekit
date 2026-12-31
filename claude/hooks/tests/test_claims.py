@@ -25,6 +25,10 @@ if args[1] == "user":
 assert "--hostname" in args and "github.com" in args
 route = args[1].removeprefix("repos/me/demo/")
 rows = s["notes"]
+if s.get("fail_read") and rows and "-X" not in args and "comments" in route:
+    s["fail_read"] = False
+    file.write_text(json.dumps(s))
+    sys.exit(1)
 if "-X" in args:
     method = args[args.index("-X")+1]
     if s.get("denied"):
@@ -523,3 +527,10 @@ def test_claim_with_missing_rules_read(kit):
     Path("CLAUDE.md").symlink_to("rules")
     call("claim", BRANCH)
     assert not s["notes"]
+
+
+def test_retry_race_read(kit):
+    s, call = kit
+    s.update(race=10, fail_read=True)
+    assert "fix/42-other" in call("claim", BRANCH, status=1)
+    assert len(s["notes"]) == 1

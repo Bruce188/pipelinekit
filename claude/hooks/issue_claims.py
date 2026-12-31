@@ -241,7 +241,11 @@ class Issue:
                 self.path + "/comments", "-X", "POST", "-f", "body=" + MARK + text
             )
             mine = int(new["id"])
-            winner, _ = self.notes(verify=verb == "claim")
+            try:
+                winner, _ = self.notes(verify=verb == "claim")
+            except ToolError:
+                # Retry only the read. The POST already took effect.
+                winner, _ = self.notes(verify=verb == "claim")
             if not winner:
                 return blocked("unconfirmed claim")
             if winner[0] != mine:
