@@ -90,3 +90,21 @@ def test_reads_and_unrelated_tools(tmp_path):
     for tool in ("mcp__github__get_file_contents", "mcp__other__merge_pull_request"):
         assert call(tmp_path, tool, branch="main") == (0, "")
     assert not (tmp_path / "events.jsonl").exists()
+
+
+@pytest.mark.parametrize("name", ["create_or_update_file", "delete_file", "push_files"])
+@pytest.mark.parametrize("args", [{}, {"branch": ""}, {"branch": None}])
+def test_default_branch_write(tmp_path, name, args):
+    refusal(
+        tmp_path,
+        f"mcp__github__{name}",
+        args,
+        "gh api -X PUT repos/o/r/contents/file",
+        "gh.refs-write",
+    )
+
+
+def test_update_by_number(tmp_path):
+    tool = "mcp__github__update_pull_request_branch"
+    assert call(tmp_path, tool, pullNumber=7) == (0, "")
+    assert not (tmp_path / "events.jsonl").exists()

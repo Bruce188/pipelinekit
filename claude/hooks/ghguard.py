@@ -14,6 +14,8 @@ mergeguard.py calls check() for gh commands and their alias expansions. Stdlib o
 
 from __future__ import annotations
 
+import json
+import os
 import posixpath
 import re
 from urllib.parse import unquote
@@ -70,10 +72,10 @@ def unknown_argument(word: str, field: bool = False) -> bool:
     return splits(word)
 
 
-def read_api(args: list[str], Block: type) -> tuple[str, str, list[str], bool]:
-    """(method, endpoint, field values, body from a file) of `gh api ARGS`.
+def read_api(args: list[str], Block: type) -> tuple[str, str, list[str], str | None]:
+    """(method, endpoint, field values, input source) of `gh api ARGS`.
     The method is "" when gh would pick it: GET, or POST with fields."""
-    method, endpoint, fields, body = "", "", [], False
+    method, endpoint, fields, body = "", "", [], None
     i = 0
     while i < len(args):
         a = args[i]
@@ -122,10 +124,15 @@ def read_api(args: list[str], Block: type) -> tuple[str, str, list[str], bool]:
         if name in ("--method", "-X"):
             method = value.upper()
         elif name in FIELDS:
+            # --field converts these to JSON values that cannot name a branch.
+            if name in ("-F", "--field") and re.fullmatch(
+                r"branch=(?:null|true|false|-?\d+)", value
+            ):
+                value = "branch="
             fields.append(value)
         elif name == "--input":
-            body = True
-    if not method and (fields or body):
+            body = value
+    if not method and (fields or body is not None):
         method = "POST"
     return method, endpoint, fields, body
 
@@ -157,12 +164,48 @@ def unresolved(field: str) -> bool:
     )
 
 
+def input_text(source: str, cwd: str, stdin: str) -> str:
+    """Read only bounded, regular files or stdin supplied on this line."""
+    if source == "-":
+        return stdin
+    path = os.path.join(cwd, source)
+    if UNKNOWN.search(source) or not os.path.isfile(path):
+        return ""
+    try:
+        with open(path, encoding="utf-8") as stream:
+            text = stream.read((2 << 20) + 1)
+            return text if len(text) <= 2 << 20 else ""
+    except (OSError, UnicodeError):
+        return ""
+
+
+def body_branch(text: str) -> object:
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    return data.get("branch") if isinstance(data, dict) else None
+
+
+def check_contents(branch: object, Block: type) -> None:  # noqa: N803
+    """GitHub uses the default branch when a contents write omits it."""
+    if (
+        not isinstance(branch, str)
+        or not branch.strip()
+        or branch in ("main", "master")
+        or branch.startswith("@")
+        or UNKNOWN.search(branch)
+    ):
+        check_path("git/refs", Block)
+
+
 def check(
     argv: list[str],
     Block: type,
     wrappers: list[str] | None = None,
     merge_step: str = "",
     protect: bool = True,
+    cwd: str = ".",
 ) -> tuple[str, bool, list[str]] | None:  # noqa: N803
     """Refuse a gh api write to a ref, a ruleset or branch protection, and a
     call that cannot be read. `wrappers`: what gh runs under, such as xargs."""
@@ -242,8 +285,16 @@ def check(
             return result
         target = found.group(1).lower()
         path = {"ref": "git/refs", "refs": "git/refs"}.get(target, target)
-    if CONTENTS.search(path) and {"branch=main", "branch=master"}.intersection(fields):
-        path = "git/refs"
+    if CONTENTS.search(path):
+        # With --input, gh puts fields in the query string, not the body.
+        if body is not None:
+            text = input_text(body, cwd, getattr(argv, "fed", ""))
+            check_contents(body_branch(text), Block)
+        else:
+            branches = [
+                v.removeprefix("branch=") for v in fields if v.startswith("branch=")
+            ]
+            check_contents(branches[0] if len(branches) == 1 else None, Block)
     check_path(path, Block)
     return result
 

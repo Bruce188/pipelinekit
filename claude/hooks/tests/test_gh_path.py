@@ -94,7 +94,8 @@ def test_a_read_of_the_same_path_passes(path, tmp_path):
 
 @pytest.mark.parametrize("path", OTHERS)
 def test_a_write_elsewhere_passes(path, tmp_path):
-    assert rule(f"gh api -X POST '{path}' -f a=b", tmp_path) == ""
+    fields = "branch=feat" if "/contents/" in path else "a=b"
+    assert rule(f"gh api -X POST '{path}' -f {fields}", tmp_path) == ""
 
 
 def test_an_encoded_graphql_endpoint_is_read_as_graphql(tmp_path):

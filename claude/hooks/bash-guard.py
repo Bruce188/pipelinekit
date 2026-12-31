@@ -1126,11 +1126,12 @@ def walk(
                         for w in cmd.prefix
                     ),
                     gh="gh" in groups,
+                    cwd=run_cwd,
                 )
             elif name in ("curl", "wget") and groups & MERGES:
                 from mergeguard import check
 
-                check(name, argv, Block, cmd.wrappers)
+                check(name, argv, Block, cmd.wrappers, cwd=run_cwd, values=ctx["vars"])
             inner = inner_command(argv)
             if inner is not None:
                 with deeper(ctx, alias=False):

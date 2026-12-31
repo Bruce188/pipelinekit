@@ -19,8 +19,10 @@ def check(tool: str, args: object, Block: type) -> None:  # noqa: N803
         "update_pull_request_branch",
     }:
         branch = args.get("branch") if isinstance(args, dict) else None
-        if isinstance(branch, str) and branch.removeprefix("refs/heads/") in (
-            "main",
-            "master",
-        ):
+        if not isinstance(branch, str) or not branch.strip():
+            # A PR number selects its head, not the repository default.
+            if name == "update_pull_request_branch":
+                return
+            ghguard.check_path("git/refs", Block)
+        elif branch.removeprefix("refs/heads/") in ("main", "master"):
             ghguard.check_path("git/refs", Block)

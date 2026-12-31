@@ -777,7 +777,7 @@ footer {
 <p>For MCP servers with <code>github</code> in their name (any case), <code>mcpguard.py</code> applies the same rules before the tool runs.</p>
 <ul>
 <li><code>merge_pull_request</code> is refused with <code>gh.pr-merge</code>. Use <code>ship.py merge</code> instead.</li>
-<li><code>create_or_update_file</code>, <code>delete_file</code>, <code>push_files</code> and <code>update_pull_request_branch</code> are refused with <code>gh.refs-write</code> when <code>branch</code> names <code>main</code> or <code>master</code>, including <code>refs/heads/main</code> and <code>refs/heads/master</code>.</li>
+<li><code>create_or_update_file</code>, <code>delete_file</code>, <code>push_files</code> and <code>update_pull_request_branch</code> are refused with <code>gh.refs-write</code> when <code>branch</code> names <code>main</code> or <code>master</code>, including <code>refs/heads/main</code> and <code>refs/heads/master</code>. File writes and pushes must also name a branch so they cannot silently target the default branch.</li>
 <li>Reads and writes to other branches pass. The guard cannot infer a branch from a pull request number alone, so an update with only that number passes.</li>
 </ul>
 <h3 id="what-it-does-not-see">What it does not see</h3>
@@ -785,6 +785,8 @@ footer {
 <ul>
 <li>the content of a script file (<code>bash deploy.sh</code>, <code>npm run release</code>)</li>
 <li>code for another interpreter (<code>python3 -c</code>, <code>node -e</code>), except a pull request merge in it</li>
+<li>where <code>curl -X PUT "$URL"</code> sends a write when the line gives no sign of GitHub. Such curl and wget calls pass. The guard checks for a GitHub host, token, <code>gh auth token</code>, an API path such as <code>/graphql</code> or <code>/repos/o/r/pulls/5/merge</code>, and addresses assigned on the line</li>
+<li>which branch a GraphQL <code>createCommitOnBranch</code> mutation changes when the guard cannot read the branch name</li>
 <li>a value made at run time anywhere else, such as <code>git log "$B"</code></li>
 <li>the contents of an unquoted <code>$M</code> after <code>-m</code> when the command line does not set <code>M</code>. For a value assigned on the line, including by a <code>for</code> list or <code>read</code> with a here-string, the guard checks the words that splitting on <code>IFS</code> and wildcard expansion can add. Quote <code>"$M"</code> to pass one message</li>
 <li>what an earlier command on the same line changes in the repository: <code>gh pr checkout 5 &amp;&amp; git push</code> is checked with the branch and the config from before the line</li>
@@ -910,7 +912,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.push-remote</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>A push to a remote other than <code>origin</code>, or one that a <code>-c</code> or <code>--config-env</code> setting (<code>remote.origin.pushurl</code>, <code>url.&lt;x&gt;.insteadOf</code>, <code>remote.pushDefault</code>, ...) sends elsewhere, or one without a remote that git's config sends elsewhere; a <code>git config</code> write to <code>remote.pushDefault</code> or <code>branch.&lt;name&gt;.pushRemote</code>, or to <code>branch.&lt;name&gt;.remote</code> with anything but <code>origin</code> or <code>.</code>; <code>git send-pack</code> and <code>git http-push</code>, which skip the <code>pre-push</code> hook</td>
+<td>A push to a remote other than <code>origin</code>, or one that a <code>-c</code> or <code>--config-env</code> setting (<code>remote.origin.pushurl</code>, <code>url.&lt;x&gt;.insteadOf</code>, <code>remote.pushDefault</code>, ...) sends elsewhere, or one without a remote that git's config sends elsewhere; a <code>git config</code> write to <code>remote.pushDefault</code> or <code>branch.&lt;name&gt;.pushRemote</code>, or to <code>branch.&lt;name&gt;.remote</code> with anything but <code>origin</code> or <code>.</code>, or any other <code>remote.&lt;name&gt;.push</code> value; <code>git send-pack</code> and <code>git http-push</code>, which skip the <code>pre-push</code> hook</td>
 </tr>
 <tr>
 <td><code>git.push-protected</code></td>
@@ -922,7 +924,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.push-all</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>git push --all</code>, <code>--mirror</code> or <code>--branches</code>, or a refspec with a wildcard or a bare <code>:</code>; a <code>git config</code> write that makes a plain push do the same or reach <code>main</code> (<code>push.default matching</code>, <code>remote.&lt;name&gt;.mirror</code> that is not false, <code>remote.&lt;name&gt;.push</code> with a wildcard, a <code>+</code>, a bare <code>:</code> or a target <code>main</code> or <code>master</code>); one named feature branch is accepted</td>
+<td><code>git push --all</code>, <code>--mirror</code> or <code>--branches</code>, or a refspec with a wildcard or a bare <code>:</code>; a <code>git config</code> write that makes a plain push do the same or reach <code>main</code> (<code>push.default matching</code>, <code>remote.&lt;name&gt;.mirror</code> that is not false, <code>remote.&lt;name&gt;.push</code> with a wildcard, a <code>+</code>, a bare <code>:</code> or a target <code>main</code> or <code>master</code>)</td>
 </tr>
 <tr>
 <td><code>git.force-push</code></td>
@@ -1012,7 +1014,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>gh.refs-write</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>A <a href="#merges-and-github-writes">GitHub MCP write</a> to <code>main</code> or <code>master</code>, <code>gh api</code> that creates, moves or deletes a git ref (<code>git/refs</code> also written <code>git%2Frefs</code> or <code>git//refs</code>, as for the paths of the three rows below, with <code>-X</code>/<code>--method</code> PATCH, PUT, POST or DELETE, or fields that make it a POST), or a GraphQL <code>createRef</code>, <code>updateRef(s)</code> or <code>deleteRef</code> mutation: a branch moved past the git hooks and the push rules</td>
+<td>A <a href="#merges-and-github-writes">GitHub MCP write</a> to <code>main</code> or <code>master</code>, <code>gh api</code> that creates, moves or deletes a git ref (<code>git/refs</code> also written <code>git%2Frefs</code> or <code>git//refs</code>, as for the paths of the three rows below, with <code>-X</code>/<code>--method</code> PATCH, PUT, POST or DELETE, or fields that make it a POST), or a GraphQL <code>createRef</code>, <code>updateRef(s)</code> or <code>deleteRef</code> mutation: a branch moved past the git hooks and the push rules. A contents write through <code>gh api</code>, curl or wget must name a readable <code>branch</code> other than <code>main</code> or <code>master</code>. Omitting it writes to the default branch</td>
 </tr>
 <tr>
 <td><code>gh.ruleset-write</code></td>
