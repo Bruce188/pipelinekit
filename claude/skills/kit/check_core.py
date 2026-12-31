@@ -15,6 +15,11 @@ import tempfile
 from check_base import *
 from check_events import *
 
+try:  # plain paths, the program of a hook command, the SessionStart entry
+    import check_wiring
+except ImportError:
+    check_wiring = None
+
 try:  # which file a hook command runs; the installer reads commands with it too
     import hook_command
 except ImportError:
@@ -29,6 +34,11 @@ UNKNOWN_OPTIONS = (
 )
 
 # ---------------------------------------------------------------- checks
+
+
+def shown_path(value: object) -> str:
+    """The value when it reads as a plain path, else "" (also without the module)."""
+    return check_wiring.shown_path(value) if check_wiring else ""
 
 
 class Check:

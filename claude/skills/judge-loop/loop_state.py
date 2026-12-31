@@ -1125,7 +1125,7 @@ def pick(ctx, args, command):
         if not found:
             raise Exit(2, NO_SUCH)
         if len(found) == 1:
-            return chosen(found[0])
+            return chosen(found[0], args)
     seen = {lp: lenient(lp) for lp in found}
     damaged = [lp for lp in found if seen[lp] is None]
     found = [lp for lp in found if seen[lp]]
@@ -1162,11 +1162,12 @@ def pick(ctx, args, command):
             Exit(0, NO_LOOP) if command in ("status", "leftovers") else Exit(2, NO_OPEN)
         )
     left_out(damaged, args)
-    return chosen(loop)
+    return chosen(loop, args)
 
 
-def chosen(loop):
+def chosen(loop, args):
     loop.load()
+    args.active_loop = loop
     if QUALIFY:
         QUALIFY.append((loop.kind, loop.name))
     return loop
@@ -1187,12 +1188,12 @@ def qualify_next(text):
     return QUALIFIED.sub(lambda m: f"{m.group(1)} --kind {kind} --name {name}", text)
 
 
-def qualify(line):
+def qualify(line, prefix=""):
     """With more than one loop folder, every Next: command names its loop."""
     if " Next: " not in line:
         return line
     head, tail = line.split(" Next: ", 1)
-    return f"{head} Next: {qualify_next(tail)}"
+    return f"{head} Next: {prefix}{qualify_next(tail)}"
 
 
 def check_branch(loop):

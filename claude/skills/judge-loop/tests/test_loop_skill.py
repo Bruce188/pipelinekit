@@ -42,6 +42,10 @@ def skill():
     return SKILL.read_text(encoding="utf-8")
 
 
+def reference(name):
+    return SKILL.with_name(name).read_text(encoding="utf-8")
+
+
 def stacks():
     return (SKILL.parent / "STACKS.md").read_text(encoding="utf-8")
 
@@ -124,7 +128,7 @@ def test_no_answer_reaches_save_through_the_shell():
 
 
 def test_the_fallback_sentence():
-    assert FALLBACK in flat(skill())
+    assert FALLBACK in flat(reference("LIMITS.md"))
 
 
 def test_the_skill_ends_with_one_newline():
@@ -307,7 +311,7 @@ def test_a_git_line_and_a_diff_file_are_named_as_data():
     assert (
         "are not filtered for secrets: a path that looks like one (`.env`, a key) "
         "stays in"
-    ) in text
+    ) in flat(reference("LIMITS.md"))
 
 
 def test_the_skip_row_names_the_base():
@@ -528,7 +532,7 @@ def test_the_session_starts_its_agents_in_the_foreground():
 
 
 def test_the_stated_limits():
-    text = flat(section(skill(), "Limits"))
+    text = flat(reference("LIMITS.md"))
     assert (
         '`start` prints "' + FALLBACK + '" for a loop with `--agents fallback`, '
         "and `brief` when it switches a loop to fallback"
@@ -551,7 +555,7 @@ def test_the_stated_limits():
 
 
 def test_what_a_judge_reads():
-    text = flat(section(skill(), "What a judge reads"))
+    text = flat(reference("READS.md"))
     for words in (
         "`brief` writes `<loop>/hunks.patch`",
         "five lines of context, without the lines that only moved",
@@ -1208,16 +1212,12 @@ FIX_ONLY = (
 )
 
 
-def skill_plain():
-    return flat(skill().replace("`", ""))
-
-
 @pytest.mark.parametrize(
     "rel",
-    ("SKILL.md", "docs-source/judge-models.md", "documentation/judge-models.html"),
+    ("T3.md", "docs-source/judge-models.md", "documentation/judge-models.html"),
 )
 def test_the_docs_describe_the_split_of_the_strongest_judge(rel):
-    text = skill_plain() if rel == "SKILL.md" else plain(rel)
+    text = flat(reference(rel).replace("`", "")) if rel == "T3.md" else plain(rel)
     assert ROLE_STRONGEST in text
     assert FIX_ONLY in text
 

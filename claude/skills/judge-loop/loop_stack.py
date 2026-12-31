@@ -247,6 +247,7 @@ def form_stacks(issues, base, stacked=True):
 
 
 def cmd_stacks(args):
+    args.stack = True
     ctx = Ctx()
     issues = read_issues(read_json(args.issues, "the issues file", ISSUES_FORM))
     base, _ = find_base(ctx, args.base)
@@ -281,6 +282,7 @@ def cmd_stacks(args):
     )
     planned = f"Planned: {count(total, 'stack')} for {count(len(issues), 'issue')}."
     if off:
+        args.stack = False
         raise Exit(
             0,
             f"{planned} Next: build each issue on its own branch with a draft pull "

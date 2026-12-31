@@ -30,7 +30,7 @@ The counts are the items still open after that round; items without a label are 
 |---|---|
 | `all-nits` | a round leaves only nits open: no blocker, no should |
 | `two-dry` | two rounds in a row with no blocker and no should; the backstop when `all-nits` is off |
-| `docs-only` | the fixes after a round changed only documentation, comments, blank lines or formatting, measured at the next `brief` between the round's commit and the new head; leading whitespace counts as code in `.py`, `.yml`, `.yaml`, `.sh`, `.mk` and Makefiles, rendered pages and files the judged base's `.gitattributes` marks generated are left out, and a changed lockfile is never docs-only |
+| `docs-only` | the fixes after a round changed only documentation, comments, blank lines or formatting, measured at the next `brief` between the round's commit and the new head; leading whitespace counts as code in `.py`, `.pyi`, `.yml`, `.yaml`, `.mk`, `.sh`, `.bash`, `.zsh`, `.hs`, `.sass`, `.pug`, `.cfg`, `.ini`, `Makefile` and `GNUmakefile` (case-insensitive). Rendered pages and files the judged base's `.gitattributes` marks generated are left out, and a changed lockfile is never docs-only |
 | `growth` | the fixes after a round added more than 400 lines (`Judge growth: N` sets the limit), measured the same way, generated files and lockfiles left out |
 
 All four are on by default. Turning one off means that rule never ends a loop; the others and the round budget still do.
@@ -43,7 +43,7 @@ Stopped early (<rule>): <why>. Turn it off with 'Judge rules off: <rule>' (refer
 
 `all-nits` and `two-dry` end the loop like a used budget: the closing line reads `Stopped early by <rule> after round <n>` and names `loop.py leftovers`; what is still open becomes follow-up issues (the closing report). With a blocker open the loop ends `blocked` instead and you ask the user. `docs-only` ends it the same way when no blocker and no should is open; with a real catch open, the fixes since the round were meant for it and are not judged, so the loop ends `blocked` (exit 3) and you ask the user. `growth` always ends `blocked`: the added lines are not judged. The ship gate does not pass a `blocked` loop.
 
-To go on after an early stop, `loop.py resume --note <summary>` reopens the loop; the next `brief` judges the fixes, and the rule that stopped it does not fire again in that loop. The other rules still do.
+After an early stop, run `loop.py resume --note <summary>` to judge the fixes at the next `brief`. For a plan, run `loop.py resume --kind plan --name <name> --note <summary>`. Resuming past `all-nits` or `two-dry` turns off that rule for the rest of the loop. After `growth` or `docs-only`, the next round proceeds and later fixes can trigger the same rule again.
 
 The stop rules count the labels of the open items, not later items: a should raised after the list closed makes that judge's verdict `CHANGES`, but it does not keep the loop open. A loop judged to 10 (`Judge to 10:`) never stops early, nor does a final round. `docs-only` and `growth` apply to build loops only, and not when the base moved since the round. A `docs-only` or `growth` stop, measured at `brief`, is logged as a line in `rounds.jsonl`: `{"stop", "round", "fix_tokens"}`; an `all-nits` or `two-dry` stop writes no such line: `round` and `status` name it, and the state keeps it under `stop`.
 

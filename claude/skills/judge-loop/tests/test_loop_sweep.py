@@ -52,9 +52,11 @@ def sweep_line(sb, *which):
 
 def test_start_waits_for_the_sweep(sb):
     run = start_swept(sb)
+    assert "SWEEP.md" in run.last
     assert any(line.startswith("Sweep: before round 1") for line in run.lines), run
     run = sb.run("brief")
     ends(run, 0, "Sweep: ", "then loop.py sweep save --tokens <tokens of the run>.")
+    assert "SWEEP.md" in run.last.split("Next: ")[1]
     above, prompt = sweep_brief(run)
     assert "Start: kit-sweeper" in above
     assert f"Answer file: {REL}/sweep.md" in above
@@ -123,6 +125,7 @@ def test_a_saved_list_goes_to_the_fixer(sb):
         "then loop.py brief --usage-left N --usage-reset <time>.",
     )
     assert "have kit-builder fix the items of " in run.last
+    assert "SWEEP.md" in run.last.split("Next: ")[1]
     assert "## Fixed" in run.last and "the commit, or why" in run.last
     assert f"  1. {ITEMS[0]}" in run.lines and f"  2. {ITEMS[1]}" in run.lines
     step = steps(sb)[0]
@@ -133,6 +136,7 @@ def test_a_saved_list_goes_to_the_fixer(sb):
     run = sb.run("brief")
     ends(run, 2, "Refused: 2 sweep items have no line under ## Fixed")
     assert "(1, 2)" in run.last
+    assert "SWEEP.md" in run.last.split("Next: ")[1]
     sha = sb.change("app.py", 4)
     fixed = [f"1. Fixed: {sha[:10]} made them agree", "2. Not changed: it names app.py"]
     sweep_file(sb, ITEMS, fixed)
@@ -228,6 +232,7 @@ def test_status_json_names_the_step(sb):
     assert data["sweep"]["steps"][0]["state"] == "waiting"
     assert data["sweep"]["share"] == 30
     assert "loop.py sweep save" in data["next"]
+    assert "SWEEP.md" in data["next"]
 
 
 def test_the_sweep_tokens_are_shown_not_counted(sb):
@@ -257,6 +262,7 @@ def to_final(sb, lines, other, *flags):
     assert sb.save("general", result(10, read="changes")).code == 0
     run = sb.run("round")
     ends(run, 1, "Final round:")
+    assert "SWEEP.md" in run.last.split("Next: ")[1]
 
 
 def test_a_final_sweep_when_the_fixes_changed_much(sb):
@@ -328,7 +334,8 @@ def test_a_stack_start_waits_for_the_sweep(sb):
     run = sb.run("sweep", "save")
     ends(run, 1, "Fix: 1 sweep item.")
     assert run.last.endswith(
-        "Next: one fixer per pull request, bottom first: check out its branch, "
+        "Next: read STACKS.md and SWEEP.md, then "
+        "one fixer per pull request, bottom first: check out its branch, "
         "have kit-builder fix only its items of "
         "docs/loops/feat-12-b/build/sweep.md (pr N), commit and record each "
         "under ## Fixed in that file (N. Fixed: <commit> <what>, or N. Not "
