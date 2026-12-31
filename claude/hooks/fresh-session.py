@@ -420,7 +420,8 @@ class Session:
                 self.at = at
                 break
         for entry in job_events(data):
-            self.done.update(notified(entry))
+            if entry.get("type") == "user" or queued(entry) is not None:
+                self.done.update(notified(entry))
             at = epoch(entry.get("timestamp"))
             for block in blocks(entry):
                 args = block.get("input")

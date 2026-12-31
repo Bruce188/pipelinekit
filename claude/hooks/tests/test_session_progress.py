@@ -144,3 +144,11 @@ def test_oversized_unfinished_row_is_one_gap(home, tmp_path):
         stream.write(b'","compactMetadata":{}}\n')
     append(path, call(150000))
     assert run(home, path) is None
+
+
+def test_assistant_text_cannot_finish_job(home, tmp_path):
+    echo = dict(notification("job"), type="assistant")
+    path = transcript(tmp_path, prompt("p"), call(20000, background("job")))
+    assert run(home, path) is None
+    append(path, echo, call(150000))
+    assert run(home, path) is None
