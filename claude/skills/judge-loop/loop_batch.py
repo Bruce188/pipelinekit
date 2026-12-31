@@ -61,8 +61,10 @@ def reserve(repo, pr, config, preview=False):
     if not rounds or st["commit"] != repo.head or rounds[-1]["commit"] != repo.head:
         raise ValueError("run the regular judges on this head before merge")
     ctx = Ctx()
-    base = ctx.merge_base(ctx.resolve(st["base_ref"]))
-    if not base:
+    # Ship fetched and checked this PR's target. A local base can move
+    # independently of the remote after the loop records its base_ref.
+    base = ctx.resolve(f"refs/remotes/{repo.remote}/{pr['baseRefName']}")
+    if not base or not ctx.is_ancestor(base, repo.head):
         raise ValueError("cannot determine step base")
     rows, _ = changed_rows(ctx, base, repo.head, "..")
     paths = [r[0] for r in rows]

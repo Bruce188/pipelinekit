@@ -258,3 +258,18 @@ def test_preflight_does_not_create_pending_step(sb):
     prepare(sb)
     assert sb.ship("merge", "--dry-run").returncode == 0
     assert not (sb.work / ".git/pipelinekit-final.sqlite").exists()
+
+
+def test_moved_local_base_cannot_hide_critical_path(sb):
+    prepare(sb, critical=["app.py"])
+    sb.judged(
+        base_ref="refs/heads/main",
+        project={
+            "timing": "per-deploy",
+            "group": "ordinary",
+            "roles": {"final": "fable"},
+        },
+    )
+    sb.git("branch", "-f", "main", "HEAD")
+    done = sb.ship("merge", "--stay")
+    assert done.returncode != 0 and not sb.calls("pr merge")
