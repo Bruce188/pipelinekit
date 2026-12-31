@@ -682,24 +682,26 @@ def warning(now, twice):
     return line, now["offset"]
 
 
-def say(line, offer, path):
+def output(line, offer, path):
     """Show the user the line; with an offer, Claude goes on once to ask."""
     out = {"systemMessage": line + ("" if offer else LATER)}
     if offer:
         out["decision"] = "block"
         out["reason"] = offer.format(line=line, path=path)
-    print(json.dumps(out))
+    return json.dumps(out)
 
 
 def notify(state, saved, seen, line, offer, path):
     """Save before asking. An exclusive marker survives a lost JSON file."""
+    first = output(line, offer, path)
+    later = output(line, "", path)
     try:
         asked = remember(state, saved, seen)
     except OSError:
         return
     if asked is None:
         return
-    say(line, "" if asked else offer, path)
+    print(later if asked else first)
 
 
 def main():
