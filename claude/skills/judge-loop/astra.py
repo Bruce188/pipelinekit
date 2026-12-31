@@ -233,6 +233,8 @@ def secure(
     files held with their blobs). With an empty pin (filled in here) no git
     ran in the worktree yet, and none does while its .git file is not the old
     one."""
+    from astra_recovery import git_pipes
+
     wt, roots = m["worktree"], m.get("roots") or []
     before = {p: tuple(v) for p, v in (m.get("hooks") or {}).items()}
     dotgit = base64.b64decode(m["dotgit"]) if m.get("dotgit") else None
@@ -253,6 +255,14 @@ def secure(
     was = set(m.get("ignored") or ())
     known = m.get("incomplete") or []
     settled = bool(pin) or not (roots and roots[0] in why)
+    if pipes := list(git_pipes(wt)):
+        settled = False
+        pin["pipes"] = pipes
+        kitlog("a named pipe prevented the worktree check", RULE_HOLD)
+        refusals.append(
+            f"astra: refused: named pipe at {show_paths(pipes)}; "
+            f"remove the pipe and run status [{RULE_HOLD}]"
+        )
     if settled and isinstance(m.get("files"), dict):
         if not pin:
             pin.update(pinned(wt))
@@ -621,6 +631,9 @@ def cmd_run(a: argparse.Namespace) -> int:
         scan_notes(pin)
         emit(f"fallback: Opus: {why}")
         return 3
+    from astra_hold import remember_filtered
+
+    remember_filtered(wt, pin, files_before)
     marker = marker_path(wt)
     cfg_before = codex_configs(ch)
     saw = {
@@ -708,7 +721,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         emit("astra: cannot read .astra/commit-msg", file=sys.stderr)
     others = index_state(wt, pin) != index_before
     refused, rest, lines, kept = secure(marker, saw, "Codex", pin)
-    ignored_after = ignored_state(wt, pin)
+    ignored_after = ignored_before if pin.get("pipes") else ignored_state(wt, pin)
     scan_notes(pin)
     odd = sorted(
         p

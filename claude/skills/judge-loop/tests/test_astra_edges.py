@@ -230,3 +230,159 @@ for i in range(1500):
     assert code == 5 and ".githooks/pipe1499" in out
     (wt / ".githooks/pipe1499").unlink()
     assert run(box, "status", **ASCII)[0] == 0
+
+
+@pytest.mark.parametrize("folder", [".github", ".claude"])
+@pytest.mark.parametrize("setup", ["new", "changed", "nested", "checkout"])
+def test_crlf(box, folder, setup):  # noqa: F811
+    wt = box["wt"]
+    name = folder + "/a.x"
+    attrs = folder + "/.gitattributes" if setup == "nested" else ".gitattributes"
+    if setup == "changed":
+        (wt / attrs).write_text("* text eol=lf\n")
+        git(wt, "add", attrs)
+        git(wt, "commit", "-qm", "test: set LF")
+    data = b"hi\r\nyou\r\n"
+    script = f"write({name!r}, {data.decode()!r})"
+    if setup == "checkout":
+        git(wt, "config", "core.autocrlf", "true")
+    else:
+        script = f'write({attrs!r}, "* text eol=crlf\\n")\n' + script
+    code, out = build(box, FAKE_SCRIPT=script)
+    if code == 0:
+        git(wt, "apply", str(next((wt / ".astra").glob("held-*.patch"))))
+    else:
+        assert setup != "checkout" and code == 5 and name in out, out
+    assert (wt / name).read_bytes() == data
+
+
+def test_replaced_git_folder(box):  # noqa: F811
+    wt = box["wt"]
+    head = git(wt, "rev-parse", "HEAD")
+    script = 'os.unlink(".git")\nwrite(".git/objects/data", "payload")'
+    code, out = build(box, FAKE_SCRIPT=script)
+    assert code == 5 and git(wt, "rev-parse", "HEAD") == head, out
+    saved = next(box["tmp"].rglob("objects/data"))
+    assert saved.read_bytes() == b"payload" and str(saved.parents[1]) in out
+
+
+def test_linked_hook_copy(box):  # noqa: F811
+    wt = box["wt"]
+    git(wt, "config", "core.hooksPath", "scripts")
+    script = """
+write(".astra/tmp/orig", "linked payload", 0o755)
+os.mkdir("scripts")
+os.link(".astra/tmp/orig", "scripts/pre-push")
+"""
+    code, out = build(box, FAKE_SCRIPT=script)
+    assert code == 5 and "scripts/pre-push" in out, out
+    assert not (wt / "scripts/pre-push").exists()
+    assert build(box, FAKE_SCRIPT='write("next", "ok")')[0] == 0
+    assert any(
+        p.is_file() and str(p) in out and p.read_bytes() == b"linked payload"
+        for p in box["tmp"].rglob("*")
+    ), out
+
+
+@pytest.mark.parametrize("name", [".gitattributes", ".gitignore"])
+def test_git_pipe(box, name, monkeypatch):  # noqa: F811
+    import subprocess
+
+    original = subprocess.run
+
+    def bounded(*args, **kwargs):
+        return original(*args, timeout=15, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", bounded)
+    for code, out in (
+        build(box, FAKE_SCRIPT=f"os.mkfifo({name!r})"),
+        run(box, "status"),
+    ):
+        assert code == 5 and name in out and "pipe" in out, out
+    (box["wt"] / name).unlink()
+    assert run(box, "status")[0] == 0
+
+
+def test_home_link_target(box):  # noqa: F811
+    home = box["home"] / ".codex"
+    home.mkdir(exist_ok=True)
+    script = f'os.symlink("target", {str(home / "new.toml")!r})'
+    code, out = build(box, FAKE_SCRIPT=script)
+    assert code == 5 and "new.toml -> target" in out, out
+    assert not (home / "new.toml").is_symlink()
+
+
+def test_sparse_hold(box):  # noqa: F811
+    wt = box["wt"]
+    git(wt, "sparse-checkout", "set", "--cone", "src")
+    script = 'write(".claude/n", "one")\nwrite(".claude/settings.json", "two")'
+    code, out = build(box, FAKE_SCRIPT=script)
+    assert code == 0, out
+    patch = next((wt / ".astra").glob("held-*.patch")).read_bytes()
+    assert b"+one" in patch and b"+two" in patch
+
+
+@pytest.mark.parametrize("depth", [5, 6])
+def test_alternate_depth(box, depth):  # noqa: F811
+    from test_astra_replacements import track
+
+    wt = box["wt"]
+    track(wt, ".claude/a")
+    objects = box["main"] / ".git/objects"
+    store = box["tmp"] / "o:0"
+    objects.rename(store)
+    for i in range(1, depth + 1):
+        parent = objects if i == depth else box["tmp"] / f"o{i}"
+        (parent / "info").mkdir(parents=True)
+        (parent / "info/alternates").write_text(f"{store}\n")
+        store = parent
+    assert git(wt, "show", "HEAD:.claude/a") == "original"
+    code, out = build(box, FAKE_SCRIPT='write(".claude/a", "changed")')
+    assert code == 0, out
+    assert git(wt, "show", "HEAD:hello.txt") == "hello"
+    assert (wt / ".claude/a").read_bytes() == b"original\n"
+    git(wt, "apply", str(next((wt / ".astra").glob("held-*.patch"))))
+    assert (wt / ".claude/a").read_bytes() == b"changed"
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+def test_filtered_settings(box, refresh):  # noqa: F811
+    wt = box["wt"]
+    git(wt, "config", "filter.case.clean", "tr a-z A-Z")
+    git(wt, "config", "filter.case.smudge", "tr A-Z a-z")
+    (wt / ".gitattributes").write_text(".claude/a filter=case\n")
+    path = wt / ".claude/a"
+    path.parent.mkdir()
+    path.write_bytes(b"original\n")
+    git(wt, "add", ".gitattributes", ".claude/a")
+    git(wt, "commit", "-qm", "test: track filtered file")
+    assert git(wt, "show", "HEAD:.claude/a") == "ORIGINAL"
+    if refresh:
+        git(wt, "update-index", "--refresh")
+    else:
+        path.write_bytes(b"original\n")
+    code, out = build(box, FAKE_SCRIPT='write(".claude/a", "changed")')
+    assert code == 0 and path.read_bytes() == b"original\n", out
+    assert b"+changed" in next((wt / ".astra").glob("held-*.patch")).read_bytes()
+
+
+@pytest.mark.parametrize("checkout", ["main", "wt"])
+def test_cr_checkout(box, checkout):  # noqa: F811
+    new = box["tmp"] / "carriage\rreturn"
+    if checkout == "main":
+        box["main"].rename(new)
+        git(new, "worktree", "repair", str(box["wt"]))
+    else:
+        git(box["main"], "worktree", "move", str(box["wt"]), str(new))
+        box["wt"] = new
+    code, out = build(box)
+    assert code == 0 and git(box["wt"], "show", "HEAD:hello.txt") == "hello", out
+
+
+def test_unborn_hold(box):  # noqa: F811
+    wt = box["wt"]
+    git(wt, "switch", "--orphan", "new")
+    code, out = build(box, mode="none", FAKE_SCRIPT='write(".claude/a", "first")')
+    assert code == 0, out
+    git(wt, "apply", str(next((wt / ".astra").glob("held-*.patch"))))
+    assert (wt / ".claude/a").read_bytes() == b"first"

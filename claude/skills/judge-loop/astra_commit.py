@@ -92,6 +92,16 @@ def settle(
     rest = [p for p in changed if p not in hold]
     mine = [p for p in rest if p in before or p in old]
     lines = [line] if line else []
+    if kept and any(
+        p in pin.get("filtered", {}) or (p in users and users[p] is None) for p in kept
+    ):
+        lines.append(
+            "astra: for filtered or missing files, recover the patch blobs "
+            "in a subshell with GIT_INDEX_FILE exported to a nonexistent file in a "
+            "private temporary directory. Run git read-tree HEAD, then "
+            "git apply --cached <patch>, then git cat-file blob :<path> "
+            "for each file to recover."
+        )
     if unpatched := pin.get("unpatched"):
         lines.append("astra: left on disk, in no patch: " + show_paths(unpatched))
     if mine:
@@ -379,8 +389,11 @@ def configs_changed(before: dict, home: str, who: str) -> tuple[str | None, dict
             with open(path, "wb") as f:
                 f.write(base64.b64decode(old))
 
+    links = []
     for name in changed:
         now = after.get(name)
+        if now and now.startswith("link:"):
+            links.append(f"{name} -> {now[5:]}")
         if now == "unreadable":
             why[name] = "cannot be read"
         elif now and now not in ("dir", "other") and not now.startswith("link:"):
@@ -402,6 +415,8 @@ def configs_changed(before: dict, home: str, who: str) -> tuple[str | None, dict
         reasons = [w for n, w in why.items() if n == "." or under(name, n)]
         left[name] = reasons[0] if reasons else ""
     saved = f"what was there is kept in {keep}" if os.path.isdir(keep) else ""
+    if links:
+        saved = "; ".join(filter(None, (saved, ", ".join(links))))
     if left:
         result = f"could not be put back and is still active: {reasons_of(left)}"
     else:
