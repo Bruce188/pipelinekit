@@ -61,6 +61,20 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
 
 Every refusal and question of the hooks carries a rule id, such as `git.force-push` or `git.config-indirect`; [the rule id list](hooks.html#rule-ids-and-the-event-log) names them all.
 
+## Limits of the Bash guard
+
+The [Bash guard](hooks.html#what-bash-guard-py-checks) checks the command before Bash runs it. It cannot always tell which Git commands will run or which files they will affect.
+
+- **Files and input.** The guard does not inspect existing scripts or recipes behind `. ./env.sh`, `bash script.sh` or `make`, or the contents of a file read with `bash < file`. It can check the command given to `xargs` and refuse arguments filled in at run time, but it does not read the actual arguments from stdin.
+- **Program names.** The guard does not evaluate arbitrary `printf` formats or reconstruct every word built with `printf -v`. A renamed copy of Git, a link under another name or a change to `PATH` can hide which program runs. Git can also run an external `git-<name>` on `PATH` before trying an alias of the same name.
+- **Other programs.** The guard can miss Git commands run through `unshare`, on a remote host through `ssh` or by an interpreter through a call such as Python’s `os.system`.
+- **Shell expansion.** The guard checks globs against the files present before the command starts. Files created earlier on the same line can change the matches. Arithmetic in array subscripts and POSIX character classes in globs can also give results the guard cannot predict.
+- **Repository settings.** A direct Write or Edit of `.git/config` falls outside the Bash guard. The permission rule for `.git/hooks/**` does not cover that file.
+
+### Changes without pre-commit
+
+`git stash -u`, `git cherry-pick`, `git rebase`, `git am`, `git revert` and `git notes` can create commits without running `pre-commit`. `git update-ref` and `git branch -f` can move refs without creating a commit. The guard does not guarantee that the resulting history has passed the [commit checks](hooks.html#git-hooks).
+
 ## CLAUDE.md template
 
 `claude/CLAUDE.md.template` is 102 lines of English with no imported rule files. The installer fills in `${USER_NAME}`, `${USER_EMAIL}` and `${CLAUDE_HOME}` and writes the result to `~/.claude/CLAUDE.md`. It covers:
