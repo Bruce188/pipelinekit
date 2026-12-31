@@ -1258,6 +1258,12 @@ def main() -> int:
         return 2
     try:
         tool_input = data.get("tool_input")
+        tool = str(data.get("tool_name") or "")
+        if tool.startswith("mcp__"):
+            from mcpguard import check
+
+            check(tool, tool_input, Block)
+            return 0
         cmd = tool_input.get("command") if isinstance(tool_input, dict) else ""
         cmd = str(cmd or "")
         if groups - {"wait"}:

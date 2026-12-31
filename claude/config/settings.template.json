@@ -112,6 +112,18 @@
             "onFailure": "block"
           }
         ]
+      },
+      {
+        "matcher": "^mcp__.*[Gg][Ii][Tt][Hh][Uu][Bb].*__(merge_pull_request|create_or_update_file|delete_file|push_files|update_pull_request_branch)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
+            "args": ["mcp"],
+            "timeout": 15,
+            "onFailure": "block"
+          }
+        ]
       }
     ],
     "PostToolUse": [

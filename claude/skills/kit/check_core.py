@@ -711,7 +711,14 @@ def probe(c: Check) -> None:
             if "hooks/kitlog.py" in c.broken or not expected:
                 return
             events = read_events(env["PIPELINEKIT_STATE_DIR"])
-            logged = {(e["hook"], e["rule"]) for e in events}
+            # The Bash ref probe also logs gh.refs-write. Only an MCP
+            # refusal can satisfy either of the two GitHub MCP probes.
+            logged = {
+                (e["hook"], e["rule"])
+                for e in events
+                if e["rule"] not in ("gh.pr-merge", "gh.refs-write")
+                or (e.get("prog") == "mcp" and e["kind"] == "block")
+            }
             silent = list(  # a hook probed for two rules is named once
                 dict.fromkeys(
                     hook for hook, rule in expected if (hook, rule) not in logged
@@ -751,8 +758,15 @@ def probe(c: Check) -> None:
                 )
                 for cmd, want, label in GUARD_PROBES
             ]
+            for name, args, label in (
+                ("merge_pull_request", {"pullNumber": 1}, "GitHub MCP merge"),
+                ("push_files", {"branch": "main"}, "GitHub MCP push to main"),
+            ):
+                call = payload(f"mcp__github__{name}", args, plain)
+                results.append((label, "block", hook(rel, ["mcp"], call, plain)))
             if probe_results(c, "bash-guard.py", results):
-                expected.append(("bash-guard", "git.no-verify"))
+                for rule in ("git.no-verify", "gh.pr-merge", "gh.refs-write"):
+                    expected.append(("bash-guard", rule))
 
         rel = "hooks/block-bare-repo-markers.py"
         if rel not in c.broken:
