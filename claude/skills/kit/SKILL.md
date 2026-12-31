@@ -15,7 +15,9 @@ Arguments given with the command: `$ARGUMENTS`. If the first word is `update`, f
 
 ## How to answer
 
-1. Lead with the `Result:` line. Include both project presets, their role models and timing, and the important rules whenever shown, even when healthy. If it says healthy, say so in one sentence, add what the two exceptions of step 4 call for when those lines are there (`update available`: a newer kit is there and `/kit update` applies it; a `frontend-design` plugin: both copies are loaded and how to keep one), end with the sentence of step 8 and stop.
+In every response, including a healthy result, include both project presets, the role models and timing, and the important rules when shown. Put them after the result and before the closing tip.
+
+1. Lead with the `Result:` line. If it says healthy, say so in one sentence, add what the two exceptions of step 4 call for when those lines are there (`update available`: a newer kit is there and `/kit update` applies it; a `frontend-design` plugin: both copies are loaded and how to keep one), end with the sentence of step 8 and stop.
 2. List every `[fail]` first, in plain words: what is broken and what that means for the user (for example "pushes to main are no longer refused").
 3. Then the `[warn]` lines. A file that changed since install is only a problem if the user did not edit it.
 4. Mention `[info]` lines only when they explain a problem. Two exceptions: for `update available`, say in one sentence that a newer kit is there and that `/kit update` applies it; and always mention the line about a `frontend-design` plugin.

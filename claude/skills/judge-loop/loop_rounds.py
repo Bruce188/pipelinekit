@@ -587,7 +587,11 @@ def configure_brief(sub):
     sub.add_argument(
         "--fix-tokens", dest="fix_tokens", help="tokens of the fix pass before it"
     )
-    sub.add_argument("--codex-limited", action="store_true")
+    sub.add_argument(
+        "--codex-limited",
+        action="store_true",
+        help="use Claude for remaining Astra roles after a Codex limit",
+    )
     add_usage_flags(sub)
 
 
