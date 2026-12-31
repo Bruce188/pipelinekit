@@ -16,6 +16,8 @@ from pathlib import Path
 file = Path("state")
 s = json.loads(file.read_text())
 args = sys.argv[1:]
+with Path("calls").open("a") as log:
+    print(args[1], file=log)
 assert args[0] == "api"
 if args[1] == "user":
     print(s["login"])
@@ -384,3 +386,55 @@ def test_cannot_withdraw_someone_elses_solution(kit):
     s["notes"][0].update(user={"login": "writer"}, author_association="MEMBER")
     call("release", BRANCH, "--approved", status=1)
     assert BRANCH in call("check", status=1)
+
+
+@pytest.mark.parametrize(
+    "command, args, limit", [("check", [], 4), ("claim", [BRANCH], 7)]
+)
+def test_batched_github_calls(kit, command, args, limit):
+    s, call = kit
+    s["branches"] = [dict(name=f"fix/{i}-count") for i in range(100, 400)]
+    call(command, *args)
+    calls = Path("calls").read_text().splitlines()
+    assert len(calls) <= limit
+    assert calls.count("repos/me/demo/branches?per_page=100") == 1
+
+
+@pytest.mark.parametrize(
+    "change", ["none", "author", "fork", "ready", "branch", "claimant", "second"]
+)
+def test_resume_own_draft(kit, change):
+    s, call = kit
+    call("claim", BRANCH)
+    note = s["notes"][0]
+    note["id"] = 3
+    note["body"] = (
+        note["body"].split("take over at")[0] + "take over at 2000-01-01 00:00:00 UTC."
+    )
+    if change == "claimant":
+        note.update(user=dict(login="writer"), author_association="MEMBER")
+    s["branches"] = [dict(name=BRANCH)]
+    s["prs"] = [
+        dict(
+            number=5,
+            title="Count",
+            body="Part of #42",
+            draft=change != "ready",
+            user=dict(login="writer" if change == "author" else "ME"),
+            head=dict(
+                ref="fix/42-other" if change == "branch" else BRANCH,
+                repo=dict(full_name="writer/demo" if change == "fork" else "me/demo"),
+            ),
+        )
+    ]
+    if change == "second":
+        s["prs"].append(
+            dict(number=6, title="Part of #42", body="", head=dict(ref="other"))
+        )
+    assert "#5" in call("check", status=1)
+    if change == "none":
+        assert "claimed" in call("claim", BRANCH)
+        assert len(s["notes"]) == 1
+    else:
+        expected = "#6" if change == "second" else "#5"
+        assert expected in call("claim", BRANCH, status=1)

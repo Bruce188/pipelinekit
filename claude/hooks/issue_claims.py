@@ -65,16 +65,24 @@ class Issue:
         pages = self.api(route + "?per_page=100", "--paginate", "--slurp")
         return (row for page in pages for row in page)
 
-    def existing(self, resume):
+    def existing(self, resume, own_expired):
         def matches(branch):
             hit = BRANCH_ISSUE.match(branch)
             return hit and int(hit[1]) == self.number
 
         for pr in self.rows("pulls"):  # REST defaults to open, including drafts
-            text = pr["title"] + "\n" + (pr["body"] or "")
-            if matches(pr["head"]["ref"]) or self.number in listed_issues(
-                text, self.name
+            head = pr["head"]
+            if (
+                own_expired
+                and pr.get("draft") is True
+                and head["ref"] == resume
+                and (head.get("repo") or {}).get("full_name", "").lower()
+                == self.name.lower()
+                and not not_ours(self.repo, {"author": pr.get("user")})
             ):
+                continue
+            text = pr["title"] + "\n" + (pr["body"] or "")
+            if matches(head["ref"]) or self.number in listed_issues(text, self.name):
                 return f"pull request #{int(pr['number'])}"
         branches = {row["name"] for row in self.rows("branches")}
         found = next((b for b in sorted(branches) if b != resume and matches(b)), None)
@@ -154,8 +162,14 @@ class Issue:
                 return blocked(active[1])
             # Only resume the same stopped branch. Still check open PRs
             # and closing commits, including commits on that branch.
-            resume = any(f"`{target}`" in text for _, text, _ in previous)
-            existing = self.existing(target if resume else None)
+            stopped = [
+                (text, login) for _, text, login in previous if f"`{target}`" in text
+            ]
+            own_expired = any(
+                BUILD.fullmatch(text) and login == self.repo.user().lower()
+                for text, login in stopped
+            )
+            existing = self.existing(target if stopped else None, own_expired)
             if existing:
                 return blocked(existing)
             if verb == "check":
