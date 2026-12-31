@@ -258,6 +258,7 @@ def secure(
     if pipes := list(git_pipes(wt)):
         settled = False
         pin["pipes"] = pipes
+        kitlog("a named pipe prevented the worktree check", RULE_HOLD)
         refusals.append(
             f"astra: refused: named pipe at {show_paths(pipes)}; "
             f"remove the pipe and run status [{RULE_HOLD}]"
