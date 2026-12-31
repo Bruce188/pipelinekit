@@ -76,7 +76,13 @@ def measure(repo, sha, head, base):
         raise ValueError("git rev-list gave no count")
     before = int(total)
     # Like loop_budget.build_change, ignore a run of clean base merges.
-    flags = ("--no-renames", "--no-ext-diff", "--no-textconv", "--no-color")
+    flags = (
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--ignore-submodules=none",
+    )
     merges = git(
         "log",
         "--merges",

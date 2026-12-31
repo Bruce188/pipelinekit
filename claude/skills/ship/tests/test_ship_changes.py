@@ -169,3 +169,12 @@ def test_binary_has_no_line_count(sb):
     change(sb, "app.md", "x\0y")
     result = status(sb)["judged"]
     assert result["state"] == "fail" and "no line count" in result["detail"]
+
+
+def test_submodule_even_when_hidden(sb):
+    sb.judged()
+    sb.git("config", "diff.ignoreSubmodules", "all")
+    sb.git("update-index", "--add", "--cacheinfo", f"160000,{sb.head()},lib")
+    sb.commit("fix: add library")
+    result = status(sb)["judged"]
+    assert result["state"] == "fail", result
