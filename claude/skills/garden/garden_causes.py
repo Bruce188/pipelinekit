@@ -23,14 +23,15 @@ RULES = {
     "cut-off": (
         "Call cut off",
         "Check partial results and split long work into resumable steps.",
-        r"session ended|(?:call|request|tool use|operation|agent) (?:was "
+        r"^cancelled\b|^canceled\b|session ended|"
+        r"(?:call|request|tool use|operation|agent) (?:was "
         r")?(?:interrupt|cancel|stopped|killed)|cancelled by user|canceled by user",
     ),
     "check": (
         "Test or check failed",
         None,
         r"\b[1-9]\d* failed\b|failed \S{1,300}::|tests? failed|failures?=\d|found "
-        r"[1-9]\d* errors?\b|would reformat:|[1-9]\d* problems? \(\d+ errors?|"
+        r"[1-9]\d* errors?\b|would reformat:|\b[1-9]\d* problems? \(\d+ errors?|"
         r"assertionerror|test suite failed",
     ),
     "program": (
@@ -72,8 +73,9 @@ RULES = {
     "network": (
         "Network or GitHub",
         "Check connectivity, GitHub sign-in and rate limits before retrying.",
-        r"github|graphql:|gh: |http [45]\d\d|could not resolve|connection (?:reset|"
-        r"refused|failed)|network (?:error|is unreachable)|rate limit|econnreset|"
+        r"(?<!\.)github\b|api\.github\.com|graphql:|gh: |http [45]\d\d|"
+        r"could not resolve|connection (?:reset|refused|failed)|"
+        r"network (?:error|is unreachable)|rate limit|econnreset|"
         r"enotfound",
     ),
     "git": (

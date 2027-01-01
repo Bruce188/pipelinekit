@@ -420,6 +420,10 @@ def test_failure_order_and_overlaps(history):
         ("cut-off", "Tool call cancelled by user"),
         ("check", "Found 3 errors.\n2 fixable with the --fix option."),
         ("check", "FAILED tests/test_apple.py::test_green - File not found"),
+        ("path", ".github/workflows/fruit.yml: No such file or directory"),
+        ("network", "error connecting to api.github.com"),
+        ("cut-off", "Cancelled"),
+        ("permission", "Permission to use Bash has been denied by the user"),
         ("unknown", ""),
     ],
 )
@@ -511,3 +515,13 @@ def test_check_command_and_shared_subagent_session(sb):
     data = sb.scan_json()
     assert data["friction"]["sessions"]["causes"]["check"]["sessions"] == 1
     assert not [f for f in data["findings"] if f["area"] == "Friction"]
+
+
+def test_long_numeric_diagnostic_stays_cheap(history):
+    from time import process_time
+
+    from garden_causes import classify
+
+    start = process_time()
+    assert classify("1" * 100000) == "unknown"
+    assert process_time() - start < 0.03
