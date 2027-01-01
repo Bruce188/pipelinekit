@@ -40,6 +40,7 @@ from datetime import datetime, timezone
 sys.dont_write_bytecode = True  # leave no __pycache__ in the installed skill
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from garden_causes import compare
 from garden_checks import KIND_NAMES, MARKERS, STACK_NAMES, check_findings, scan_checks
 from garden_common import (
     GARDEN_DIR,
@@ -150,7 +151,7 @@ def previous_run(project):
             and state in STATES
         ):
             findings.append({"id": fid, "key": key, "state": state})
-    return {"date": date, "findings": findings}
+    return {"date": date, "findings": findings, "sessions": data.get("sessions")}
 
 
 def scan_guidance(project, findings, previous, now):
@@ -223,6 +224,8 @@ def scan(project):
         "timings": load_timings(project),
         "sessions": scan_sessions(project, now),
     }
+    previous = previous_run(project)
+    compare(friction["sessions"], (previous or {}).get("sessions"))
     findings = (
         check_findings(checks) + prune_findings(pruning) + friction_findings(friction)
     )
@@ -232,7 +235,6 @@ def scan(project):
     for n, f in enumerate(findings, 1):
         f["id"] = f"G{n}"
     pairs = json.dumps([[f["id"], f["key"]] for f in findings])
-    previous = previous_run(project)
     guidance = scan_guidance(project, findings, previous, now)
     return {
         "schema": SCHEMA,
@@ -557,6 +559,14 @@ def cmd_record(args):
             for f in data["findings"]
         ],
     }
+    sessions = data["friction"]["sessions"]
+    if sessions["calls"]:
+        last["sessions"] = {
+            "calls": sessions["calls"],
+            "counts": {
+                k: r["count"] for k, r in sessions["causes"].items() if r["count"]
+            },
+        }
     report = project.garden / f"{data['date'][:10]}.md"
     for path, text in (
         (report, render(data)),

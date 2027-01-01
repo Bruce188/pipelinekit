@@ -124,8 +124,9 @@ def test_pairs_parallel_calls_by_id_and_ranks_each_kind_of_friction(sb):
     keys = {f["key"] for f in data["findings"] if f["area"] == "Friction"}
     assert keys == {
         "friction.sessions.slow",
-        "friction.sessions.errors",
-        "friction.sessions.hooks",
+        "friction.sessions.unknown",
+        "friction.sessions.hook",
+        "friction.sessions.cut-off",
         "friction.sessions.agents",
         "friction.sessions.wait",
     }
@@ -374,3 +375,139 @@ def test_an_image_result_is_not_empty(sb):
 def test_missing_message_content_is_broken(sb):
     transcript(sb, {"timestamp": NOW.isoformat(), "type": "user", "message": {}})
     assert sb.scan_json()["friction"]["sessions"]["notes"] == ["1 broken line"]
+
+
+# First match wins, even if a lower priority message appears first in the text.
+EXAMPLES = {
+    "hook": "Refused by policy [guard.pause]\nNext: wait for a notification",
+    "permission": "This command requires approval",
+    "cut-off": "[Tool call interrupted: the session ended "
+    "before this call's result was recorded]",
+    "check": "Exit code 1\n=== 2 failed, 8 passed in 1.4s ===",
+    "program": "Exit code 127\nbash: mistberry: command not found",
+    "shell": "bash: syntax error near unexpected token 'olive'",
+    "large": "File content exceeds maximum allowed tokens (32000)",
+    "unread": "File has not been read yet. Read it before editing.",
+    "edit": "String to replace not found in file: plum.txt",
+    "timeout": "Command timed out after 5s",
+    "network": "GraphQL: API rate limit exceeded",
+    "git": "fatal: not a git repository",
+    "path": "pear.txt: No such file or directory",
+    "access": "Permission denied",
+    "input": "InputValidationError: invalid parameter",
+    "unknown": "unusual outcome",
+}
+
+
+def test_failure_order_and_overlaps(history):
+    from garden_causes import classify
+
+    for index, (cause, text) in enumerate(EXAMPLES.items()):
+        assert classify(text) == cause
+        for other in list(EXAMPLES.values())[index + 1 :]:
+            assert classify(other + "\n" + text) == cause, (cause, other)
+
+
+@pytest.mark.parametrize(
+    ("cause", "text"),
+    [
+        ("hook", "<tool_use_error>Blocked: sleep 37 is too long"),
+        ("permission", "The user doesn't want to proceed with this tool use"),
+        ("program", "mint is not recognized as the name of a cmdlet"),
+        ("shell", "ParserError: unexpected token pepper"),
+        ("edit", "Found 2 matches of the string to replace"),
+        ("unread", "File has been modified since read"),
+        ("cut-off", "Tool call cancelled by user"),
+        ("check", "Found 3 errors.\n2 fixable with the --fix option."),
+        ("check", "FAILED tests/test_apple.py::test_green - File not found"),
+        ("unknown", ""),
+    ],
+)
+def test_failure_variants(history, cause, text):
+    from garden_causes import classify
+
+    assert classify(text) == cause
+
+
+def test_private_causes_and_session_totals(sb):
+    events = []
+    for text in EXAMPLES.values():
+        events.extend(call(SECRET, 1, command=SECRET, error=text + " " + SECRET))
+    transcript(
+        sb, *events, *call("Bash", 1, error="command not found"), *call("Read", 1)
+    )
+    transcript(sb, *call("Bash", 1, error="command not found"), name="two.jsonl")
+    data = sb.scan_json()
+    s = data["friction"]["sessions"]
+    assert (s["calls"], s["failed"]) == (19, 18)
+    assert set(s["causes"]) == set(EXAMPLES)
+    assert sum(c["count"] for c in s["causes"].values()) == 18
+    assert s["causes"]["program"] == {
+        "count": 3,
+        "tool": "shell",
+        "sessions": 2,
+        "per_1000": 157.89,
+    }
+    assert "18 of 19 tool calls failed (94.7%)" in sb.scan()
+    assert sb.garden("record").returncode == 0
+    for report in [
+        json.dumps(data),
+        sb.scan(),
+        *(p.read_text() for p in (sb.root / "docs/garden").iterdir()),
+    ]:
+        assert (
+            SECRET not in report
+            and "mistberry" not in report
+            and "pear.txt" not in report
+        )
+
+
+def test_rank_only_major_causes_and_never_checks(sb):
+    events = []
+    for cause in ["check"] * 17 + ["program"] * 2 + ["hook"]:
+        events.extend(call("Bash", 1, error=EXAMPLES[cause]))
+    transcript(sb, *events)
+    data = sb.scan_json()
+    findings = [f for f in data["findings"] if f["area"] == "Friction"]
+    assert [f["key"] for f in findings] == ["friction.sessions.program"]
+    assert "Install" in findings[0]["change"]
+    assert data["friction"]["sessions"]["causes"]["check"]["count"] == 17
+
+
+def test_compare_rates_including_new_and_resolved_causes(sb):
+    def write(causes):
+        events = []
+        for cause in causes:
+            events.extend(call("Read", 1, error=EXAMPLES.get(cause)))
+        transcript(sb, *events)
+
+    write(["path", "program", "git", None])
+    assert sb.garden("record").returncode == 0
+    write(["path", "program", "program", "access", None, None, None, None])
+    causes = sb.scan_json()["friction"]["sessions"]["causes"]
+    assert {k: v["trend"] for k, v in causes.items()} == {
+        "path": "down",
+        "program": "unchanged",
+        "git": "down",
+        "access": "up",
+    }
+    assert "125 per 1,000 calls (down from 250)" in sb.scan()
+    sb.env["PIPELINEKIT_GARDEN_SESSIONS"] = "0"
+    assert not sb.scan_json()["friction"]["sessions"]["causes"]
+
+
+def test_check_command_and_shared_subagent_session(sb):
+    for name in ("chat.jsonl", "chat/subagents/agent-1.jsonl"):
+        transcript(
+            sb,
+            *(
+                dict(event, sessionId=SECRET)
+                for event in call(
+                    "Bash", 1, command="python3 -m pytest -q", error="Exit code 1"
+                )
+            ),
+            name=name,
+        )
+    data = sb.scan_json()
+    assert data["friction"]["sessions"]["causes"]["check"]["sessions"] == 1
+    assert not [f for f in data["findings"] if f["area"] == "Friction"]
