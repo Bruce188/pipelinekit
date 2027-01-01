@@ -138,7 +138,30 @@ Limits: the record says that results were saved, not that a judge ran or judged 
 | Pruning | Python test functions that assert nothing (file and line), skipped tests by the usual markers of the five stacks, and the dead-code tools found or "none installed". Nothing is deleted |
 | Guidance | Whether the project has a `CLAUDE.md` and how long it is, and the date of the last run with its findings that are still open |
 
-`scan` and `record` read Claude Code transcripts in `~/.claude/projects/` for the project and its Git worktrees. The transcripts stay on your machine. The report uses fixed tool categories, counts and durations to show slow calls, repeated errors, hook blocks, stopped agents, missing results and time spent polling or waiting. An agent may still be running when its result is missing. The reader has a three-second budget and flags incomplete scans. To skip session history, export `PIPELINEKIT_GARDEN_SESSIONS=0` before starting Claude Code or running the helper.
+`scan` and `record` read Claude Code transcripts in `~/.claude/projects/` for the project and its Git worktrees. The transcripts stay on your machine. The report uses fixed tool categories and causes, counts, rates and durations to show slow calls, repeated errors, hook blocks, stopped agents, missing results and time spent polling or waiting. An agent may still be running when its result is missing. The reader has a three-second budget and flags incomplete scans. To skip session history, export `PIPELINEKIT_GARDEN_SESSIONS=0` before starting Claude Code or running the helper.
+
+The failure share uses calls with a matching result. Each failed or interrupted call counts once. The first matching row below wins. For long messages the reader checks the first and last 4,096 characters. If no diagnostic matches, a recognized test or lint command counts as a failed check. Other failures count as unknown.
+
+| Cause in match order | What usually helps |
+|---|---|
+| Blocked by a hook | Document the permitted operation suggested by the hook. |
+| Refused by permission mode or user | Request approval or choose an operation the current mode permits. |
+| Call cut off | Check partial results and split long work into resumable steps. |
+| Test or check failed | Count only. The check did its job. |
+| Program missing | Install the missing program and check the session's PATH. |
+| Wrong shell syntax | Use the project's shell or run Linux commands inside Linux. |
+| File too large to read | Read large files in parts using offsets and limits. |
+| File changed or not read before edit | Read the current file immediately before editing it. |
+| Edit text not found | Copy a unique passage with surrounding context from the current file. |
+| Time limit | Split the slow step or set a realistic timeout. |
+| Network or GitHub | Check connectivity, GitHub sign-in and rate limits before retrying. |
+| Git state | Check the branch and working tree and resolve outstanding conflicts. |
+| Path missing | Name the working folder and file locations in the project instructions. |
+| Access refused | Check file ownership and use a location with the required access. |
+| Wrong tool input | Check required parameters and types against the tool schema. |
+| Unknown | Inspect a failure locally before retrying the operation. |
+
+For each cause the report gives the count, most frequent tool category and number of distinct sessions. It uses the transcript file when the session ID is missing. Only causes accounting for at least 10% of failures enter the ranked findings, and failed checks never do. After `record`, compare rates per 1,000 calls with the previous record, including causes that fell to zero. The comparison uses only totals and counts saved in `last.json`. No model reads the transcripts.
 
 Then come the findings, ranked, each with an id (`G1`), the evidence, the proposed change and a size (S an hour or less, M a few hours, L a day or more). Claude shows them and asks which to fix; nothing in the project changes before that answer. `/garden report` stops after the report. Each picked finding becomes its own issue and its own small pull request through the `ship` skill. Code or a test is deleted only when a search shows nothing uses it, and the project's tests pass after every change.
 

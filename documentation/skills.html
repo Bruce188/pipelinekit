@@ -914,7 +914,83 @@ footer {
 </tr>
 </tbody>
 </table>
-<p><code>scan</code> and <code>record</code> read Claude Code transcripts in <code>~/.claude/projects/</code> for the project and its Git worktrees. The transcripts stay on your machine. The report uses fixed tool categories, counts and durations to show slow calls, repeated errors, hook blocks, stopped agents, missing results and time spent polling or waiting. An agent may still be running when its result is missing. The reader has a three-second budget and flags incomplete scans. To skip session history, export <code>PIPELINEKIT_GARDEN_SESSIONS=0</code> before starting Claude Code or running the helper.</p>
+<p><code>scan</code> and <code>record</code> read Claude Code transcripts in <code>~/.claude/projects/</code> for the project and its Git worktrees. The transcripts stay on your machine. The report uses fixed tool categories and causes, counts, rates and durations to show slow calls, repeated errors, hook blocks, stopped agents, missing results and time spent polling or waiting. An agent may still be running when its result is missing. The reader has a three-second budget and flags incomplete scans. To skip session history, export <code>PIPELINEKIT_GARDEN_SESSIONS=0</code> before starting Claude Code or running the helper.</p>
+<p>The failure share uses calls with a matching result. Each failed or interrupted call counts once. The first matching row below wins. For long messages the reader checks the first and last 4,096 characters. If no diagnostic matches, a recognized test or lint command counts as a failed check. Other failures count as unknown.</p>
+<table>
+<thead>
+<tr>
+<th>Cause in match order</th>
+<th>What usually helps</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Blocked by a hook</td>
+<td>Document the permitted operation suggested by the hook.</td>
+</tr>
+<tr>
+<td>Refused by permission mode or user</td>
+<td>Request approval or choose an operation the current mode permits.</td>
+</tr>
+<tr>
+<td>Call cut off</td>
+<td>Check partial results and split long work into resumable steps.</td>
+</tr>
+<tr>
+<td>Test or check failed</td>
+<td>Count only. The check did its job.</td>
+</tr>
+<tr>
+<td>Program missing</td>
+<td>Install the missing program and check the session's PATH.</td>
+</tr>
+<tr>
+<td>Wrong shell syntax</td>
+<td>Use the project's shell or run Linux commands inside Linux.</td>
+</tr>
+<tr>
+<td>File too large to read</td>
+<td>Read large files in parts using offsets and limits.</td>
+</tr>
+<tr>
+<td>File changed or not read before edit</td>
+<td>Read the current file immediately before editing it.</td>
+</tr>
+<tr>
+<td>Edit text not found</td>
+<td>Copy a unique passage with surrounding context from the current file.</td>
+</tr>
+<tr>
+<td>Time limit</td>
+<td>Split the slow step or set a realistic timeout.</td>
+</tr>
+<tr>
+<td>Network or GitHub</td>
+<td>Check connectivity, GitHub sign-in and rate limits before retrying.</td>
+</tr>
+<tr>
+<td>Git state</td>
+<td>Check the branch and working tree and resolve outstanding conflicts.</td>
+</tr>
+<tr>
+<td>Path missing</td>
+<td>Name the working folder and file locations in the project instructions.</td>
+</tr>
+<tr>
+<td>Access refused</td>
+<td>Check file ownership and use a location with the required access.</td>
+</tr>
+<tr>
+<td>Wrong tool input</td>
+<td>Check required parameters and types against the tool schema.</td>
+</tr>
+<tr>
+<td>Unknown</td>
+<td>Inspect a failure locally before retrying the operation.</td>
+</tr>
+</tbody>
+</table>
+<p>For each cause the report gives the count, most frequent tool category and number of distinct sessions. It uses the transcript file when the session ID is missing. Only causes accounting for at least 10% of failures enter the ranked findings, and failed checks never do. After <code>record</code>, compare rates per 1,000 calls with the previous record, including causes that fell to zero. The comparison uses only totals and counts saved in <code>last.json</code>. No model reads the transcripts.</p>
 <p>Then come the findings, ranked, each with an id (<code>G1</code>), the evidence, the proposed change and a size (S an hour or less, M a few hours, L a day or more). Claude shows them and asks which to fix; nothing in the project changes before that answer. <code>/garden report</code> stops after the report. Each picked finding becomes its own issue and its own small pull request through the <code>ship</code> skill. Code or a test is deleted only when a search shows nothing uses it, and the project's tests pass after every change.</p>
 <div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w"> </span>scan<span class="w">             </span><span class="c1"># the report; --json for scripts</span>
 python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w"> </span>record<span class="w"> </span>--scan<span class="w"> </span>1a2b3c4d<span class="w"> </span>--picked<span class="w"> </span>G1<span class="w"> </span>G3

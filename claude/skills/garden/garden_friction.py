@@ -19,6 +19,8 @@ import sys
 import time
 from datetime import datetime, timezone
 
+from garden_causes import RULES
+from garden_causes import evidence as cause_evidence
 from garden_common import SAFE_BRANCH, duration, git, plural, write_new
 
 RUNS = 20
@@ -314,7 +316,7 @@ def session_evidence(s):
     errors = ", ".join(
         f"{error['tool']} {error['count']} times" for error in s["repeated_errors"]
     )
-    return {
+    out = {
         "slow": f"Slowest tool calls: {slow or 'none timed'}",
         "errors": f"Repeated errors: {errors or 'none'}",
         "hooks": plural(s["hook_blocks"], "hook block"),
@@ -323,6 +325,12 @@ def session_evidence(s):
         "wait": f"Polling or waiting: {plural(s['wait_calls'], 'call')}, "
         f"{duration(s['wait_seconds'])}",
     }
+    if s["calls"]:
+        share = s["failed"] * 100 / s["calls"]
+        out["share"] = f"{s['failed']} of {s['calls']} tool calls failed ({share:.1f}%)"
+        for key, row in sorted(s["causes"].items(), key=lambda item: -item[1]["count"]):
+            out[key] = f"{RULES[key][0]}: {cause_evidence(row)}"
+    return out
 
 
 def session_findings(s):
@@ -349,20 +357,10 @@ def session_findings(s):
             "Time the slow step separately and narrow the work it does",
             65,
         )
-    if s["repeated_errors"]:
-        add(
-            "errors",
-            "Tool errors recur",
-            "Check the failing tool's prerequisites before retrying it",
-            70,
-        )
-    if s["hook_blocks"]:
-        add(
-            "hooks",
-            "Hooks blocked tool calls",
-            "Document the permitted way to run the blocked operation",
-            60,
-        )
+    for key, row in s["causes"].items():
+        title, change, _ = RULES[key]
+        if change and row["count"] and row["count"] * 10 >= s["failed"]:
+            add(key, title, change, 60 + 10 * row["count"] / s["failed"])
     if s["stopped_agents"] or s["missing_results"]:
         add(
             "agents",

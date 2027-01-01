@@ -11,6 +11,7 @@ from datetime import timedelta
 from pathlib import Path
 from time import monotonic
 
+from garden_causes import Failures, classify, runs_check
 from garden_common import git, plural
 from garden_friction import when
 
@@ -89,9 +90,13 @@ class History:
         self.entries = self.bytes = self.unreadable = self.broken = self.oversized = 0
         self.limited = False
         self.errors = Counter()
+        self.failures = Failures()
         self.slowest = []
         self.stats = {
             "files": 0,
+            "calls": 0,
+            "failed": 0,
+            "causes": {},
             "slowest": [],
             "repeated_errors": [],
             "hook_blocks": 0,
@@ -158,6 +163,7 @@ class History:
 
     def read(self, path):
         pending = {}
+        self.session = path
         counted = skipping = False
         try:
             with open(path, "rb") as stream:
@@ -189,7 +195,7 @@ class History:
         # A line lost after the call may have held its result.
         self.stats["missing_results"] += sum(
             name in ("Task", "Agent") and lost == self.oversized + self.broken
-            for name, _, _, lost in pending.values()
+            for name, _, _, lost, _ in pending.values()
         )
 
     def event(self, row, pending):
@@ -239,17 +245,28 @@ class History:
                     at,
                     waiting(name, block.get("input")),
                     self.oversized + self.broken,
+                    name == "Bash" and runs_check(block.get("input")),
                 )
             elif block.get("type") == "tool_result" and row["type"] == "user":
                 key = block.get("tool_use_id")
                 if not isinstance(key, str) or not key:
                     self.broken = broken
                 elif key in pending:
-                    self.result(pending.pop(key), at, block, row.get("toolUseResult"))
+                    session = row.get("sessionId")
+                    self.result(
+                        pending.pop(key),
+                        at,
+                        block,
+                        row.get("toolUseResult"),
+                        session
+                        if isinstance(session, str) and session
+                        else self.session,
+                    )
         return True
 
-    def result(self, call, end, block, detail):
-        name, start, wait, _ = call
+    def result(self, call, end, block, detail, session):
+        self.stats["calls"] += 1
+        name, start, wait, _, check = call
         label = TOOLS.get(name, "other")
         elapsed = (end - start).total_seconds()
         if elapsed >= 0:
@@ -266,13 +283,25 @@ class History:
             and detail.get("task_type") == "local_agent"
         ):
             self.stats["stopped_agents"] += 1
-        if label == "agent" and (
-            detail.get("interrupted") is True
-            or status in ("stopped", "interrupted", "killed", "cancelled", "canceled")
-        ):
+        interrupted = detail.get("interrupted") is True or status in (
+            "stopped",
+            "interrupted",
+            "killed",
+            "cancelled",
+            "canceled",
+        )
+        content = block.get("content")
+        if failed or interrupted:
+            text = error_text(content).strip()
+            cause = classify(text, check, interrupted)
+            self.stats["failed"] += 1
+            self.failures.add(cause, label, session)
+            if cause == "hook":
+                self.stats["hook_blocks"] += 1
+                return
+        if interrupted and label == "agent":
             self.stats["stopped_agents"] += 1
             return
-        content = block.get("content")
         if not failed:
             if (
                 label == "agent"
@@ -281,21 +310,8 @@ class History:
             ):
                 self.stats["missing_results"] += 1
             return
-        text = error_text(content).strip()
         lower = text.lower()
-        if ("pretooluse" in lower and "hook" in lower) or any(
-            phrase in lower
-            for phrase in (
-                "blocked by a hook",
-                "blocked by hook",
-                "hook blocked",
-                "denied by a hook",
-                "denied by hook",
-                "hook denied",
-            )
-        ):
-            self.stats["hook_blocks"] += 1
-        elif label == "agent" and any(
+        if label == "agent" and any(
             word in lower for word in ("interrupt", "stopped", "killed", "cancel")
         ):
             self.stats["stopped_agents"] += 1
@@ -343,6 +359,7 @@ class History:
             notes.append(plural(self.broken, "broken line"))
         if not self.stats["files"] and not notes:
             notes.append(f"no session transcripts in the last {DAYS} days")
+        self.stats["causes"] = self.failures.summary(self.stats["calls"])
         self.stats["slowest"] = [
             {"tool": label, "seconds": seconds} for seconds, label in self.slowest
         ]
