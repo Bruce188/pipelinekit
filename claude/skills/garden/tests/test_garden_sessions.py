@@ -525,3 +525,14 @@ def test_long_numeric_diagnostic_stays_cheap(history):
     start = process_time()
     assert classify("1" * 100000) == "unknown"
     assert process_time() - start < 0.03
+
+
+def test_skill_and_docs_follow_failure_order(history):
+    from garden_causes import RULES
+
+    for path in (GARDEN / "SKILL.md", GARDEN.parents[2] / "docs-source/skills.md"):
+        text = path.read_text(encoding="utf-8")
+        for title, change, _ in RULES.values():
+            row = f"| {title} | {change or 'Count only. The check did its job.'} |"
+            assert row in text
+            text = text.split(row, 1)[1]

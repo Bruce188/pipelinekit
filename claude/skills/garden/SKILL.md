@@ -33,13 +33,36 @@ Arguments given with the command: `$ARGUMENTS`. `report`: show the report and st
 
 ## Local session history
 
-`scan` and `record` read the last 30 days of Claude Code JSONL transcripts under `$HOME/.claude/projects/` for this project and its Git worktrees, including subagents. The transcripts stay on this machine. Only fixed tool categories, counts and durations reach the report. Never open or quote transcripts to explain a finding.
+`scan` and `record` read the last 30 days of Claude Code JSONL transcripts under `$HOME/.claude/projects/` for this project and its Git worktrees, including subagents. The transcripts stay on this machine. Only fixed tool categories and causes, counts, rates and durations reach the report. Never open or quote transcripts to explain a finding.
 
 The report shows the three slowest calls, up to three errors that repeated on the same tool, hook blocks and agents stopped or missing a result. An agent without a result may still be running. Polling and waiting time adds up whole calls, including shell commands that use `sleep` or `wait`.
 
 The reader has three seconds to find and read transcripts. It reads the newest files first, up to 256 files or 64 MiB in total, and says when it left history out.
 
 To turn this off, export `PIPELINEKIT_GARDEN_SESSIONS=0` before starting Claude Code or running the helper. This also covers `/garden report`.
+
+The failure share uses calls with a matching result. Each failed or interrupted call counts once. The first matching row below wins. For long messages the reader checks the first and last 4,096 characters. If no diagnostic matches, a recognized test or lint command counts as a failed check. Other failures count as unknown.
+
+| Cause in match order | What usually helps |
+|---|---|
+| Blocked by a hook | Document the permitted operation suggested by the hook. |
+| Refused by permission mode or user | Request approval or choose an operation the current mode permits. |
+| Call cut off | Check partial results and split long work into resumable steps. |
+| Test or check failed | Count only. The check did its job. |
+| Program missing | Install the missing program and check the session's PATH. |
+| Wrong shell syntax | Use the project's shell or run Linux commands inside Linux. |
+| File too large to read | Read large files in parts using offsets and limits. |
+| File changed or not read before edit | Read the current file immediately before editing it. |
+| Edit text not found | Copy a unique passage with surrounding context from the current file. |
+| Time limit | Split the slow step or set a realistic timeout. |
+| Network or GitHub | Check connectivity, GitHub sign-in and rate limits before retrying. |
+| Git state | Check the branch and working tree and resolve outstanding conflicts. |
+| Path missing | Name the working folder and file locations in the project instructions. |
+| Access refused | Check file ownership and use a location with the required access. |
+| Wrong tool input | Check required parameters and types against the tool schema. |
+| Unknown | Inspect a failure locally before retrying the operation. |
+
+For each cause the report gives the count, most frequent tool category and number of distinct sessions. It uses the transcript file when the session ID is missing. Only causes accounting for at least 10% of failures enter the ranked findings, and failed checks never do. After `record`, compare rates per 1,000 calls with the previous record, including causes that fell to zero. The comparison uses only totals and counts saved in `last.json`. No model reads the transcripts.
 
 ## Timing a command
 
