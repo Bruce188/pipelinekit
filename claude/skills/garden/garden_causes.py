@@ -23,7 +23,7 @@ RULES = {
     "cut-off": (
         "Call cut off",
         "Check partial results and split long work into resumable steps.",
-        r"^cancelled\b|^canceled\b|session ended|"
+        r"^cancelled\b|^canceled\b|session ended|command was cut off|"
         r"(?:call|request|tool use|operation|agent) (?:was "
         r")?(?:interrupt|cancel|stopped|killed)|cancelled by user|canceled by user",
     ),
@@ -68,12 +68,14 @@ RULES = {
     "timeout": (
         "Time limit",
         "Split the slow step or set a realistic timeout.",
-        r"timed out|timeout|time limit|deadline exceeded|exit code 124\b",
+        r"timed out|(?<![\w./-])timeout(?:error|expired|exception)?(?![\w/-]|\.\w)|"
+        r"time limit|deadline exceeded|exit code 124\b",
     ),
     "network": (
         "Network or GitHub",
         "Check connectivity, GitHub sign-in and rate limits before retrying.",
-        r"(?<!\.)github\b|api\.github\.com|graphql:|gh: |http [45]\d\d|"
+        r"(?<![\w./'\"-])github\b(?!['\"/]|\.\w)|(?://|\s)github\.com|"
+        r"api\.github\.com|graphql:|gh: |http [45]\d\d|"
         r"could not resolve|connection (?:reset|refused|failed)|"
         r"network (?:error|is unreachable)|rate limit|econnreset|"
         r"enotfound",
